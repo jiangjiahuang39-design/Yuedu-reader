@@ -19,7 +19,7 @@ enum RootTabItem: String, CaseIterable, Codable, Hashable, Identifiable {
     /// moved to the far right, 2026-10-16; 探索 first, and the app opens on it, 2026-10-25). The
     /// reader can rearrange them (#92, `GlobalSettings.rootTabOrderIDs`); with no saved order
     /// this is the order drawn. The saved visible list keeps this order regardless.
-    static let tabs: [RootTabItem] = [.explore, .bookshelf, .library, .settings, .search]
+    static let tabs: [RootTabItem] = [.bookshelf, .library, .settings, .search]
 
     /// Tabs added after readers had saved which tabs they show. A saved list that does not name
     /// one predates it, so the tab is shown; hiding it writes `hiddenMarker` into the list.
