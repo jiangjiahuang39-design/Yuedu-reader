@@ -11,7 +11,6 @@ enum NativeDocumentPicker {
         allowsMultipleSelection: Bool = false,
         onComplete: @escaping (Result<[URL], Error>) -> Void
     ) {
-        guard let presenter = topmostViewController() else { return }
         let picker = UIDocumentPickerViewController(
             forOpeningContentTypes: contentTypes,
             asCopy: true
@@ -24,14 +23,10 @@ enum NativeDocumentPicker {
         }
         activeDelegate = delegate
         picker.delegate = delegate
-        present(picker, from: presenter)
+        presentWhenReady(picker)
     }
 
     static func export(fileURL: URL, onComplete: ((Result<URL, Error>) -> Void)? = nil) {
-        guard let presenter = topmostViewController() else {
-            AppLogger.error("⟐ document export: no window to present from", context: ["file": fileURL.lastPathComponent])
-            return
-        }
         let picker = UIDocumentPickerViewController(
             forExporting: [fileURL],
             asCopy: true
@@ -44,16 +39,30 @@ enum NativeDocumentPicker {
         }
         activeDelegate = delegate
         picker.delegate = delegate
-        present(picker, from: presenter)
+        presentWhenReady(picker)
     }
 
-    private static func present(_ viewController: UIViewController, from presenter: UIViewController) {
-        if let coordinator = presenter.transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { _ in
+    private static func presentWhenReady(_ viewController: UIViewController) {
+        Task { @MainActor in
+            // Wait if an Alert / Menu / Sheet is currently mid-dismissal so UIKit does not drop present().
+            for _ in 0..<20 {
+                guard let presenter = topmostViewController() else { return }
+                if let presented = presenter.presentedViewController, presented.isBeingDismissed {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    continue
+                }
+                if presenter.transitionCoordinator != nil {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    continue
+                }
                 presenter.present(viewController, animated: true)
+                return
             }
-        } else {
-            presenter.present(viewController, animated: true)
+            if let presenter = topmostViewController() {
+                presenter.present(viewController, animated: true)
+            } else {
+                AppLogger.error("⟐ document picker: no presenter available")
+            }
         }
     }
 
