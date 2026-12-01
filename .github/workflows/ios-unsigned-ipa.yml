@@ -1,0 +1,120 @@
+
+name: iOS Personal Build (Unsigned IPA)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Yuedu Reader
+    runs-on: xcode-27
+
+    env:
+      PROJECT_PATH: Yuedu-Reader.xcodeproj
+      SCHEME: Yuedu-Reader
+      CONFIGURATION: Debug
+      DERIVED_DATA: ${{ github.workspace }}/.ci/YueduDerivedData
+      PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
+
+    steps:
+      # 1. 获取源码
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # 2. 检查 Xcode 环境
+      - name: Check Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcodebuild -list -project "$PROJECT_PATH"
+
+      # 3. 创建编译目录
+      - name: Prepare build directories
+        run: |
+          mkdir -p "$DERIVED_DATA"
+          mkdir -p "$PACKAGE_CACHE"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+      # 4. 解析 Swift Package 依赖
+      - name: Resolve packages
+        run: |
+          xcodebuild \
+            -resolvePackageDependencies \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
+
+      # 5. 编译 iOS App（自用版本）
+      - name: Build iOS App
+        run: |
+          set -o pipefail
+
+          echo "Building Yuedu Reader Personal Edition"
+          echo "Compilation conditions: DEBUG PERSONAL_BUILD"
+
+          xcodebuild build \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG PERSONAL_BUILD' \
+            | tee "$GITHUB_WORKSPACE/output/build.log"
+
+      # 6. 查找编译生成的 App
+      - name: Locate application
+        run: |
+          APP_PATH=$(find "$DERIVED_DATA/Build/Products" \
+            -maxdepth 2 \
+            -name "*.app" \
+            -type d \
+            | head -n 1)
+
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: No .app found"
+            exit 1
+          fi
+
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+          echo "Found: $APP_PATH"
+
+      # 7. 打包无签名 IPA
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/output/Payload"
+
+          cp -R "$APP_PATH" \
+            "$GITHUB_WORKSPACE/output/Payload/"
+
+          cd "$GITHUB_WORKSPACE/output"
+
+          zip -r Yuedu-Reader-unsigned.ipa Payload
+
+          rm -rf Payload
+
+      # 8. 上传 IPA 编译产物
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yuedu-Reader-unsigned-IPA
+          path: output/Yuedu-Reader-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      # 9. 上传编译日志
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yuedu-Reader-build-log
+          path: output/build.log
+          if-no-files-found: ignore
+          retention-days: 7
