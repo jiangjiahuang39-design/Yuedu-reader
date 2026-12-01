@@ -742,6 +742,10 @@ enum SharedImportPayloadClassifier {
             do {
                 root = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
             } catch {
+                if let text = String(data: data, encoding: .utf8),
+                   text.contains("\"bookSourceUrl\"") || text.contains("\"bookSourceName\"") || text.contains("\"baseURL\"") {
+                    return .bookSource(fileExtension: ext.isEmpty ? "json" : ext)
+                }
                 if textLocalBookExtensions.contains(ext) || looksLikeText(data) {
                     let fallbackExt = ext == "json"
                         ? "txt"
@@ -845,17 +849,21 @@ enum SharedImportPayloadClassifier {
 
     private static func looksLikeBookSourceRoot(_ root: Any) -> Bool {
         if let dictionary = root as? [String: Any] {
-            if dictionary["bookSources"] != nil { return true }
+            if dictionary["bookSources"] != nil || dictionary["sources"] != nil { return true }
             return looksLikeBookSource(dictionary)
         }
-        if let array = root as? [[String: Any]] {
-            return array.contains(where: looksLikeBookSource)
+        if let array = root as? [Any] {
+            return array.compactMap { $0 as? [String: Any] }.contains(where: looksLikeBookSource)
         }
         return false
     }
 
     private static func looksLikeBookSource(_ dictionary: [String: Any]) -> Bool {
-        if dictionary["bookSourceUrl"] != nil || dictionary["bookSourceName"] != nil {
+        if dictionary["bookSourceUrl"] != nil
+            || dictionary["bookSourceName"] != nil
+            || dictionary["baseURL"] != nil
+            || dictionary["searchUrl"] != nil
+            || dictionary["ruleSearch"] != nil {
             return true
         }
         if dictionary["searchUrl"] != nil,
