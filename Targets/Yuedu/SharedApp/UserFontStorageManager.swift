@@ -69,6 +69,16 @@ final class UserFontStorageManager: Sendable {
             throw UserFontStorageError.invalidFontFile
         }
 
+        let fileBaseName = fileURL.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedDisplayName: String
+        if !metadata.familyName.isEmpty && metadata.familyName.unicodeScalars.contains(where: { !$0.isASCII }) {
+            resolvedDisplayName = metadata.familyName
+        } else if !fileBaseName.isEmpty && fileBaseName.unicodeScalars.contains(where: { !$0.isASCII }) {
+            resolvedDisplayName = fileBaseName
+        } else {
+            resolvedDisplayName = metadata.familyName
+        }
+
         for replaced in existingFonts
         where replaced.postScriptName == metadata.postScriptName
             && replaced.fileName != destination.lastPathComponent {
@@ -79,7 +89,7 @@ final class UserFontStorageManager: Sendable {
         return UserFontInfo(
             id: id,
             fileName: destination.lastPathComponent,
-            displayName: metadata.familyName,
+            displayName: resolvedDisplayName,
             familyName: metadata.familyName,
             postScriptName: metadata.postScriptName,
             addedAt: Date()
@@ -215,10 +225,14 @@ final class UserFontStorageManager: Sendable {
             descriptor,
             kCTFontNameAttribute
         ) as? String ?? ""
-        let familyName = CTFontDescriptorCopyAttribute(
+        let localizedFamily = CTFontDescriptorCopyLocalizedAttribute(
             descriptor,
-            kCTFontFamilyNameAttribute
-        ) as? String ?? ""
+            kCTFontFamilyNameAttribute,
+            nil
+        ) as? String
+        let familyName = (localizedFamily?.isEmpty == false ? localizedFamily : nil)
+            ?? (CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute) as? String)
+            ?? ""
         let styleName = CTFontDescriptorCopyAttribute(
             descriptor,
             kCTFontStyleNameAttribute
