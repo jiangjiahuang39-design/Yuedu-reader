@@ -175,21 +175,7 @@ struct yuedu_appApp: App {
         // First launch only, and only once the library is read: the read runs off the main
         // thread now, and evaluating `sources` here used to read the whole file inline on
         // every launch just to pass an argument that is ignored after the first.
-        BookSourceStore.shared.whenLoaded { library in
-            ExploreMode.initializeIfNeeded(hasImportedSources: !library.isEmpty)
-        }
-        _ = ExploreTabModel.shared
-        #if DEBUG
-        // UI tests pose as a storefront (`-debug-storefront-country CHN`) instead of reading
-        // the App Store's, which the simulator cannot change.
-        if let country = UserDefaults.standard.string(forKey: "debug-storefront-country") {
-            PublicLibraryAvailability.shared.receive(countryCode: country)
-        } else {
-            PublicLibraryAvailability.shared.start()
-        }
-        #else
-        PublicLibraryAvailability.shared.start()
-        #endif
+        // Personal edition: Explore tab and PublicLibraryAvailability disabled.
         // Frees the retired semantic-search model's ~258 MB on devices that had downloaded it.
         Task.detached(priority: .utility) { AIRetiredEmbeddingCleanup.run() }
         #if DEBUG
@@ -397,7 +383,7 @@ struct yuedu_appApp: App {
                 if newPhase == .active {
                     Task { await subscriptionStore.refreshAllEntitlements() }
                     Task { await subscriptionStore.reloadProductsIfStorefrontChanged() }
-                    Task { await PublicLibraryAvailability.shared.refresh() }
+                    // PublicLibraryAvailability disabled
                     Task { await SharedImportQueueDrainer.shared.drain() }
                     // A button tap while the app was suspended is waiting in the queue.
                     Task { await DownloadActivityCommandApplier.drainObserved() }
