@@ -85,7 +85,7 @@ struct TXTTocRuleListView: View {
                 )
             }
         }
-        .fileImporter(isPresented: $showingImportFile, allowedContentTypes: [.json, .plainText]) { result in
+        .nativeFileImporter(isPresented: $showingImportFile, allowedContentTypes: [.json, .plainText]) { result in
             importFile(result)
         }
         .alert(localized("從網址匯入"), isPresented: $showingImportURL) {
