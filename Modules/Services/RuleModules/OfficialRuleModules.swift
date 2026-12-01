@@ -31,18 +31,8 @@ enum OfficialRuleModules {
     /// The bundled files. The resources folder is flattened into the bundle, so they are found by
     /// name; `Assets` is looked in too, as `BrowserView` does for its scripts.
     static var bundledFiles: [URL] {
-        #if DEBUG
-        // UI-test hooks, compiled out of Release: `-no-official-modules` keeps tests off the
-        // official modules' sites; `-official-modules-dir <path>` reads them from a fixture folder.
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-no-official-modules") { return [] }
-        if let index = arguments.firstIndex(of: "-official-modules-dir"), arguments.indices.contains(index + 1) {
-            return files(in: URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
-        }
-        #endif
-        let found = (Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? [])
-            + (Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "Assets") ?? [])
-        return found.filter { $0.lastPathComponent.hasPrefix(filePrefix) }
+        // Personal edition: bundled official modules disabled.
+        return []
     }
 
     static func files(in folder: URL) -> [URL] {
