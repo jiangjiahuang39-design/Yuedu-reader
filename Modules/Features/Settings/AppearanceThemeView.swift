@@ -606,7 +606,16 @@ struct AppearanceThemeView: View {
             let payload = themeExportPayload
             Task { @MainActor in
                 do {
-                    let data = try await payload.exported(as: .yueduReaderStyle)
+                    let bundle = AppearanceCustomizationBundle(snapshot: payload.snapshot)
+                    let stylePayload = try ReaderStylePackagePayload.encode(
+                        bundle,
+                        kind: .appearance,
+                        assetIDs: payload.snapshot.readerStyleAssetIDs
+                    )
+                    let data = try await ReaderStylePackage.export(
+                        stylePayload,
+                        assetStore: .shared
+                    )
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent(payload.filename)
                     try data.write(to: url, options: .atomic)
                     NativeDocumentPicker.export(fileURL: url)
