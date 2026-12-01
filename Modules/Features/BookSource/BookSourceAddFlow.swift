@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - 新增來源配置
@@ -71,6 +72,7 @@ final class BookSourceAddFlow: ObservableObject {
     /// Parsed sources waiting for the sheet in front of them to finish dismissing before the
     /// confirmation list can be presented.
     private var queuedImportSources: [BookSource]?
+    private var activePickerDelegate: BookSourceDocumentPickerDelegate?
 
     init(store: BookSourceStore = .shared) {
         self.store = store
@@ -128,11 +130,61 @@ final class BookSourceAddFlow: ObservableObject {
     // MARK: Local import
 
     func requestFileImport() {
-        if BookSourceImportPresentationPolicy.requiresFirstLevelImporter {
-            fileImportSequence.select(.document)
-            showsImport = false
-        } else {
-            showsImportFile = true
+        presentDocumentPicker()
+    }
+
+    private func presentDocumentPicker() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+            ?? scenes.flatMap(\.windows).first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        guard let presenter = top else { return }
+
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: Self.importContentTypes,
+            asCopy: true
+        )
+        picker.allowsMultipleSelection = true
+        let delegate = BookSourceDocumentPickerDelegate { [weak self] urls in
+            guard let self else { return }
+            self.activePickerDelegate = nil
+            guard !urls.isEmpty else { return }
+            self.handleImportFiles(urls)
+        }
+        activePickerDelegate = delegate
+        picker.delegate = delegate
+        presenter.present(picker, animated: true)
+    }
+
+    private func handleImportFiles(_ urls: [URL]) {
+        var combinedSources: [BookSource] = []
+        var failures: [String] = []
+        for url in urls {
+            let isSecurityScoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if isSecurityScoped {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            do {
+                let data = try BookSourceStore.importData(contentsOf: url)
+                let parsed = try store.parseForImport(data: data, fileExtension: url.pathExtension)
+                combinedSources.append(contentsOf: parsed)
+            } catch let error as BookSourceStore.ImportError {
+                failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+            } catch {
+                AppLogger.error("Book source file could not be read", error: error,
+                                context: ["extension": url.pathExtension])
+                failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        if !combinedSources.isEmpty {
+            queueImportReview(combinedSources)
+        } else if !failures.isEmpty {
+            fail(failures.joined(separator: "\n"))
         }
     }
 
@@ -314,11 +366,6 @@ private struct BookSourceAddFlowPresentations: ViewModifier {
                     BookSourceImportSheet(flow: flow)
                 }
             }
-            .fileImporter(
-                isPresented: $flow.showsFirstLevelImportFile,
-                allowedContentTypes: BookSourceAddFlow.importContentTypes,
-                onCompletion: flow.handleImportFile
-            )
             .sheet(isPresented: $flow.showsNetworkImport, onDismiss: flow.presentQueuedImportReview) {
                 AdaptiveSheetContainer(maxWidth: DSLayout.readablePanelWidth) {
                     BookSourceNetworkImportSheet(flow: flow)
@@ -458,11 +505,6 @@ private struct BookSourceImportSheet: View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $flow.showsImportFile,
-            allowedContentTypes: BookSourceAddFlow.importContentTypes,
-            onCompletion: flow.handleImportFile
-        )
     }
 }
 
@@ -533,3 +575,25 @@ private struct BookSourceNetworkImportSheet: View {
     BookSourceImportSheet(flow: BookSourceAddFlow())
 }
 #endif
+
+
+@MainActor
+private final class BookSourceDocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let onComplete: ([URL]) -> Void
+
+    init(onComplete: @escaping ([URL]) -> Void) {
+        self.onComplete = onComplete
+    }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        Task { @MainActor in
+            onComplete(urls)
+        }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in
+            onComplete([])
+        }
+    }
+}
