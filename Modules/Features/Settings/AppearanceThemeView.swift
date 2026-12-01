@@ -602,10 +602,19 @@ struct AppearanceThemeView: View {
         // One export for the whole look, named after the theme on screen. There used to
         // be two — 導出主題 (one theme's colours and page backgrounds) and 導出全部自定義 —
         // but a theme is the whole look now, as an imported pack is (2026-09-29).
-        ShareLink(
-            item: themeExportPayload,
-            preview: SharePreview(selectedTheme.localizedName)
-        ) {
+        Button {
+            let payload = themeExportPayload
+            Task { @MainActor in
+                do {
+                    let data = try await payload.exported(as: .yueduReaderStyle)
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(payload.filename)
+                    try data.write(to: url, options: .atomic)
+                    NativeDocumentPicker.export(fileURL: url)
+                } catch {
+                    AppLogger.error("Theme export failed", error: error)
+                }
+            }
+        } label: {
             SettingsRowLabel(localized("導出主題"), systemImage: "square.and.arrow.up", role: .action)
         }
         // 刪除主題's confirmation, on a row that is always there: the 刪除主題 row goes
@@ -632,7 +641,7 @@ struct AppearanceThemeView: View {
         } label: {
             SettingsRowLabel(localized("導入主題"), systemImage: "square.and.arrow.down", role: .action)
         }
-        .fileImporter(
+        .nativeFileImporter(
             isPresented: $showThemeImporter,
             allowedContentTypes: [
                 .json,
