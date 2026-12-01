@@ -553,11 +553,10 @@ enum ShelfWorkLaunchMerge {
             await ShelfWorkMerger(store: store, positionStore: AppDependencies.live.readingPositionStore)
                 .mergeDuplicates()
         }
-        guard GlobalSettings.shared.iCloudAutoSync else {
-            // After the launch turn, so building the store never deletes anything under its caller.
-            Task { @MainActor in await merge() }
-            return
-        }
+        // Personal edition: iCloud disabled, run shelf merge directly without touching CloudKit.
+        Task { @MainActor in await merge() }
+        return
+        /*
         // `lastSyncDate` is set by a sync that completed; the current value is replayed first.
         waitingForSync = ICloudSyncManager.shared.$lastSyncDate
             .dropFirst()
@@ -570,6 +569,7 @@ enum ShelfWorkLaunchMerge {
                     Task { @MainActor in await merge() }
                 }
             }
+        */
     }
 }
 
