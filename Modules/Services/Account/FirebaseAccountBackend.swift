@@ -13,8 +13,8 @@ import Foundation
 @MainActor
 final class FirebaseAccountBackend: AccountBackend {
     private let functionsRegion = "asia-east1"
-    private let db = Firestore.firestore()
-    private let storage = Storage.storage()
+    private lazy var db = Firestore.firestore()
+    private lazy var storage = Storage.storage()
 
     /// Collections whose local shadow must be cleared when the account changes.
     static let shadowCollections = [
