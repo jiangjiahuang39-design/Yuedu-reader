@@ -27,25 +27,23 @@ enum NativeDocumentPicker {
     }
 
     static func export(fileURL: URL, onComplete: ((Result<URL, Error>) -> Void)? = nil) {
-        let picker = UIDocumentPickerViewController(
-            forExporting: [fileURL],
-            asCopy: true
-        )
-        let delegate = NativeDocumentPickerDelegate { urls in
-            activeDelegate = nil
-            if let first = urls.first {
-                onComplete?(.success(first))
+        let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        activity.completionWithItemsHandler = { _, completed, _, error in
+            Task { @MainActor in
+                if let error {
+                    onComplete?(.failure(error))
+                } else if completed {
+                    onComplete?(.success(fileURL))
+                }
             }
         }
-        activeDelegate = delegate
-        picker.delegate = delegate
-        presentWhenReady(picker)
+        presentWhenReady(activity)
     }
 
-    private static func presentWhenReady(_ viewController: UIViewController) {
+    static func presentWhenReady(_ viewController: UIViewController) {
         Task { @MainActor in
             // Wait if an Alert / Menu / Sheet is currently mid-dismissal so UIKit does not drop present().
-            for _ in 0..<20 {
+            for _ in 0..<25 {
                 guard let presenter = topmostViewController() else { return }
                 if let presented = presenter.presentedViewController, presented.isBeingDismissed {
                     try? await Task.sleep(for: .milliseconds(80))
@@ -55,14 +53,29 @@ enum NativeDocumentPicker {
                     try? await Task.sleep(for: .milliseconds(80))
                     continue
                 }
+                configurePopoverIfNeeded(viewController, on: presenter)
                 presenter.present(viewController, animated: true)
                 return
             }
             if let presenter = topmostViewController() {
+                configurePopoverIfNeeded(viewController, on: presenter)
                 presenter.present(viewController, animated: true)
             } else {
                 AppLogger.error("⟐ document picker: no presenter available")
             }
+        }
+    }
+
+    private static func configurePopoverIfNeeded(_ viewController: UIViewController, on presenter: UIViewController) {
+        if let popover = viewController.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 0,
+                height: 0
+            )
+            popover.permittedArrowDirections = []
         }
     }
 
