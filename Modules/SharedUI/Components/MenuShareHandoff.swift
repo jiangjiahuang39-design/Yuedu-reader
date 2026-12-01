@@ -13,16 +13,16 @@ struct PendingShareExport<Item: Transferable>: Identifiable {
 struct ShareExportSheet<Item: Transferable>: View {
     let export: PendingShareExport<Item>
     @Environment(\.dismiss) private var dismiss
-    @State private var exportError: String?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Button {
-                        exportItem()
+                        exportTransferableToShareSheet(export.item, filename: export.name)
+                        dismiss()
                     } label: {
-                        Label(localized("導出檔案"), systemImage: "square.and.arrow.up")
+                        Label(localized("分享"), systemImage: "square.and.arrow.up")
                     }
                 } footer: {
                     Text(export.name)
@@ -39,51 +39,8 @@ struct ShareExportSheet<Item: Transferable>: View {
                     Button(localized("取消")) { dismiss() }
                 }
             }
-            .alert(
-                localized("導出失敗"),
-                isPresented: Binding(
-                    get: { exportError != nil },
-                    set: { if !$0 { exportError = nil } }
-                )
-            ) {
-                Button(localized("確定"), role: .cancel) {}
-            } message: {
-                Text(exportError ?? "")
-            }
         }
         .presentationDetents([.medium])
-    }
-
-    @MainActor
-    private func exportItem() {
-        if let direct = export.item as? any DirectFileExportable {
-            do {
-                let url = try direct.writeTempExportFile()
-                NativeDocumentPicker.export(fileURL: url)
-            } catch {
-                exportError = error.localizedDescription
-            }
-            return
-        }
-        if let url = export.item as? URL {
-            NativeDocumentPicker.export(fileURL: url)
-            return
-        }
-        if #available(iOS 18.2, *) {
-            Task { @MainActor in
-                do {
-                    let data = try await exportFirstMatchingData(export.item)
-                    let safeName = export.name.isEmpty ? "export.dat" : export.name
-                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
-                    try data.write(to: url, options: .atomic)
-                    NativeDocumentPicker.export(fileURL: url)
-                } catch {
-                    exportError = error.localizedDescription
-                }
-            }
-        } else {
-            exportError = localized("當前系統版本不支援此導出方式")
-        }
     }
 }
 
@@ -95,9 +52,43 @@ struct MenuShareRow<Item: Transferable>: View {
 
     var body: some View {
         Button {
-            onHandoff(makeExport())
+            let export = makeExport()
+            exportTransferableToShareSheet(export.item, filename: export.name)
         } label: {
             Label(label, systemImage: systemImage)
+        }
+    }
+}
+
+@MainActor
+private func exportTransferableToShareSheet<Item: Transferable>(
+    _ item: Item,
+    filename: String
+) {
+    if let direct = item as? any DirectFileExportable {
+        do {
+            let url = try direct.writeTempExportFile()
+            SystemShareSheet.present(fileURL: url)
+        } catch {
+            AppLogger.error("⟐ menu export failed", error: error, context: ["file": filename])
+        }
+        return
+    }
+    if let url = item as? URL {
+        SystemShareSheet.present(fileURL: url)
+        return
+    }
+    if #available(iOS 18.2, *) {
+        Task { @MainActor in
+            do {
+                let data = try await exportFirstMatchingData(item)
+                let safeName = filename.isEmpty ? "export.dat" : filename
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+                try data.write(to: url, options: .atomic)
+                SystemShareSheet.present(fileURL: url)
+            } catch {
+                AppLogger.error("⟐ menu export failed", error: error, context: ["file": filename])
+            }
         }
     }
 }
