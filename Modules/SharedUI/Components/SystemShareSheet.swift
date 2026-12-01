@@ -42,10 +42,12 @@ enum NativeDocumentPicker {
 
     static func presentWhenReady(_ viewController: UIViewController) {
         Task { @MainActor in
-            // Wait if an Alert / Menu / Sheet is currently mid-dismissal so UIKit does not drop present().
+            // Let any SwiftUI .alert / .confirmationDialog / Menu dismissal begin cleanly first.
+            try? await Task.sleep(for: .milliseconds(150))
             for _ in 0..<25 {
                 guard let presenter = topmostViewController() else { return }
-                if let presented = presenter.presentedViewController, presented.isBeingDismissed {
+                if let presented = presenter.presentedViewController,
+                   (presented.isBeingDismissed || presented is UIAlertController) {
                     try? await Task.sleep(for: .milliseconds(80))
                     continue
                 }
@@ -84,7 +86,9 @@ enum NativeDocumentPicker {
         let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         let window = activeScene?.windows.first(where: \.isKeyWindow) ?? activeScene?.windows.first
         guard var top = window?.rootViewController else { return nil }
-        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+        while let presented = top.presentedViewController,
+              !presented.isBeingDismissed,
+              !(presented is UIAlertController) {
             top = presented
         }
         return top
