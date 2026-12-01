@@ -13,23 +13,16 @@ struct PendingShareExport<Item: Transferable>: Identifiable {
 struct ShareExportSheet<Item: Transferable>: View {
     let export: PendingShareExport<Item>
     @Environment(\.dismiss) private var dismiss
+    @State private var exportError: String?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if #available(iOS 18.2, *) {
-                        Button {
-                            exportTransferableItem(export.item, filename: export.name) {
-                                dismiss()
-                            }
-                        } label: {
-                            Label(localized("導出檔案"), systemImage: "square.and.arrow.up")
-                        }
-                    } else {
-                        ShareLink(item: export.item, preview: SharePreview(export.name)) {
-                            Label(localized("分享"), systemImage: "square.and.arrow.up")
-                        }
+                    Button {
+                        exportItem()
+                    } label: {
+                        Label(localized("導出檔案"), systemImage: "square.and.arrow.up")
                     }
                 } footer: {
                     Text(export.name)
@@ -46,8 +39,51 @@ struct ShareExportSheet<Item: Transferable>: View {
                     Button(localized("取消")) { dismiss() }
                 }
             }
+            .alert(
+                localized("導出失敗"),
+                isPresented: Binding(
+                    get: { exportError != nil },
+                    set: { if !$0 { exportError = nil } }
+                )
+            ) {
+                Button(localized("確定"), role: .cancel) {}
+            } message: {
+                Text(exportError ?? "")
+            }
         }
         .presentationDetents([.medium])
+    }
+
+    @MainActor
+    private func exportItem() {
+        if let direct = export.item as? any DirectFileExportable {
+            do {
+                let url = try direct.writeTempExportFile()
+                NativeDocumentPicker.export(fileURL: url)
+            } catch {
+                exportError = error.localizedDescription
+            }
+            return
+        }
+        if let url = export.item as? URL {
+            NativeDocumentPicker.export(fileURL: url)
+            return
+        }
+        if #available(iOS 18.2, *) {
+            Task { @MainActor in
+                do {
+                    let data = try await exportFirstMatchingData(export.item)
+                    let safeName = export.name.isEmpty ? "export.dat" : export.name
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+                    try data.write(to: url, options: .atomic)
+                    NativeDocumentPicker.export(fileURL: url)
+                } catch {
+                    exportError = error.localizedDescription
+                }
+            }
+        } else {
+            exportError = localized("當前系統版本不支援此導出方式")
+        }
     }
 }
 
@@ -58,48 +94,24 @@ struct MenuShareRow<Item: Transferable>: View {
     let onHandoff: (PendingShareExport<Item>) -> Void
 
     var body: some View {
-        if #available(iOS 18.2, *) {
-            Button {
-                let export = makeExport()
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(150))
-                    exportTransferableItem(export.item, filename: export.name)
-                }
-            } label: {
-                Label(label, systemImage: systemImage)
-            }
-        } else {
-            Button {
-                onHandoff(makeExport())
-            } label: {
-                Label(label, systemImage: systemImage)
-            }
+        Button {
+            onHandoff(makeExport())
+        } label: {
+            Label(label, systemImage: systemImage)
         }
     }
 }
 
 @available(iOS 18.2, *)
-@MainActor
-private func exportTransferableItem<Item: Transferable>(
-    _ item: Item,
-    filename: String,
-    afterWrite: (() -> Void)? = nil
-) {
-    if let url = item as? URL {
-        afterWrite?()
-        NativeDocumentPicker.export(fileURL: url)
-        return
-    }
-    Task { @MainActor in
+private func exportFirstMatchingData<Item: Transferable>(_ item: Item) async throws -> Data {
+    let candidates: [UTType] = [.json, .plainText, .svg, .data, .item]
+    var lastError: Error?
+    for type in candidates {
         do {
-            let data = try await item.exported(as: .data)
-            let safeName = filename.isEmpty ? "export.dat" : filename
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
-            try data.write(to: url, options: .atomic)
-            afterWrite?()
-            NativeDocumentPicker.export(fileURL: url)
+            return try await item.exported(as: type)
         } catch {
-            AppLogger.error("⟐ menu export failed", error: error, context: ["file": filename])
+            lastError = error
         }
     }
+    throw lastError ?? CocoaError(.fileWriteUnknown)
 }
