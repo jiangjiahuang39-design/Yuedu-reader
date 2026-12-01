@@ -3,6 +3,7 @@ import Combine
 // Covers `User` (sent to its own async `link`/`delete`/`reauthenticate`). Not Sendable through
 // Firebase 13.0.1; remove `@preconcurrency` when FirebaseAuth marks `User` Sendable.
 @preconcurrency import FirebaseAuth
+import FirebaseCore
 import Foundation
 import GoogleSignIn
 import UIKit
@@ -50,51 +51,9 @@ final class FirebaseAuthManager: ObservableObject {
     private let gatewayStore = GatewaySessionStore.shared
 
     private init() {
-        currentUser = Auth.auth().currentUser
-
-        if !GatewayConfiguration.isConfigured, gatewayStore.hasSession {
-            // This build has no relay entry point (the normal case until an
-            // HTTPS host is verified). A session cached by another build must
-            // not make account traffic route into a service that does not exist.
-            gatewayStore.clearLocalSession()
-        }
-
-        if GatewayConfiguration.isConfigured, gatewayStore.hasSession, let cached = gatewayStore.user {
-            // A persisted Gateway session outranks a leftover SDK session: it is
-            // the only route that carries a refresh token for this install.
-            apply(cached, route: .gateway)
-            signSDKOutOfGateway()
-            Task { await restoreGatewaySession() }
-        } else if let sdkUser = currentUser {
-            apply(AccountUser(firebaseUser: sdkUser), route: .direct)
-        } else {
-            apply(nil, route: nil)
-        }
-
-        authStateHandle = Auth.auth().addStateDidChangeListener { [weak self] _, user in
-            Task { @MainActor in
-                guard let self else { return }
-                // The Gateway owns the session in this mode. A leftover SDK user
-                // (or an SDK sign-out triggered while adopting the Gateway) must
-                // never overwrite the Gateway account with nil.
-                if self.activeRoute == .gateway {
-                    if user != nil {
-                        self.signSDKOutOfGateway()
-                    }
-                    return
-                }
-                self.currentUser = user
-                guard let user else {
-                    self.apply(nil, route: nil)
-                    await SubscriptionStore.shared.authenticationDidChange(isAuthenticated: false)
-                    return
-                }
-                self.apply(AccountUser(firebaseUser: user), route: .direct)
-                AuthRouteMemory.lastSuccessfulRoute = .direct
-                await SubscriptionStore.shared.authenticationDidChange(isAuthenticated: true)
-                await FirestoreSyncManager.shared.syncAfterSignIn()
-            }
-        }
+        // Personal edition: keep signed out when FirebaseApp is not configured.
+        currentUser = nil
+        apply(nil, route: nil)
     }
 
     func prepareAppleRequest(_ request: ASAuthorizationAppleIDRequest) {
@@ -400,7 +359,9 @@ final class FirebaseAuthManager: ObservableObject {
             return
         }
 
-        try Auth.auth().signOut()
+        if FirebaseApp.app() != nil {
+            try Auth.auth().signOut()
+        }
         gatewayStore.clearLocalSession()
         FirestoreSyncManager.shared.resetLocalSyncState()
         apply(nil, route: nil)
