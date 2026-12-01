@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct GlobalFontSettingsView: View {
@@ -8,6 +9,7 @@ struct GlobalFontSettingsView: View {
     @State private var showsPaywall = false
     @State private var importError: GlobalFontImportError?
     @State private var fontToDelete: UserFontInfo?
+    @State private var pickerDelegate: GlobalFontDocumentPickerDelegate?
 
     var body: some View {
         Form {
@@ -54,7 +56,7 @@ struct GlobalFontSettingsView: View {
                 // Pro: the entry locks, fonts imported earlier stay usable.
                 let locked = !ReaderPremiumVisibilityPolicy(isProActive: subscription.isProActive).allowsFontImport
                 Button {
-                    if locked { showsPaywall = true } else { showingImporter = true }
+                    if locked { showsPaywall = true } else { presentFontPicker() }
                 } label: {
                     HStack {
                         Label(localized("匯入字體..."), systemImage: locked ? "lock.fill" : "plus")
@@ -79,12 +81,6 @@ struct GlobalFontSettingsView: View {
             PaywallView(highlightedFeature: .customFonts)
                 .environmentObject(subscription)
         }
-        .fileImporter(
-            isPresented: $showingImporter,
-            allowedContentTypes: Self.fontContentTypes,
-            allowsMultipleSelection: false,
-            onCompletion: handleImport
-        )
         .alert(item: $importError) { error in
             Alert(
                 title: Text(localized("字體匯入失敗")),
@@ -145,16 +141,52 @@ struct GlobalFontSettingsView: View {
         UTType(filenameExtension: "otf") ?? .data,
     ]
 
+    private func presentFontPicker() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+            ?? scenes.flatMap(\.windows).first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        guard let presenter = top else { return }
+
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: Self.fontContentTypes,
+            asCopy: true
+        )
+        picker.allowsMultipleSelection = true
+        let delegate = GlobalFontDocumentPickerDelegate { urls in
+            pickerDelegate = nil
+            guard !urls.isEmpty else { return }
+            handleImport(.success(urls))
+        }
+        pickerDelegate = delegate
+        picker.delegate = delegate
+        presenter.present(picker, animated: true)
+    }
+
     private func handleImport(_ result: Result<[URL], Error>) {
         do {
-            guard let url = try result.get().first else { return }
-            let shouldStopAccessing = url.startAccessingSecurityScopedResource()
-            defer {
-                if shouldStopAccessing {
-                    url.stopAccessingSecurityScopedResource()
+            let urls = try result.get()
+            guard !urls.isEmpty else { return }
+            var failures: [String] = []
+            for url in urls {
+                let shouldStopAccessing = url.startAccessingSecurityScopedResource()
+                defer {
+                    if shouldStopAccessing {
+                        url.stopAccessingSecurityScopedResource()
+                    }
+                }
+                do {
+                    try settings.importGlobalFont(from: url)
+                } catch {
+                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
             }
-            try settings.importGlobalFont(from: url)
+            if !failures.isEmpty {
+                importError = GlobalFontImportError(message: failures.joined(separator: "\n"))
+            }
         } catch {
             importError = GlobalFontImportError(message: error.localizedDescription)
         }
@@ -169,5 +201,27 @@ private struct GlobalFontImportError: Identifiable {
 #Preview {
     NavigationStack {
         GlobalFontSettingsView()
+    }
+}
+
+
+@MainActor
+private final class GlobalFontDocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let onComplete: ([URL]) -> Void
+
+    init(onComplete: @escaping ([URL]) -> Void) {
+        self.onComplete = onComplete
+    }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        Task { @MainActor in
+            onComplete(urls)
+        }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in
+            onComplete([])
+        }
     }
 }
