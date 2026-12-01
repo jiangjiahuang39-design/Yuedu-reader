@@ -64,4 +64,4 @@ jobs:
         with:
           name: Yuedu-Reader-unsigned-ipa
           path: Yuedu-Reader-unsigned.ipa
-          retention-days: 14
+          retention-days: 3
