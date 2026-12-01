@@ -62,7 +62,7 @@ struct TTSSettingsView: View {
                 NavigationStack { settingsPage }
             }
         }
-        .fileImporter(
+        .nativeFileImporter(
             isPresented: $showSourceFileImporter,
             allowedContentTypes: [.json, .plainText],
             allowsMultipleSelection: false
