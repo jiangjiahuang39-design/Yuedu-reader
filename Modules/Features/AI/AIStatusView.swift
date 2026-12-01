@@ -78,8 +78,19 @@ struct AIStatusView: View {
         .themedAppSurface(for: .settings)
         .navigationTitle(localized("AI 狀態與診斷"))
         .toolbarTitleDisplayMode(.inline)
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "Yuedu-AI-diagnostics") { result in
-            if case .failure = result { exportError = localized("診斷匯出失敗") }
+        .onChange(of: exporting) { _, newValue in
+            guard newValue else { return }
+            exporting = false
+            guard let document else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Yuedu-AI-diagnostics.json")
+            do {
+                try document.data.write(to: url, options: .atomic)
+                NativeDocumentPicker.export(fileURL: url) { result in
+                    if case .failure = result { exportError = localized("診斷匯出失敗") }
+                }
+            } catch {
+                exportError = localized("診斷匯出失敗")
+            }
         }
     }
     private var indexDescription: String {
