@@ -20,10 +20,23 @@ import UniformTypeIdentifiers
 /// content is built eagerly with its parent row, so encoding at construction time would
 /// re-serialize every visible source on every layout pass. The snapshot also keeps the encode
 /// off `BookSourceStore`, which is main-actor state the transfer closure must not reach into.
-struct BookSourceExportFile: Transferable {
+protocol DirectFileExportable {
+    func writeTempExportFile() throws -> URL
+}
+
+struct BookSourceExportFile: Transferable, DirectFileExportable {
     /// Filename including the `.json` extension. Build it with `filename(for:)`.
     let filename: String
     let sources: [BookSource]
+
+    func writeTempExportFile() throws -> URL {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        let data = try encoder.encode(sources)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .json) { file in
