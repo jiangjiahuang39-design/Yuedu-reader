@@ -1,4 +1,3 @@
-
 name: iOS Personal Build (Unsigned IPA)
 
 on:
@@ -69,6 +68,30 @@ jobs:
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG PERSONAL_BUILD' \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             | tee "$GITHUB_WORKSPACE/output/build.log"
+
+
+
+      - name: Inspect Readium resource accessor
+        if: always()
+        run: |
+          echo "===== Generated resource accessor ====="
+          find "$DERIVED_DATA/Build/Intermediates.noindex" \
+            -path '*ReadiumShared*t.build/DerivedSources/resource_bundle_accessor.swift' \
+            -type f \
+            -print \
+            -exec sed -n '1,100p' {} \;
+
+          echo "===== Readium module declarations ====="
+          find "$PACKAGE_CACHE" \
+            -path '*swift-toolkit*' \
+            -type f \
+            -name '*.swift' \
+            -exec grep -nHE \
+            'static let module|static var module|class module|struct module|enum module' {} \; \
+            || true
+
+
+
 
       # 6. 查找编译生成的 App
       - name: Locate application
