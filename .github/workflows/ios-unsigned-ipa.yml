@@ -1,34 +1,43 @@
+
 name: iOS Personal Build (Unsigned IPA)
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
     name: Build Yuedu Reader
     runs-on: xcode-27
+
     env:
       PROJECT_PATH: Yuedu-Reader.xcodeproj
       SCHEME: Yuedu-Reader
       CONFIGURATION: Debug
       DERIVED_DATA: ${{ github.workspace }}/.ci/YueduDerivedData
       PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
+
     steps:
       # 1. 获取源码
       - name: Checkout source
         uses: actions/checkout@v4
+
       # 2. 检查 Xcode 环境
       - name: Check Xcode
         run: |
           xcodebuild -version
           xcodebuild -showsdks
           xcodebuild -list -project "$PROJECT_PATH"
+
       # 3. 创建编译目录
       - name: Prepare build directories
         run: |
           mkdir -p "$DERIVED_DATA"
           mkdir -p "$PACKAGE_CACHE"
           mkdir -p "$GITHUB_WORKSPACE/output"
+
       # 4. 解析 Swift Package 依赖
       - name: Resolve packages
         run: |
@@ -37,60 +46,12 @@ jobs:
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
-      # 5. 修正 GTMAppAuth 的 AppAuth 依赖
-      - name: Patch GTMAppAuth AppAuth dependency
-        run: |
-          PACKAGE_FILE="$PACKAGE_CACHE/checkouts/GTMAppAuth/Package.swift"
-          if [ ! -f "$PACKAGE_FILE" ]; then
-            echo "ERROR: GTMAppAuth Package.swift not found"
-            exit 1
-          fi
-          python3 - "$PACKAGE_FILE" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-          path = Path(sys.argv[1])
-          content = path.read_text()
-          if '.product(name: "AppAuth", package: "AppAuth-iOS")' in content:
-              print("AppAuth dependency already exists")
-          else:
-              pattern = (
-                  r'(\.product\(name: "AppAuthCore", '
-                  r'package: "AppAuth-iOS"\)),?'
-              )
-              replacement = (
-                  r'\1,\n            '
-                  r'.product(name: "AppAuth", package: "AppAuth-iOS")'
-              )
-              content, count = re.subn(
-                  pattern,
-                  replacement,
-                  content,
-                  count=1
-              )
-              if count != 1:
-                  raise SystemExit(
-                      "ERROR: Could not locate GTMAppAuth AppAuthCore dependency"
-                  )
-              path.write_text(content)
-              print("Added AppAuth product dependency")
-          PY
-          echo "===== Patched GTMAppAuth dependencies ====="
-          grep -n "AppAuth" "$PACKAGE_FILE"
-      # 6. 重新解析修正后的依赖图
-      - name: Resolve patched package graph
-        run: |
-          xcodebuild \
-            -resolvePackageDependencies \
-            -project "$PROJECT_PATH" \
-            -scheme "$SCHEME" \
-            -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
-      # 7. 编译 iOS App（自用版本）
+
+      # 5. 编译 iOS App
       - name: Build iOS App
         run: |
           set -o pipefail
-          echo "Building Yuedu Reader Personal Edition"
-          echo "Compilation conditions: DEBUG PERSONAL_BUILD"
+
           xcodebuild build \
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
@@ -102,28 +63,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG PERSONAL_BUILD' \
-            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             | tee "$GITHUB_WORKSPACE/output/build.log"
-      # 8. 检查 Readium 资源访问器
-      - name: Inspect Readium resource accessor
-        if: always()
-        run: |
-          echo "===== Generated resource accessor ====="
-          find "$DERIVED_DATA/Build/Intermediates.noindex" \
-            -path '*ReadiumShared*t.build/DerivedSources/resource_bundle_accessor.swift' \
-            -type f \
-            -print \
-            -exec sed -n '1,100p' {} \;
-          echo "===== Readium module declarations ====="
-          find "$PACKAGE_CACHE" \
-            -path '*swift-toolkit*' \
-            -type f \
-            -name '*.swift' \
-            -exec grep -nHE \
-            'static let module|static var module|class module|struct module|enum module' {} \; \
-            || true
-      # 9. 查找编译生成的 App
+
+      # 6. 查找编译生成的 App
       - name: Locate application
         run: |
           APP_PATH=$(find "$DERIVED_DATA/Build/Products" \
@@ -131,22 +73,30 @@ jobs:
             -name "*.app" \
             -type d \
             | head -n 1)
+
           if [ -z "$APP_PATH" ]; then
             echo "ERROR: No .app found"
             exit 1
           fi
+
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
           echo "Found: $APP_PATH"
-      # 10. 打包无签名 IPA
+
+      # 7. 打包无签名 IPA
       - name: Package unsigned IPA
         run: |
           mkdir -p "$GITHUB_WORKSPACE/output/Payload"
+
           cp -R "$APP_PATH" \
             "$GITHUB_WORKSPACE/output/Payload/"
+
           cd "$GITHUB_WORKSPACE/output"
+
           zip -r Yuedu-Reader-unsigned.ipa Payload
+
           rm -rf Payload
-      # 11. 上传 IPA 编译产物
+
+      # 8. 上传 IPA 编译产物
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
@@ -154,7 +104,8 @@ jobs:
           path: output/Yuedu-Reader-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
-      # 12. 上传编译日志
+
+      # 9. 保存编译日志
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
