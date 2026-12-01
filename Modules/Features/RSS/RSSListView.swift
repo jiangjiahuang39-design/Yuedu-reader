@@ -261,24 +261,36 @@ struct RSSListView: View {
             .sheet(item: $sourceForInfo) { source in
                 RSSSourceInfoSheet(source: source, store: store)
             }
-            .fileExporter(
-                isPresented: $showOPMLExporter,
-                document: RSSOPMLDocument(sources: store.sources.sorted(by: { $0.sortOrder < $1.sortOrder })),
-                contentType: RSSOPMLDocument.exportContentType,
-                defaultFilename: "yuedu-rss.opml"
-            ) { reportExportResult($0, format: .opml) }
-            .fileImporter(
+            .onChange(of: showOPMLExporter) { _, newValue in
+                guard newValue else { return }
+                showOPMLExporter = false
+                let doc = RSSOPMLDocument(sources: store.sources.sorted(by: { $0.sortOrder < $1.sortOrder }))
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("yuedu-rss.opml")
+                do {
+                    try Data(doc.text.utf8).write(to: url, options: .atomic)
+                    NativeDocumentPicker.export(fileURL: url) { reportExportResult($0, format: .opml) }
+                } catch {
+                    reportExportResult(.failure(error), format: .opml)
+                }
+            }
+            .nativeFileImporter(
                 isPresented: $showJSONImporter,
                 allowedContentTypes: [.json, .data],
                 allowsMultipleSelection: false,
                 onCompletion: importLegadoJSON
             )
-            .fileExporter(
-                isPresented: $showJSONExporter,
-                document: RSSJSONDocument(sources: store.sources.sorted(by: { $0.sortOrder < $1.sortOrder })),
-                contentType: .json,
-                defaultFilename: "yuedu-rss-legado.json"
-            ) { reportExportResult($0, format: .legadoJSON) }
+            .onChange(of: showJSONExporter) { _, newValue in
+                guard newValue else { return }
+                showJSONExporter = false
+                let doc = RSSJSONDocument(sources: store.sources.sorted(by: { $0.sortOrder < $1.sortOrder }))
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("yuedu-rss-legado.json")
+                do {
+                    try doc.exportedData().write(to: url, options: .atomic)
+                    NativeDocumentPicker.export(fileURL: url) { reportExportResult($0, format: .legadoJSON) }
+                } catch {
+                    reportExportResult(.failure(error), format: .legadoJSON)
+                }
+            }
             .sheet(isPresented: $showSettings) {
                 RSSSettingsContentView(isPresented: $showSettings)
             }
@@ -1204,7 +1216,7 @@ struct RSSOPMLImportSheet: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
-            .fileImporter(
+            .nativeFileImporter(
                 isPresented: $showFileImporter,
                 allowedContentTypes: opmlContentTypes,
                 allowsMultipleSelection: false
