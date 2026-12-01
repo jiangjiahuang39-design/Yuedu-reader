@@ -63,10 +63,11 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$PACKAGE_CACHE" \
-            CODE_SIGNING_ALLOWED=NO \
+                        CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG PERSONAL_BUILD' \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             | tee "$GITHUB_WORKSPACE/output/build.log"
 
       # 6. 查找编译生成的 App
