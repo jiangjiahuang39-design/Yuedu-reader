@@ -20,7 +20,7 @@ final class FirestoreSyncManager: ObservableObject {
 
     @Published private(set) var state: SyncState = .idle
 
-    private let db = Firestore.firestore()
+    private lazy var db = Firestore.firestore()
     private var cancellables = Set<AnyCancellable>()
     private var pushWorkItems: [String: Task<Void, Never>] = [:]
     private var pendingPositions: [String: SyncedReadingPosition] = [:]
