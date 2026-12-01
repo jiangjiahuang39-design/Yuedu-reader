@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - Add Book Entry
@@ -59,6 +60,7 @@ struct FileImportTab: View {
     @State private var completedCount = 0
     @State private var totalCount = 0
     @State private var errorMsg: String?
+    @State private var pickerDelegate: AddBookDocumentPickerDelegate?
 
     var body: some View {
         ScrollView {
@@ -68,7 +70,7 @@ struct FileImportTab: View {
                     detail: localized("支援純文字（.txt / .md / .markdown / .json）、電子書（.epub）、沒有 DRM 的 Kindle 電子書（.azw3 / .azw / .mobi / .prc）、PDF（.pdf）、本地漫畫（.cbz / .zip）與音訊（.mp3 / .m4a / .m4b / .aac / .flac / .wav）格式。選取後系統自動識別內容。"))
 
                 Button {
-                    showFilePicker = true
+                    presentDocumentPicker()
                 } label: {
                     VStack(spacing: DSSpacing.md) {
                         Image(systemName: "folder.badge.plus")
@@ -106,39 +108,53 @@ struct FileImportTab: View {
             .padding()
         }
         .softScrollEdges()
-        .fileImporter(isPresented: $showFilePicker,
-                      allowedContentTypes: LocalBookImportService.supportedContentTypes,
-                      allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                guard !urls.isEmpty else { return }
-                isLoading = true
-                errorMsg = nil
-                completedCount = 0
-                totalCount = urls.count
-                importTask = Task { @MainActor in
-                    defer { isLoading = false }
-                    do {
-                        let imported = try await LocalBookImportService.importBooks(at: urls, store: store) { index, filename in
-                            completedCount = index
-                            currentFile = filename
-                        }
-                        completedCount = urls.count
-                        if imported.failures.isEmpty { onDismiss() }
-                        else { errorMsg = imported.failures.joined(separator: "\n") }
-                    } catch is CancellationError {
-                        // Completed imports remain on the shelf; no staged files
-                        // or uncommitted confirmation state outlive this view.
-                    } catch {
-                        errorMsg = error.localizedDescription
-                    }
-                }
-            case .failure(let error):
-                errorMsg = error.localizedDescription
-            }
-        }
         .interactiveDismissDisabled(isLoading)
         .onDisappear { importTask?.cancel() }
+    }
+
+    private func presentDocumentPicker() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+            ?? scenes.flatMap(\.windows).first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        guard let presenter = top else { return }
+
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: LocalBookImportService.supportedContentTypes,
+            asCopy: true
+        )
+        picker.allowsMultipleSelection = true
+        let delegate = AddBookDocumentPickerDelegate { urls in
+            pickerDelegate = nil
+            guard !urls.isEmpty else { return }
+            isLoading = true
+            errorMsg = nil
+            completedCount = 0
+            totalCount = urls.count
+            importTask = Task { @MainActor in
+                defer { isLoading = false }
+                do {
+                    let imported = try await LocalBookImportService.importBooks(at: urls, store: store) { index, filename in
+                        completedCount = index
+                        currentFile = filename
+                    }
+                    completedCount = urls.count
+                    if imported.failures.isEmpty { onDismiss() }
+                    else { errorMsg = imported.failures.joined(separator: "\n") }
+                } catch is CancellationError {
+                    // Completed imports remain on the shelf; no staged files
+                    // or uncommitted confirmation state outlive this view.
+                } catch {
+                    errorMsg = error.localizedDescription
+                }
+            }
+        }
+        pickerDelegate = delegate
+        picker.delegate = delegate
+        presenter.present(picker, animated: true)
     }
 
     static func stagedCopy(of url: URL) throws -> URL {
@@ -375,4 +391,26 @@ struct HintCard: View {
 #Preview{
         AddBookView()
             .environmentObject(BookStore())
+}
+
+
+@MainActor
+private final class AddBookDocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let onComplete: ([URL]) -> Void
+
+    init(onComplete: @escaping ([URL]) -> Void) {
+        self.onComplete = onComplete
+    }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        Task { @MainActor in
+            onComplete(urls)
+        }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in
+            onComplete([])
+        }
+    }
 }
