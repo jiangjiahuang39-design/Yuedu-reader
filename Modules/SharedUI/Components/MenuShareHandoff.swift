@@ -1,5 +1,6 @@
 import CoreTransferable
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct PendingShareExport<Item: Transferable>: Identifiable {
@@ -17,12 +18,18 @@ struct ShareExportSheet<Item: Transferable>: View {
         NavigationStack {
             List {
                 Section {
-                    Button {
-                        exportTransferableItem(export.item, filename: export.name) {
-                            dismiss()
+                    if #available(iOS 18.2, *) {
+                        Button {
+                            exportTransferableItem(export.item, filename: export.name) {
+                                dismiss()
+                            }
+                        } label: {
+                            Label(localized("導出檔案"), systemImage: "square.and.arrow.up")
                         }
-                    } label: {
-                        Label(localized("導出檔案"), systemImage: "square.and.arrow.up")
+                    } else {
+                        ShareLink(item: export.item, preview: SharePreview(export.name)) {
+                            Label(localized("分享"), systemImage: "square.and.arrow.up")
+                        }
                     }
                 } footer: {
                     Text(export.name)
@@ -51,18 +58,27 @@ struct MenuShareRow<Item: Transferable>: View {
     let onHandoff: (PendingShareExport<Item>) -> Void
 
     var body: some View {
-        Button {
-            let export = makeExport()
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(150))
-                exportTransferableItem(export.item, filename: export.name)
+        if #available(iOS 18.2, *) {
+            Button {
+                let export = makeExport()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    exportTransferableItem(export.item, filename: export.name)
+                }
+            } label: {
+                Label(label, systemImage: systemImage)
             }
-        } label: {
-            Label(label, systemImage: systemImage)
+        } else {
+            Button {
+                onHandoff(makeExport())
+            } label: {
+                Label(label, systemImage: systemImage)
+            }
         }
     }
 }
 
+@available(iOS 18.2, *)
 @MainActor
 private func exportTransferableItem<Item: Transferable>(
     _ item: Item,
