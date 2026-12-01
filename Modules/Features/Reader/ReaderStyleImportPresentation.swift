@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// What a 匯入 control on 閱讀設定 or one of its sub-pages asked for.
@@ -151,20 +152,16 @@ private struct ReaderStyleImportPresentationModifier: ViewModifier {
     @State private var alert: ReaderStyleImportAlert?
     /// The 匯入完成 sheet: what the file changed and where it landed.
     @State private var importProgress: CustomizationImportProgress?
+    @State private var pickerDelegate: ReaderStyleDocumentPickerDelegate?
 
     func body(content: Content) -> some View {
         content
-            .fileImporter(
-                isPresented: Binding(
-                    get: { route != nil },
-                    set: { if !$0 { route = nil } }
-                ),
-                allowedContentTypes: (route ?? .readerSettings).contentTypes,
-                allowsMultipleSelection: false,
-                onCompletion: handleImport
-            )
             .onChanged(of: route) { newValue in
-                if let newValue { activeRoute = newValue }
+                if let newValue {
+                    activeRoute = newValue
+                    route = nil
+                    presentDocumentPicker(for: newValue)
+                }
             }
             .customizationImportPrompt($pendingPlan, prompt: \.prompt) { pending in
                 apply(pending.plan)
@@ -183,20 +180,65 @@ private struct ReaderStyleImportPresentationModifier: ViewModifier {
             }
     }
 
+    private func presentDocumentPicker(for scope: ReaderStyleImportRoute) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+            ?? scenes.flatMap(\.windows).first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        guard let presenter = top else { return }
+
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: scope.contentTypes,
+            asCopy: true
+        )
+        picker.allowsMultipleSelection = (scope == .readerFont)
+        let delegate = ReaderStyleDocumentPickerDelegate { urls in
+            pickerDelegate = nil
+            guard !urls.isEmpty else {
+                activeRoute = nil
+                return
+            }
+            handleImport(.success(urls))
+        }
+        pickerDelegate = delegate
+        picker.delegate = delegate
+        presenter.present(picker, animated: true)
+    }
+
     private func handleImport(_ result: Result<[URL], Error>) {
         let scope = activeRoute ?? .readerSettings
         activeRoute = nil
         Task { @MainActor in
             do {
-                guard let url = try result.get().first else { return }
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                let urls = try result.get()
+                guard !urls.isEmpty else { return }
 
                 if scope == .readerFont {
-                    // The new font is selected; the 字體 row and the preview show it.
-                    try GlobalSettings.shared.importReaderFont(from: url)
+                    var failures: [String] = []
+                    for url in urls {
+                        let accessing = url.startAccessingSecurityScopedResource()
+                        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                        do {
+                            try GlobalSettings.shared.importReaderFont(from: url)
+                        } catch {
+                            failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                        }
+                    }
+                    if !failures.isEmpty {
+                        alert = ReaderStyleImportAlert(
+                            titleKey: "匯入失敗",
+                            message: failures.joined(separator: "\n")
+                        )
+                    }
                     return
                 }
+
+                guard let url = urls.first else { return }
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
                 if let target = scope.commentStyleTarget {
                     let message = try ReaderCommentStyleImporter.importFile(at: url, into: target)
                     alert = ReaderStyleImportAlert(titleKey: "SVG 匯入成功", message: message)
@@ -258,5 +300,27 @@ private struct ReaderStyleImportPresentationModifier: ViewModifier {
         let id = UUID()
         let plan: ReaderSettingsImportPlan
         let prompt: CustomizationImportPrompt
+    }
+}
+
+
+@MainActor
+private final class ReaderStyleDocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let onComplete: ([URL]) -> Void
+
+    init(onComplete: @escaping ([URL]) -> Void) {
+        self.onComplete = onComplete
+    }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        Task { @MainActor in
+            onComplete(urls)
+        }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in
+            onComplete([])
+        }
     }
 }
