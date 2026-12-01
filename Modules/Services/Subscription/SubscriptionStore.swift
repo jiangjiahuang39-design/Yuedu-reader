@@ -219,36 +219,10 @@ final class SubscriptionStore: ObservableObject {
     /// every foreground. A temporary failure deliberately stays out of this set.
     private var permanentBindFailureProductIDs: Set<String> = []
 
-    /// Tests can exercise publication without starting StoreKit/network observers.
+    /// Personal edition: unlock Pro locally without StoreKit, iCloud, or account observers.
     init(observeTransactions: Bool = true) {
-        #if DEBUG
-        // `-debug-force-pro`: a simulator launch has no StoreKit configuration, so this is
-        // the only way to look at Pro-only screens there (e.g. Apple Books' action row with
-        // AI 翻譯 in it). Debug builds only.
-        if ProcessInfo.processInfo.arguments.contains("-debug-force-pro") {
-            debugForceProActive = true
-            // An initializer's own assignment skips `didSet`.
-            recomputeEntitlement()
-        }
-        #endif
-        guard observeTransactions else {
-            // Nothing is read later, so what is known now is all there is.
-            hasResolvedEntitlements = true
-            return
-        }
-        // Start listening for transactions BEFORE any purchase so we never miss
-        // an update delivered while the app was backgrounded or during a
-        // purchase interrupted by an Ask-to-Buy / SCA prompt.
-        updatesListenerTask = listenForTransactions()
-        Task {
-            // Before anything reads an environment-scoped store: the suffix that
-            // separates TestFlight from App Store state depends on it.
-            await resolveRunningEnvironment()
-            seedAccountEntitlementFromCache()
-            await refreshEntitlements()
-            await refreshICloudEntitlement()
-            hasResolvedEntitlements = true
-        }
+        isProActive = true
+        hasResolvedEntitlements = true
     }
 
     deinit {
@@ -259,7 +233,7 @@ final class SubscriptionStore: ObservableObject {
 
     /// The single entitlement gate. Coarse in v1: all features map to Pro.
     func hasAccess(_ feature: PremiumFeature) -> Bool {
-        isProActive
+        true
     }
 
     /// What the paywall shows right now: the offer, or its member page and whether
@@ -771,39 +745,9 @@ final class SubscriptionStore: ObservableObject {
     }
 
     private func recomputeEntitlement() {
-        let hasPurchase = ProProduct.allCases.contains { purchasedProductIDs.contains($0.rawValue) }
-        if storeKitIsProActive != hasPurchase { storeKitIsProActive = hasPurchase }
-        #if DEBUG
-        let nextIsProActive = SubscriptionAccessPolicy.isProActive(
-            storeKit: hasPurchase || debugForceProActive,
-            account: accountIsProActive,
-            iCloud: iCloudIsProActive
-        )
-        #else
-        let gate = TestFlightAccessController.shared
-        let nextIsProActive = gate.isTestFlight ? gate.state == .allowed : SubscriptionAccessPolicy.isProActive(
-            storeKit: hasPurchase,
-            account: accountIsProActive,
-            iCloud: iCloudIsProActive
-        )
-        #endif
-        if isProActive != nextIsProActive { isProActive = nextIsProActive }
-        if isProActive {
-            hadProEver = true
-        }
-        Self.subscriptionLog.notice(
-            "Entitlement recompute: storeKit \(hasPurchase, privacy: .public) account \(self.accountIsProActive, privacy: .public) iCloud \(self.iCloudIsProActive, privacy: .public) → pro \(self.isProActive, privacy: .public)"
-        )
-        // Report when Pro is (now) off on a device that ever had it — covers
-        // both in-process drops and cold-start drops (relaunch with the
-        // entitlement already false, where `previous` is always false).
-        if !isProActive && hadProEver {
-            reportEntitlementDrop(
-                storeKit: hasPurchase,
-                account: accountIsProActive,
-                iCloud: iCloudIsProActive
-            )
-        }
+        if !isProActive { isProActive = true }
+        if !hasResolvedEntitlements { hasResolvedEntitlements = true }
+        hadProEver = true
     }
 
     /// Fire-and-forget telemetry: when the Pro entitlement drops, write the
