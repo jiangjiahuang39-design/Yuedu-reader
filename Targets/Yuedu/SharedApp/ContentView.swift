@@ -20,7 +20,7 @@ struct ContentView: View {
     /// Whether any screen is hiding the tab bar — answered from every tab, not only the
     /// screen's own (`RootTabBarVisibility`).
     @StateObject private var rootTabBar = RootTabBarVisibility()
-    @State private var selectedRootTab: RootTabItem = .bookshelf
+    @State private var selectedRootTab: RootTabItem = .explore
     /// 新手導覽: up at a device's first launch, and again from 設定 → 關於.
     @State private var onboarding = OnboardingState()
     /// A keyword a book source handed back via `java.searchBook`, or a detail page's author,
@@ -386,9 +386,9 @@ struct ContentView: View {
         case .bookshelf:
             HomeView()
         case .explore:
-            EmptyView()
+            BrowserView(browser: browser)
         case .library:
-            LibraryTabRoot(browser: browser)
+            SourceDiscoverRootView(browser: browser)
         case .rss:
             // Not a tab since 5h (`RootTabItem.tabs` leaves it out); its feeds are in 資源庫.
             EmptyView()
