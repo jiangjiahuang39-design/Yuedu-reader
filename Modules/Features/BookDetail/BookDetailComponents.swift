@@ -1184,126 +1184,128 @@ struct BookDetailCompactHero<Cover: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.md) {
-            HStack(alignment: .top, spacing: DSSpacing.md) {
-                let shape = RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
-                cover
-                    .environment(\.coverImageObserver, CoverTintObserver(tint: $coverColor))
-                    .frame(width: coverSize.width, height: coverSize.height)
-                    .clipShape(shape)
-                    .overlay(shape.stroke(DSColor.separator.opacity(0.35), lineWidth: 0.5))
-                    .shadow(
-                        color: DSColor.bookDetailCoverShadow,
-                        radius: 10,
-                        y: 4
-                    )
-                    .accessibilityHidden(true)
+        HStack(alignment: .top, spacing: DSSpacing.md) {
+            let shape = RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+            cover
+                .environment(\.coverImageObserver, CoverTintObserver(tint: $coverColor))
+                .frame(width: coverSize.width, height: coverSize.height)
+                .clipShape(shape)
+                .overlay(shape.stroke(DSColor.separator.opacity(0.35), lineWidth: 0.5))
+                .shadow(
+                    color: DSColor.bookDetailCoverShadow,
+                    radius: 10,
+                    y: 4
+                )
+                .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: DSSpacing.xs) {
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                ScrollView(.horizontal, showsIndicators: false) {
                     Text(title)
                         .font(DSFont.title3.weight(.bold))
                         .foregroundStyle(primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .accessibilityAddTraits(.isHeader)
                         .sourceGesture(
                             tap: sourceGestures?.tapName,
                             longPress: sourceGestures?.longPressName,
                             longPressName: localized("長按書名")
                         )
+                }
 
-                    if let gestures = sourceGestures, authorActions.isEmpty {
-                        Text(author)
-                            .font(DSFont.subheadline)
-                            .foregroundStyle(primaryText.opacity(0.92))
-                            .lineLimit(1)
-                            .sourceGesture(
-                                tap: gestures.tapAuthor,
-                                longPress: gestures.longPressAuthor,
-                                longPressName: localized("長按作者")
-                            )
-                    } else if authorActions.isEmpty {
-                        Text(author)
-                            .font(DSFont.subheadline)
-                            .foregroundStyle(primaryText.opacity(0.92))
-                            .lineLimit(1)
-                    } else {
-                        ForEach(authorActions) { item in
-                            Button(action: item.action) {
-                                HStack(spacing: 4) {
-                                    Text(item.name)
-                                    Image(systemName: "chevron.right")
-                                        .font(DSFont.caption2.weight(.semibold))
-                                        .accessibilityHidden(true)
-                                }
-                                .font(DSFont.subheadline)
-                                .foregroundStyle(primaryText.opacity(0.95))
-                                .frame(minHeight: 28)
-                                .contentShape(Rectangle())
+                if let gestures = sourceGestures, authorActions.isEmpty {
+                    Text(author)
+                        .font(DSFont.subheadline)
+                        .foregroundStyle(primaryText.opacity(0.92))
+                        .lineLimit(1)
+                        .sourceGesture(
+                            tap: gestures.tapAuthor,
+                            longPress: gestures.longPressAuthor,
+                            longPressName: localized("長按作者")
+                        )
+                } else if authorActions.isEmpty {
+                    Text(author)
+                        .font(DSFont.subheadline)
+                        .foregroundStyle(primaryText.opacity(0.92))
+                        .lineLimit(1)
+                } else {
+                    ForEach(authorActions) { item in
+                        Button(action: item.action) {
+                            HStack(spacing: 4) {
+                                Text(item.name)
+                                Image(systemName: "chevron.right")
+                                    .font(DSFont.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("publicLibrary.author.\(item.id)")
+                            .font(DSFont.subheadline)
+                            .foregroundStyle(primaryText.opacity(0.95))
+                            .frame(minHeight: 26)
+                            .contentShape(Rectangle())
                         }
-                    }
-
-                    if !metadataLine.isEmpty {
-                        Text(metadataLine)
-                            .font(DSFont.footnote)
-                            .foregroundStyle(secondaryText)
-                            .monospacedDigit()
-                            .lineLimit(2)
-                            .padding(.top, 2)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("publicLibrary.author.\(item.id)")
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 2)
-            }
 
-            if let gestures = sourceGestures, !gestures.labels.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DSSpacing.sm) {
-                        ForEach(gestures.labels, id: \.self) { label in
-                            Text(label)
-                                .font(DSFont.caption)
-                                .foregroundStyle(primaryText)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill((embedding?.tone.ink ?? Color.white).opacity(0.16))
-                                )
-                                .sourceGesture(
-                                    tap: { gestures.tapLabel(label) },
-                                    longPress: { gestures.longPressLabel(label) },
-                                    longPressName: localized("長按標籤")
-                                )
-                        }
-                    }
+                if !metadataLine.isEmpty {
+                    Text(metadataLine)
+                        .font(DSFont.footnote)
+                        .foregroundStyle(secondaryText)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .padding(.top, 1)
                 }
-            } else if !chipLinks.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DSSpacing.sm) {
-                        ForEach(chipLinks) { link in
-                            Button(action: link.action) {
-                                Text(link.title)
+
+                if let gestures = sourceGestures, !gestures.labels.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: DSSpacing.xs) {
+                            ForEach(gestures.labels, id: \.self) { label in
+                                Text(label)
                                     .font(DSFont.caption)
                                     .foregroundStyle(primaryText)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
                                     .background(
                                         Capsule()
                                             .fill((embedding?.tone.ink ?? Color.white).opacity(0.16))
                                     )
+                                    .sourceGesture(
+                                        tap: { gestures.tapLabel(label) },
+                                        longPress: { gestures.longPressLabel(label) },
+                                        longPressName: localized("長按標籤")
+                                    )
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("detail.link.\(link.id)")
                         }
                     }
+                    .padding(.top, 4)
+                } else if !chipLinks.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: DSSpacing.xs) {
+                            ForEach(chipLinks) { link in
+                                Button(action: link.action) {
+                                    Text(link.title)
+                                        .font(DSFont.caption)
+                                        .foregroundStyle(primaryText)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            Capsule()
+                                                .fill((embedding?.tone.ink ?? Color.white).opacity(0.16))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("detail.link.\(link.id)")
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
         }
         .padding(.horizontal, DSSpacing.lg)
-        .padding(.top, isCard ? DSLayout.cardCarouselCoverTop - DSSpacing.lg - DSLayout.minimumTapTarget : DSSpacing.sm)
+        .padding(.top, isCard ? DSLayout.cardCarouselCoverTop - DSSpacing.lg - DSLayout.minimumTapTarget : 20)
         .padding(.bottom, DSSpacing.lg)
         .frame(maxWidth: embedding?.contentWidth ?? .infinity, alignment: .leading)
         .frame(maxWidth: .infinity)
@@ -1349,23 +1351,41 @@ struct BookDetailCompactSourceSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DSSpacing.sm) {
             BookDetailSectionHeader(title: localized("來源"))
-            Group {
-                if let action = source.switchAction {
-                    Button(action: action) {
-                        rowContent(showSwitchIndicator: true)
+            if let choice = source.choice {
+                Menu {
+                    Picker(localized("來源"), selection: choice.selection) {
+                        ForEach(choice.options) { Text($0.title).tag($0.id) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("detail.info.source")
-                } else {
-                    rowContent(showSwitchIndicator: false)
-                        .accessibilityIdentifier("detail.info.source")
+                    if let extra = choice.extra {
+                        Divider()
+                        Button(extra.title, action: extra.action)
+                    }
+                } label: {
+                    rowContent(showSwitchIndicator: true)
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("detail.info.source")
+            } else if let action = source.switchAction {
+                Button(action: action) {
+                    rowContent(showSwitchIndicator: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("detail.info.source")
+            } else if let followUp = source.followUp {
+                Button(action: followUp.action) {
+                    rowContent(showSwitchIndicator: false, trailingText: followUp.title)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("detail.info.source")
+            } else {
+                rowContent(showSwitchIndicator: false)
+                    .accessibilityIdentifier("detail.info.source")
             }
         }
         .padding(.horizontal, DSSpacing.lg)
     }
 
-    private func rowContent(showSwitchIndicator: Bool) -> some View {
+    private func rowContent(showSwitchIndicator: Bool, trailingText: String? = nil) -> some View {
         HStack(spacing: DSSpacing.md) {
             Image(systemName: "book.pages")
                 .font(.system(size: 16, weight: .medium))
@@ -1391,7 +1411,11 @@ struct BookDetailCompactSourceSection: View {
 
             Spacer(minLength: DSSpacing.sm)
 
-            if showSwitchIndicator {
+            if let trailingText, !trailingText.isEmpty {
+                Text(trailingText)
+                    .font(DSFont.footnote)
+                    .foregroundStyle(DSColor.accent)
+            } else if showSwitchIndicator {
                 HStack(spacing: 4) {
                     Text(localized("換源"))
                         .font(DSFont.footnote)
