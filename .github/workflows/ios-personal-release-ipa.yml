@@ -72,7 +72,7 @@ jobs:
             ls -la "$PACKAGE_CACHE/checkouts" || true
             exit 1
           fi
-
+          chmod u+w "$PACKAGE_FILE"
           python3 - "$PACKAGE_FILE" <<'PY'
           from pathlib import Path
           import re
