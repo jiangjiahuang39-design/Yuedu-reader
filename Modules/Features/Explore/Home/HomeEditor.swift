@@ -422,14 +422,19 @@ private struct HomeSectionCut: ViewModifier {
     let rowWidth: CGFloat
 
     func body(content: Content) -> some View {
+        #if compiler(>=6.4)
         if #available(iOS 27.1, *) {
             content.modifier(HomeSectionBarCut(home: home, rowWidth: rowWidth))
         } else {
             content.clipShape(HomeSectionFrame(outset: DSSpacing.xxl * home))
         }
+        #else
+        content.clipShape(HomeSectionFrame(outset: DSSpacing.xxl * home))
+        #endif
     }
 }
 
+#if compiler(>=6.4)
 @available(iOS 27.1, *)
 private struct HomeSectionBarCut: ViewModifier {
     let home: CGFloat
@@ -441,6 +446,7 @@ private struct HomeSectionBarCut: ViewModifier {
                                            barReach: rowWidth * home))
     }
 }
+#endif
 
 /// A section's ground on the home (maintainer, 2026-11-14, after Apple Books' store, whose
 /// sections run from white at the head to #EEEEEE at the foot): nothing at its head, deepening to
