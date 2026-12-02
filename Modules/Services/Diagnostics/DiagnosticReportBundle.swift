@@ -80,7 +80,12 @@ enum DiagnosticRedactor {
 /// Holds the entries and renders on demand. `Menu` content is built eagerly with its
 /// parent, so formatting several thousand lines at construction time would run on
 /// every layout pass of the screen.
-struct DiagnosticReportBundle: Transferable {
+struct DiagnosticReportBundle: Transferable, DirectFileExportable {
+    func writeTempExportFile() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        try Data(render().utf8).write(to: url, options: .atomic)
+        return url
+    }
     let filename: String
     let entries: [DiagnosticEntry]
     let session: DiagnosticSession
