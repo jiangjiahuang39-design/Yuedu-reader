@@ -328,7 +328,7 @@ private struct SourceDiscoverContentView: View {
                                     .padding(.vertical, 6)
                                     .background(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(isSelected ? DSColor.accentLight : DSColor.card)
+                                            .fill(isSelected ? DSColor.accentLight : DSColor.surface)
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -659,7 +659,7 @@ private struct DiscoverBookCard: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(DSColor.card)
+                .fill(DSColor.surface)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
