@@ -291,15 +291,15 @@ struct WorkDetailView: View {
 
     private var workPage: some View {
         BookDetailScaffold(title: title, compactAction: primaryAction) {
-            BookDetailHero(artworkShape: route.record.contentKind == .audio ? .square : .book,
-                           cover: cover, title: title, author: author,
-                           // The series a list's item stands for (趨勢's), as its card names it: the
-                           // fan behind the cover is silent to VoiceOver. The series link replaces it.
-                           meta: route.summary.series.map { display?.text($0) ?? $0 } ?? "",
-                           primary: primaryAction, secondary: secondaryAction,
-                           authorActions: authorLinks, links: heroLinks,
-                           openOtherForm: { pushed = .work($0) },
-                           source: selected.map(heroSource))
+            BookDetailCompactHero(
+                cover: cover,
+                title: title,
+                author: author,
+                meta: route.summary.series.map { display?.text($0) ?? $0 } ?? "",
+                facts: selected.map { sourceFacts($0) } ?? [],
+                authorActions: authorLinks,
+                links: heroLinks
+            )
         } content: {
             VStack(alignment: .leading, spacing: DSSpacing.xl) {
                 status
@@ -318,6 +318,9 @@ struct WorkDetailView: View {
                 if let reason = route.recommendationReason {
                     BookDetailRecommendationSection(reason: reason)
                 }
+                if let selected {
+                    BookDetailCompactSourceSection(source: heroSource(selected))
+                }
                 tableOfContents
                 BookDetailReviewsSection(reviews: reviews.reviews, onShowAll: { pushed = .reviews($0) })
                 if let series {
@@ -334,8 +337,9 @@ struct WorkDetailView: View {
                     onSelect: { pushed = .work($0) },
                     onRetry: { Task { await authorWorks.retry(authorWorksRequest, store: store) } }
                 )
-                BookDetailInfoSection(items: infoItems)
             }
+        } bottomBar: {
+            BookDetailFloatingBottomBar(primary: primaryAction, secondary: secondaryAction)
         }
         .onChange(of: pushed) { previous, current in
             // Back from a reader, by its close button or a swipe: offer what was read to the shelf.
@@ -712,7 +716,7 @@ struct WorkDetailView: View {
             .reference(route.summary.cover, session: HomeCardContent.session(for: route.opening, connections: .shared))
         }
         return HomeCoverArtwork(cover: content, title: title, author: author,
-                                size: CGSize(width: DSLayout.bookDetailCoverWidth, height: DSLayout.bookDetailCoverHeight))
+                                size: CGSize(width: 84, height: 118))
     }
 
     private var primaryAction: BookDetailAction {
@@ -1067,12 +1071,12 @@ struct WorkDetailView: View {
         switch key.instance.type {
         case .aozora: localized("青空文庫")
         case .gutenberg: localized("Project Gutenberg")
-        case .opds, .calibre, .webDAV: connections.connection(id: key.instance.id)?.name ?? localized("書架")
+        case .opds, .calibre, .webDAV: connections.connection(id: key.instance.id)?.name ?? localized("本地書籍")
         case .bookSource:
             copy?.bookSourceId.flatMap { BookSourceStore.shared.source(id: $0)?.bookSourceName }
-                .flatMap { $0.isEmpty ? nil : $0 } ?? localized("書架")
+                .flatMap { $0.isEmpty ? nil : $0 } ?? localized("本地書籍")
         case .module: moduleTitle(key.instance.id)
-        case .library, .bibliographic: localized("書架")
+        case .library, .bibliographic: localized("本地書籍")
         }
     }
 
