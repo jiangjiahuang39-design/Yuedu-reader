@@ -217,13 +217,14 @@ private struct SourceDiscoverContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            categoryControlBar
-
-            Divider().opacity(0.4)
-
-            booksContentArea
-        }
+        booksContentArea
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    categoryControlBar
+                    Divider().opacity(0.4)
+                }
+                .background(.ultraThinMaterial)
+            }
         .onAppear {
             if discover.rawItems.isEmpty && !discover.isLoadingItems {
                 discover.reload()
@@ -365,7 +366,7 @@ private struct SourceDiscoverContentView: View {
                 }
             }
         }
-        .background(DSColor.background.opacity(0.65))
+        .background(Color.clear)
     }
 
     // MARK: - Books List (White Rounded Cards)
