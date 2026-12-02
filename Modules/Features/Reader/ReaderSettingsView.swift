@@ -105,8 +105,13 @@ struct ReaderSettingsView: View {
                     readerSettingsBackupSection
                 }
                 .softScrollEdges()
-                .sheet(isPresented: $showingReaderSettingsExport) {
-                    ReaderSettingsExportSheet(initialName: readerSettingsExportName)
+            }
+            .overlay {
+                if showingReaderSettingsExport {
+                    ReaderSettingsExportPopup(
+                        isPresented: $showingReaderSettingsExport,
+                        initialName: readerSettingsExportName
+                    )
                 }
             }
             .themedAppSurface(for: .settings)
@@ -1066,78 +1071,96 @@ private struct LayoutImportAlert: Identifiable {
     let message: String
 }
 
-private struct ReaderSettingsExportSheet: View {
-    @Environment(\.dismiss) private var dismiss
+private struct ReaderSettingsExportPopup: View {
+    @Binding var isPresented: Bool
     @State private var name: String
     @State private var isExporting = false
     @State private var errorMessage: String?
-    @State private var exportedFileURL: URL?
     @State private var hostController: UIViewController?
+    @FocusState private var isNameFocused: Bool
 
-    init(initialName: String) {
+    init(isPresented: Binding<Bool>, initialName: String) {
+        _isPresented = isPresented
         _name = State(initialValue: initialName)
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField(localized("名稱"), text: $name)
-                } header: {
-                    Text(localized("檔案名稱"))
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    if !isExporting {
+                        isNameFocused = false
+                        isPresented = false
+                    }
                 }
-                .interfaceSectionSurface()
+
+            VStack(spacing: 14) {
+                Text(localized("匯出閱讀設定"))
+                    .font(DSFont.headline)
+                    .foregroundStyle(DSColor.textPrimary)
+
+                TextField(localized("名稱"), text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($isNameFocused)
+                    .submitLabel(.done)
 
                 if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(DSFont.caption)
-                            .foregroundStyle(DSColor.destructive)
-                    }
-                    .interfaceSectionSurface()
+                    Text(errorMessage)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DSColor.destructive)
+                        .multilineTextAlignment(.center)
                 }
 
-                Section {
-                    Button {
-                        runExport()
+                Divider()
+
+                HStack(spacing: 16) {
+                    Button(role: .cancel) {
+                        isNameFocused = false
+                        isPresented = false
                     } label: {
-                        HStack {
-                            Label(localized("匯出"), systemImage: "square.and.arrow.up")
-                            if isExporting {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
+                        Text(localized("取消"))
+                            .frame(maxWidth: .infinity)
                     }
                     .disabled(isExporting)
 
-                    if let exportedFileURL {
-                        ShareLink(item: exportedFileURL, preview: SharePreview(exportedFileURL.lastPathComponent)) {
-                            Label(localized("再次分享"), systemImage: "square.and.arrow.up.on.square")
+                    Divider()
+                        .frame(height: 24)
+
+                    Button {
+                        runExport()
+                    } label: {
+                        if isExporting {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            Text(localized("匯出"))
+                                .fontWeight(.semibold)
+                                .frame(maxWidth: .infinity)
                         }
                     }
+                    .disabled(isExporting)
                 }
-                .interfaceSectionSurface()
+                .frame(height: 32)
             }
-            .softScrollEdges()
-            .navigationTitle(localized("匯出閱讀設定"))
-            .toolbarTitleDisplayMode(.inline)
-            .themedAppSurface(for: .settings)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(localized("關閉")) { dismiss() }
-                }
-            }
-            .background(
-                ReaderSettingsHostResolver { vc in
-                    hostController = vc
-                }
-            )
+            .padding(20)
+            .frame(maxWidth: 300)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
+            .padding(.horizontal, 24)
         }
-        .presentationDetents([.medium])
+        .background(
+            ReaderSettingsHostResolver { vc in
+                hostController = vc
+            }
+        )
+        .onAppear {
+            isNameFocused = true
+        }
     }
 
     private func runExport() {
+        isNameFocused = false
         let inputs = ReaderSettingsExportSnapshot.make()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetName = trimmed.isEmpty ? localized("閱讀設定") : trimmed
@@ -1147,7 +1170,8 @@ private struct ReaderSettingsExportSheet: View {
             defer { isExporting = false }
             do {
                 let url = try await ReaderSettingsExportFile.write(inputs, named: targetName)
-                exportedFileURL = url
+                isPresented = false
+                try? await Task.sleep(for: .milliseconds(120))
                 presentShareSheet(for: url)
             } catch {
                 AppLogger.error("⟐ reading settings export failed", error: error)
