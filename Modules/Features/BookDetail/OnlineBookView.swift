@@ -333,8 +333,6 @@ struct OnlineBookView: View {
                     onRetry: { Task { await authorWorks.retry(authorWorksRequest, store: bookStore) } }
                 )
             }
-            // 作品資訊 last: the first half serves reading and finding more (2026-10-12).
-            BookDetailInfoSection(items: infoItems)
         } bottomBar: {
             BookDetailFloatingBottomBar(primary: readAction, secondary: shelfAction)
         }
