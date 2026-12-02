@@ -43,7 +43,6 @@ struct ReaderSettingsView: View {
     /// 匯出閱讀設定's name prompt, and the name typed into it.
     @State private var showingReaderSettingsExport = false
     @State private var readerSettingsExportName = ""
-    @State private var exportedSettingsItem: ExportedReaderSettingsItem?
 
     private var supportsFontSize: Bool { capabilities.contains(.fontSize) }
     private var supportsUserFont: Bool { supportsFontSize && allowsUserSelectedReaderFont }
@@ -106,6 +105,9 @@ struct ReaderSettingsView: View {
                     readerSettingsBackupSection
                 }
                 .softScrollEdges()
+                .sheet(isPresented: $showingReaderSettingsExport) {
+                    ReaderSettingsExportSheet(initialName: readerSettingsExportName)
+                }
             }
             .themedAppSurface(for: .settings)
             .navigationTitle(localized("閱讀設定"))
@@ -708,14 +710,12 @@ struct ReaderSettingsView: View {
         let inputs = ReaderSettingsExportSnapshot.make()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
-            // Wait for the name-prompt UIAlertController and keyboard to finish dismissing.
-            try? await Task.sleep(for: .milliseconds(350))
             do {
                 let url = try await ReaderSettingsExportFile.write(
                     inputs,
                     named: trimmed.isEmpty ? localized("閱讀設定") : trimmed
                 )
-                exportedSettingsItem = ExportedReaderSettingsItem(url: url)
+                SystemShareSheet.present(fileURL: url)
             } catch {
                 AppLogger.error("⟐ reading settings export failed", error: error)
                 layoutImportAlert = LayoutImportAlert(
@@ -946,19 +946,7 @@ struct ReaderSettingsView: View {
                 } label: {
                     SettingsRowLabel(localized("匯出閱讀設定"), systemImage: "square.and.arrow.up", role: .action)
                 }
-                // The file is named first, then shared: the file name is all that
-                // tells one exported setup from another.
-                .alert(localized("匯出閱讀設定"), isPresented: $showingReaderSettingsExport) {
-                    TextField(localized("名稱"), text: $readerSettingsExportName)
-                    Button(localized("匯出")) {
-                        exportReaderSettings(named: readerSettingsExportName)
-                    }
-                    Button(localized("取消"), role: .cancel) {}
-                }
-                .sheet(item: $exportedSettingsItem) { item in
-                    ReaderSettingsActivityShareSheet(fileURL: item.url)
-                        .ignoresSafeArea()
-                }
+
 
                 Button {
                     requestStyleImporter(.readerSettings)
@@ -1078,19 +1066,144 @@ private struct LayoutImportAlert: Identifiable {
     let message: String
 }
 
-private struct ExportedReaderSettingsItem: Identifiable {
-    let id = UUID()
-    let url: URL
-}
+private struct ReaderSettingsExportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var isExporting = false
+    @State private var errorMessage: String?
+    @State private var exportedFileURL: URL?
+    @State private var hostController: UIViewController?
 
-private struct ReaderSettingsActivityShareSheet: UIViewControllerRepresentable {
-    let fileURL: URL
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+    init(initialName: String) {
+        _name = State(initialValue: initialName)
     }
 
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(localized("名稱"), text: $name)
+                } header: {
+                    Text(localized("檔案名稱"))
+                }
+                .interfaceSectionSurface()
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(DSFont.caption)
+                            .foregroundStyle(DSColor.destructive)
+                    }
+                    .interfaceSectionSurface()
+                }
+
+                Section {
+                    Button {
+                        runExport()
+                    } label: {
+                        HStack {
+                            Label(localized("匯出"), systemImage: "square.and.arrow.up")
+                            if isExporting {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isExporting)
+
+                    if let exportedFileURL {
+                        ShareLink(item: exportedFileURL, preview: SharePreview(exportedFileURL.lastPathComponent)) {
+                            Label(localized("再次分享"), systemImage: "square.and.arrow.up.on.square")
+                        }
+                    }
+                }
+                .interfaceSectionSurface()
+            }
+            .softScrollEdges()
+            .navigationTitle(localized("匯出閱讀設定"))
+            .toolbarTitleDisplayMode(.inline)
+            .themedAppSurface(for: .settings)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(localized("關閉")) { dismiss() }
+                }
+            }
+            .background(
+                ReaderSettingsHostResolver { vc in
+                    hostController = vc
+                }
+            )
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func runExport() {
+        let inputs = ReaderSettingsExportSnapshot.make()
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetName = trimmed.isEmpty ? localized("閱讀設定") : trimmed
+        isExporting = true
+        errorMessage = nil
+        Task { @MainActor in
+            defer { isExporting = false }
+            do {
+                let url = try await ReaderSettingsExportFile.write(inputs, named: targetName)
+                exportedFileURL = url
+                presentShareSheet(for: url)
+            } catch {
+                AppLogger.error("⟐ reading settings export failed", error: error)
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func presentShareSheet(for url: URL) {
+        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        guard let presenter = hostController ?? NativeDocumentPicker.topmostViewController() else {
+            SystemShareSheet.present(fileURL: url)
+            return
+        }
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 0,
+                height: 0
+            )
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(activity, animated: true)
+    }
+}
+
+private struct ReaderSettingsHostResolver: UIViewControllerRepresentable {
+    let onResolve: (UIViewController) -> Void
+
+    func makeUIViewController(context: Context) -> ReaderSettingsHostProbeViewController {
+        let vc = ReaderSettingsHostProbeViewController()
+        vc.onResolve = onResolve
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: ReaderSettingsHostProbeViewController, context: Context) {
+        uiViewController.onResolve = onResolve
+    }
+}
+
+private final class ReaderSettingsHostProbeViewController: UIViewController {
+    var onResolve: ((UIViewController) -> Void)?
+
+    override func didMoveToParent(_ parent: UIViewController?) {
+        super.didMoveToParent(parent)
+        if let parent {
+            onResolve?(parent)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        onResolve?(self)
+    }
 }
 
 #Preview {
