@@ -1193,8 +1193,8 @@ private struct ReaderSettingsHostResolver: UIViewControllerRepresentable {
 private final class ReaderSettingsHostProbeViewController: UIViewController {
     var onResolve: ((UIViewController) -> Void)?
 
-    override func didMoveToParent(_ parent: UIViewController?) {
-        super.didMoveToParent(parent)
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
         if let parent {
             onResolve?(parent)
         }
