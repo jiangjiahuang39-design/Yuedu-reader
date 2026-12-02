@@ -43,6 +43,7 @@ struct ReaderSettingsView: View {
     /// 匯出閱讀設定's name prompt, and the name typed into it.
     @State private var showingReaderSettingsExport = false
     @State private var readerSettingsExportName = ""
+    @State private var exportedSettingsItem: ExportedReaderSettingsItem?
 
     private var supportsFontSize: Bool { capabilities.contains(.fontSize) }
     private var supportsUserFont: Bool { supportsFontSize && allowsUserSelectedReaderFont }
@@ -707,12 +708,14 @@ struct ReaderSettingsView: View {
         let inputs = ReaderSettingsExportSnapshot.make()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
+            // Wait for the name-prompt UIAlertController and keyboard to finish dismissing.
+            try? await Task.sleep(for: .milliseconds(350))
             do {
                 let url = try await ReaderSettingsExportFile.write(
                     inputs,
                     named: trimmed.isEmpty ? localized("閱讀設定") : trimmed
                 )
-                SystemShareSheet.present(fileURL: url)
+                exportedSettingsItem = ExportedReaderSettingsItem(url: url)
             } catch {
                 AppLogger.error("⟐ reading settings export failed", error: error)
                 layoutImportAlert = LayoutImportAlert(
@@ -952,6 +955,10 @@ struct ReaderSettingsView: View {
                     }
                     Button(localized("取消"), role: .cancel) {}
                 }
+                .sheet(item: $exportedSettingsItem) { item in
+                    ReaderSettingsActivityShareSheet(fileURL: item.url)
+                        .ignoresSafeArea()
+                }
 
                 Button {
                     requestStyleImporter(.readerSettings)
@@ -1069,6 +1076,21 @@ private struct LayoutImportAlert: Identifiable {
     let id = UUID()
     let titleKey: String
     let message: String
+}
+
+private struct ExportedReaderSettingsItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ReaderSettingsActivityShareSheet: UIViewControllerRepresentable {
+    let fileURL: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 #Preview {
