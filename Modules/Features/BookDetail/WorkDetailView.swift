@@ -948,7 +948,7 @@ struct WorkDetailView: View {
         case .library, .bibliographic:
             return true
         case .bookSource:
-            return (copy(id)?.bookSourceId ?? "").isEmpty
+            return copy(id)?.bookSourceId == nil
         default:
             return false
         }
