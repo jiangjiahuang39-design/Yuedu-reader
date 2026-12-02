@@ -142,6 +142,7 @@ final class BookSourceCheckBackgroundTask {
             // Start now or not at all: a request queued behind others would start after the
             // user is long back, and the background task's grace covers the gap either way.
             request.strategy = .fail
+            #if compiler(>=6.4)
             if #available(iOS 27.0, *) {
                 BGTaskScheduler.shared.submitTaskRequest(request) { error in
                     guard let error else { return }
@@ -154,6 +155,13 @@ final class BookSourceCheckBackgroundTask {
                     Task { @MainActor in self.submissionFailed(identifier, error) }
                 }
             }
+            #else
+            do {
+                try BGTaskScheduler.shared.submit(request)
+            } catch {
+                Task { @MainActor in self.submissionFailed(identifier, error) }
+            }
+            #endif
         }
     }
 
