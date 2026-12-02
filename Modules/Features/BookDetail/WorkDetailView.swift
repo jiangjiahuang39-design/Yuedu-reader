@@ -890,7 +890,7 @@ struct WorkDetailView: View {
         var choice = versionChoice(version)
         var source = BookDetailHeroSource(name: sourceName(of: version), choice: choice,
                                           count: versions.count > 1 ? versions.count : nil, facts: sourceFacts(version))
-        guard readerContext == nil else { return source }
+        guard readerContext == nil, !isLocalCopy(version) else { return source }
         let status = searchStatus
         let followUp: (title: String, action: () -> Void)? = switch finder.state {
         case .done(more: true): (localized("繼續搜索"), { finder.resume() })
@@ -942,8 +942,21 @@ struct WorkDetailView: View {
     /// keeps out of that path. Every source is asked, not only those of the other kind: a
     /// book's kind is inferred book by book (`OnlineBook.inferredContentKind`), and a text
     /// source can list an audiobook.
+    private func isLocalCopy(_ version: WorkDetailRoute) -> Bool {
+        guard case .copy(let id) = version.opening else { return false }
+        switch version.record.key.instance.type {
+        case .library, .bibliographic:
+            return true
+        case .bookSource:
+            return (copy(id)?.bookSourceId ?? "").isEmpty
+        default:
+            return false
+        }
+    }
+
     private var openSearch: OpenSearch? {
         guard readerContext == nil, versionsLoaded, let selected else { return nil }
+        if isLocalCopy(selected) { return nil }
         if onlineBook(of: selected) == nil { return .versions }
         return searchResults.isEmpty && searchVersions.isEmpty ? .otherForm : nil
     }
@@ -1071,12 +1084,12 @@ struct WorkDetailView: View {
         switch key.instance.type {
         case .aozora: localized("青空文庫")
         case .gutenberg: localized("Project Gutenberg")
-        case .opds, .calibre, .webDAV: connections.connection(id: key.instance.id)?.name ?? localized("本地書籍")
+        case .opds, .calibre, .webDAV: connections.connection(id: key.instance.id)?.name ?? "本地书籍"
         case .bookSource:
             copy?.bookSourceId.flatMap { BookSourceStore.shared.source(id: $0)?.bookSourceName }
-                .flatMap { $0.isEmpty ? nil : $0 } ?? localized("本地書籍")
+                .flatMap { $0.isEmpty ? nil : $0 } ?? "本地书籍"
         case .module: moduleTitle(key.instance.id)
-        case .library, .bibliographic: localized("本地書籍")
+        case .library, .bibliographic: "本地书籍"
         }
     }
 
