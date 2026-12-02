@@ -109,7 +109,14 @@ struct DiagnosticsView: View {
                     DiagnosticAnomalyBanner(count: reportableCount)
                 }
 
-                ShareLink(item: exportBundle, preview: SharePreview(exportBundle.filename)) {
+                Button {
+                    do {
+                        let url = try exportBundle.writeTempExportFile()
+                        SystemShareSheet.present(fileURL: url)
+                    } catch {
+                        AppLogger.error("Diagnostics export failed", error: error)
+                    }
+                } label: {
                     Label(
                         reportableCount > 0 ? localized("匯出並回報") : localized("匯出紀錄"),
                         systemImage: "square.and.arrow.up"
