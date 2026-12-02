@@ -1,0 +1,221 @@
+name: iOS Personal Release Build (Unsigned IPA)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Yuedu Reader Personal Release
+    runs-on: xcode-27
+
+    env:
+      PROJECT_PATH: Yuedu-Reader.xcodeproj
+      SCHEME: Yuedu-Reader
+      CONFIGURATION: Release
+      DERIVED_DATA: ${{ github.workspace }}/.ci/YueduDerivedData
+      PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
+      BUILD_NUMBER: ${{ github.run_number }}
+      BUILD_SUFFIX: b${{ github.run_number }}-r${{ github.run_attempt }}
+
+    steps:
+      # 1. 获取源码
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # 2. 检查 Xcode 环境
+      - name: Check Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcodebuild -list -project "$PROJECT_PATH"
+
+      # 3. 创建编译目录
+      - name: Prepare build directories
+        run: |
+          mkdir -p "$DERIVED_DATA"
+          mkdir -p "$PACKAGE_CACHE"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          echo "Build number: $BUILD_NUMBER"
+          echo "Build suffix: $BUILD_SUFFIX"
+          echo "Configuration: $CONFIGURATION"
+
+      # 4. 缓存 Swift Package 下载内容
+      # 不缓存 DerivedData / Intermediates，避免复用过期编译产物
+      - name: Cache Swift Package dependencies
+        uses: actions/cache@v4
+        with:
+          path: .ci/SwiftPackages
+          key: xcode27-spm-${{ runner.os }}-${{ hashFiles('Yuedu-Reader.xcodeproj/project.pbxproj', 'Yuedu-Reader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            xcode27-spm-${{ runner.os }}-
+
+      # 5. 解析 Swift Package 依赖
+      - name: Resolve packages
+        run: |
+          xcodebuild \
+            -resolvePackageDependencies \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
+
+      # 6. 修正 GTMAppAuth 的 AppAuth 依赖
+      - name: Patch GTMAppAuth AppAuth dependency
+        run: |
+          PACKAGE_FILE="$PACKAGE_CACHE/checkouts/GTMAppAuth/Package.swift"
+
+          if [ ! -f "$PACKAGE_FILE" ]; then
+            echo "ERROR: GTMAppAuth Package.swift not found"
+            echo "Available checkouts:"
+            ls -la "$PACKAGE_CACHE/checkouts" || true
+            exit 1
+          fi
+
+          python3 - "$PACKAGE_FILE" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          path = Path(sys.argv[1])
+          content = path.read_text()
+          dependency = '.product(name: "AppAuth", package: "AppAuth-iOS")'
+
+          if dependency in content:
+              print("AppAuth dependency already exists")
+          else:
+              pattern = (
+                  r'(\.product\(name: "AppAuthCore", '
+                  r'package: "AppAuth-iOS"\)),?'
+              )
+              replacement = (
+                  r'\1,\n            '
+                  r'.product(name: "AppAuth", package: "AppAuth-iOS")'
+              )
+              content, count = re.subn(
+                  pattern, replacement, content, count=1
+              )
+              if count != 1:
+                  raise SystemExit(
+                      "ERROR: Could not locate GTMAppAuth AppAuthCore dependency"
+                  )
+              path.write_text(content)
+              print("Added AppAuth product dependency")
+          PY
+
+          echo "===== GTMAppAuth AppAuth dependencies ====="
+          grep -n "AppAuth" "$PACKAGE_FILE"
+
+      # 7. 重新解析修正后的依赖图
+      - name: Resolve patched package graph
+        run: |
+          xcodebuild \
+            -resolvePackageDependencies \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
+
+      # 8. 编译 iOS App（Release 自用版本）
+      - name: Build iOS App
+        run: |
+          set -o pipefail
+          echo "Building Yuedu Reader Personal Release"
+          echo "Build number: $BUILD_NUMBER"
+          echo "Build suffix: $BUILD_SUFFIX"
+          echo "Compilation condition: PERSONAL_BUILD"
+
+          xcodebuild build \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) PERSONAL_BUILD' \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+            | tee "$GITHUB_WORKSPACE/output/build.log"
+
+      # 9. 检查 Readium 资源访问器（即使编译失败也执行）
+      - name: Inspect Readium resource accessor
+        if: always()
+        run: |
+          echo "===== Generated resource accessor ====="
+          find "$DERIVED_DATA/Build/Intermediates.noindex" \
+            -path '*ReadiumShared*t.build/DerivedSources/resource_bundle_accessor.swift' \
+            -type f \
+            -print \
+            -exec sed -n '1,100p' {} \; \
+            || true
+
+          echo "===== Readium module declarations ====="
+          find "$PACKAGE_CACHE" \
+            -path '*swift-toolkit*' \
+            -type f \
+            -name '*.swift' \
+            -exec grep -nHE \
+            'static let module|static var module|class module|struct module|enum module' {} \; \
+            || true
+
+      # 10. 查找 Release 编译生成的 App
+      - name: Locate application
+        run: |
+          APP_DIR="$DERIVED_DATA/Build/Products/Release-iphoneos"
+          APP_PATH=$(find "$APP_DIR" \
+            -maxdepth 1 \
+            -name "*.app" \
+            -type d \
+            | head -n 1)
+
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: No Release .app found in $APP_DIR"
+            ls -la "$APP_DIR" || true
+            exit 1
+          fi
+
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+          echo "Found: $APP_PATH"
+
+      # 11. 打包带构建号后缀的无签名 IPA
+      - name: Package unsigned IPA
+        run: |
+          PACKAGE_DIR="$GITHUB_WORKSPACE/output/package"
+          IPA_NAME="Yuedu-Reader-${BUILD_SUFFIX}.ipa"
+
+          rm -rf "$PACKAGE_DIR"
+          mkdir -p "$PACKAGE_DIR/Payload"
+          cp -R "$APP_PATH" "$PACKAGE_DIR/Payload/"
+
+          cd "$PACKAGE_DIR"
+          zip -qry "$GITHUB_WORKSPACE/output/$IPA_NAME" Payload
+
+          echo "IPA_PATH=output/$IPA_NAME" >> "$GITHUB_ENV"
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+
+          rm -rf "$PACKAGE_DIR"
+          echo "Created: output/$IPA_NAME"
+          ls -lh "$GITHUB_WORKSPACE/output/$IPA_NAME"
+
+      # 12. 上传 IPA 编译产物
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yuedu-Reader-${{ env.BUILD_SUFFIX }}
+          path: ${{ env.IPA_PATH }}
+          if-no-files-found: error
+          retention-days: 7
+
+      # 13. 上传编译日志
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yuedu-Reader-build-log-${{ env.BUILD_SUFFIX }}
+          path: output/build.log
+          if-no-files-found: ignore
+          retention-days: 7
