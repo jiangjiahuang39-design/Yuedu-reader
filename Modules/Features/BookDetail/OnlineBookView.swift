@@ -265,22 +265,15 @@ struct OnlineBookView: View {
             compactAction: readAction,
             onRefresh: { await loadTOC(forceRefresh: true) }
         ) {
-            BookDetailHero(
-                artworkShape: .book,
+            BookDetailCompactHero(
                 cover: coverArtwork(shown),
                 title: shown.name,
                 author: shown.author,
-                meta: BookDetailMainGenre.main(of: tags).joined(),
-                primary: readAction,
-                secondary: shelfAction,
+                meta: BookDetailMainGenre.main(of: tags).joined(separator: " · "),
+                facts: heroSource.facts,
                 authorActions: authorActions(shown.author),
                 sourceGestures: sourceCallBacks?.gestures,
-                links: linksGenres ? sourceLinks.links(for: tags) : [],
-                // 檢視有聲書／檢視書籍: the book as its own source's page, as a 同題材 book opens.
-                openOtherForm: { work in
-                    if case .onlineBook(let frozen) = work.opening { pushed = .book(frozen.book) }
-                },
-                source: heroSource
+                links: linksGenres ? sourceLinks.links(for: tags) : []
             )
         } content: {
             if let intro = shown.intro {
@@ -294,6 +287,7 @@ struct OnlineBookView: View {
                     links: linksGenres ? sourceLinks.links(for: tags) : []
                 )
             }
+            BookDetailCompactSourceSection(source: heroSource)
             BookDetailChapterSection(
                 title: localized("目錄"),
                 chapters: chapters,
@@ -341,6 +335,8 @@ struct OnlineBookView: View {
             }
             // 作品資訊 last: the first half serves reading and finding more (2026-10-12).
             BookDetailInfoSection(items: infoItems)
+        } bottomBar: {
+            BookDetailFloatingBottomBar(primary: readAction, secondary: shelfAction)
         }
         .environment(\.locale, Locale(identifier: gs.localeIdentifier))
         .toolbar {
@@ -525,7 +521,7 @@ struct OnlineBookView: View {
         if let copy = shelvedCopy {
             HomeCoverArtwork(cover: .shelf(copy), title: shown.name,
                              author: shown.author == localized("未知作者") ? "" : shown.author,
-                             size: CGSize(width: DSLayout.bookDetailCoverWidth, height: DSLayout.bookDetailCoverHeight))
+                             size: CGSize(width: 84, height: 118))
         } else {
             sourceCoverArtwork
         }
