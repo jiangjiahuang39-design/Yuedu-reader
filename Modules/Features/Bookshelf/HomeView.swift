@@ -944,9 +944,10 @@ struct HomeView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(DSFont.toolbarIcon)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
         }
         .accessibilityIdentifier("home_options_menu")
-        .id("\(Locale.autoupdatingCurrent.identifier)_menu")
     }
 
     // MARK: - Toolbar
@@ -1020,16 +1021,6 @@ struct HomeView: View {
                 .accessibilityLabel(localized("分享"))
             }
         } else {
-            if addsBooks, let onOpenSearch {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onOpenSearch) {
-                        Image(systemName: "magnifyingglass")
-                            .font(DSFont.toolbarIcon)
-                    }
-                    .accessibilityLabel(localized("搜尋"))
-                    .accessibilityIdentifier("home_search_button")
-                }
-            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 bookshelfOptionsMenu(addsBooks: addsBooks)
             }
@@ -1202,6 +1193,31 @@ struct HomeView: View {
         }
     }
 
+    @ViewBuilder
+    private func shelfSearchBar(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(DSColor.textSecondary)
+                Text("输入书名或作者")
+                    .font(.system(size: 16))
+                    .foregroundStyle(DSColor.textSecondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(
+                Color(uiColor: .tertiarySystemFill),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(localized("搜尋"))
+        .accessibilityIdentifier("home_search_button")
+    }
+
     private func bookListContent(entries: [ShelfEntry], page: ShelfPage, isInView: Bool) -> some View {
         let isSelecting = editMode == .active
         let offersSwipe = BookshelfRowSwipe.isOffered(
@@ -1212,6 +1228,14 @@ struct HomeView: View {
         // Native multi-select: binding the selection Set drives the system selection circles in
         // edit mode. A book row is tagged with its id; a folder has no id to select.
         return List(selection: $selectedBookIds) {
+            if page.isOnPager, let onOpenSearch, !isSelecting {
+                shelfSearchBar(action: onOpenSearch)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: hInset, bottom: 8, trailing: hInset))
+                    .listRowBackground(Color.clear)
+                    .moveDisabled(true)
+            }
+
             ForEach(entries) { entry in
                 Group {
                     switch entry {
@@ -1357,10 +1381,15 @@ struct HomeView: View {
         isSelecting: Bool
     ) -> some View {
         ScrollView {
-            LazyVGrid(
-                columns: gridColumns,
-                spacing: DSSpacing.lg
-            ) {
+            VStack(spacing: 14) {
+                if page.isOnPager, let onOpenSearch, !isSelecting {
+                    shelfSearchBar(action: onOpenSearch)
+                }
+
+                LazyVGrid(
+                    columns: gridColumns,
+                    spacing: DSSpacing.lg
+                ) {
                 ForEach(entries) { entry in
                     switch entry {
                     case .book(let book):
@@ -1399,6 +1428,7 @@ struct HomeView: View {
                         .equatable()
                     }
                 }
+            }
             }
             .padding(.horizontal, gridHorizontalInset)
             .padding(.vertical, DSSpacing.md)
@@ -2051,7 +2081,7 @@ struct BookRow: View {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Group {
                 if #available(iOS 18.0, *), let ns = transitionNamespace {
                     bookCover.matchedTransitionSource(id: book.id, in: ns)
@@ -2091,24 +2121,25 @@ struct BookRow: View {
                         .truncationMode(.tail)
                 }
 
-                Spacer(minLength: 2)
-
                 HStack(spacing: 8) {
                     GeometryReader { geo in
+                        let ratio = min(max(book.currentPosition, 0), 1)
                         ZStack(alignment: .leading) {
                             Capsule()
                                 .fill(Color.primary.opacity(0.08))
-                            Capsule()
-                                .fill(DSColor.accent)
-                                .frame(width: geo.size.width * min(max(book.currentPosition, 0), 1))
+                            if ratio > 0 {
+                                Capsule()
+                                    .fill(DSColor.accent)
+                                    .frame(width: max(3, geo.size.width * ratio))
+                            }
                         }
                     }
                     .frame(height: 2.5)
 
                     progressLabel
                 }
+                .padding(.top, 2)
             }
-            .frame(minHeight: coverH)
 
             Spacer(minLength: 0)
         }
@@ -2181,9 +2212,9 @@ struct BookRow: View {
             displaySize: CGSize(width: coverW, height: coverH)
         )
             .frame(width: coverW, height: coverH)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
             .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 3)
@@ -2478,9 +2509,9 @@ private struct BookshelfFolderRow: View {
                 HStack(alignment: .center, spacing: 12) {
                     BookshelfFolderCover(books: books, displaySize: BookRow.coverSize)
                         .frame(width: BookRow.coverSize.width, height: BookRow.coverSize.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius)
                                 .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
                         )
                         .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 3)
