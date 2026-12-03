@@ -37,6 +37,8 @@ struct SourceDiscoverRootView: View {
                 if let source = selectedSource {
                     SourceDiscoverContentView(
                         source: source,
+                        hasMultipleSources: !exploreSources.isEmpty,
+                        showsSourcePicker: $showsSourcePicker,
                         showsFilterSheet: $showsFilterSheet,
                         showsLogin: $showsLogin,
                         onOpenPage: { address in
@@ -50,17 +52,20 @@ struct SourceDiscoverRootView: View {
             }
             .background(PageBackgroundView(scope: .explore, base: DSColor.background).ignoresSafeArea())
             .pageBackgroundToolbar(for: .explore)
-            .navigationBarTitleDisplayMode(.inline)
+            .rootTabTitle(localized("發現"), onScroll: .minimizesBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 12) {
-                        if let onDismiss {
-                            Button(action: onDismiss) {
-                                Image(systemName: "xmark")
-                                    .font(DSFont.toolbarIcon)
-                            }
-                            .accessibilityLabel(localized("關閉"))
+                if let onDismiss {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onDismiss) {
+                            Image(systemName: "xmark")
+                                .font(DSFont.toolbarIcon)
                         }
+                        .accessibilityLabel(localized("關閉"))
+                    }
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 12) {
                         Button {
                             showsGlobalSearch = true
                         } label: {
@@ -68,38 +73,14 @@ struct SourceDiscoverRootView: View {
                                 .font(DSFont.toolbarIcon)
                         }
                         .accessibilityLabel(localized("搜索"))
-                    }
-                }
 
-                ToolbarItem(placement: .principal) {
-                    Button {
-                        showsSourcePicker = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(selectedSource?.bookSourceName ?? localized("選擇書源"))
-                                .font(DSFont.headline)
-                                .foregroundStyle(DSColor.textPrimary)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(DSColor.textSecondary)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(exploreSources.isEmpty)
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
                         if let source = selectedSource,
                            !source.loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Button {
                                 showsLogin = true
                             } label: {
                                 Image(systemName: "person.crop.circle")
+                                    .font(DSFont.toolbarIcon)
                             }
                             .accessibilityLabel(localized("登入"))
                         }
@@ -108,6 +89,7 @@ struct SourceDiscoverRootView: View {
                             NotificationCenter.default.post(name: .sourceDiscoverRefreshRequested, object: nil)
                         } label: {
                             Image(systemName: "arrow.clockwise")
+                                .font(DSFont.toolbarIcon)
                         }
                         .disabled(selectedSource == nil)
                         .accessibilityLabel(localized("重新整理"))
@@ -177,6 +159,8 @@ private extension Notification.Name {
 
 private struct SourceDiscoverContentView: View {
     let source: BookSource
+    let hasMultipleSources: Bool
+    @Binding var showsSourcePicker: Bool
     @Binding var showsFilterSheet: Bool
     @Binding var showsLogin: Bool
     let onOpenPage: (String) -> Void
@@ -281,6 +265,37 @@ private struct SourceDiscoverContentView: View {
     @ViewBuilder
     private var categoryControlBar: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button {
+                    showsSourcePicker = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "books.vertical")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(DSColor.accent)
+                        Text(source.bookSourceName)
+                            .font(DSFont.subheadline.weight(.semibold))
+                            .foregroundStyle(DSColor.textPrimary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DSColor.textSecondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(Color(uiColor: .tertiarySystemFill))
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasMultipleSources)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
             if groups.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 16) {
@@ -305,8 +320,8 @@ private struct SourceDiscoverContentView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, DSSpacing.lg)
-                    .padding(.top, 8)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
                 }
             }
 
@@ -318,7 +333,7 @@ private struct SourceDiscoverContentView: View {
                             .font(DSFont.caption)
                             .foregroundStyle(DSColor.textSecondary)
                     }
-                    .padding(.horizontal, DSSpacing.lg)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -426,7 +441,7 @@ private struct SourceDiscoverContentView: View {
             }
         } else {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(books.enumerated()), id: \.element.id) { index, display in
                         NavigationLink(value: ExploreNavigationRoute.book(display.book)) {
                             DiscoverBookCard(
@@ -463,8 +478,8 @@ private struct SourceDiscoverContentView: View {
                             .padding(.vertical, 14)
                     }
                 }
-                .padding(.horizontal, DSSpacing.lg)
-                .padding(.vertical, DSSpacing.md)
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
                 .padding(.bottom, 24)
             }
             .softScrollEdges()
@@ -604,19 +619,19 @@ private struct DiscoverBookCard: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             BookCoverImage(onlineBook: book)
-                .frame(width: 64, height: 88)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 52, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(DSColor.separator.opacity(0.25), lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                 )
-                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+                .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 3)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(book.name)
-                    .font(DSFont.headline)
+                    .font(DSFont.fixed(size: 16, weight: .semibold))
                     .foregroundStyle(DSColor.textPrimary)
                     .lineLimit(1)
 
@@ -668,16 +683,8 @@ private struct DiscoverBookCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(DSColor.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(DSColor.separator.opacity(0.28), lineWidth: 0.5)
-        )
-        .shadow(color: DSColor.shadow.opacity(0.55), radius: 8, y: 3)
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
     }
 }
 
