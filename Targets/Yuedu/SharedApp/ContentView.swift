@@ -20,7 +20,7 @@ struct ContentView: View {
     /// Whether any screen is hiding the tab bar — answered from every tab, not only the
     /// screen's own (`RootTabBarVisibility`).
     @StateObject private var rootTabBar = RootTabBarVisibility()
-    @State private var selectedRootTab: RootTabItem = .bookshelf
+    @State private var selectedRootTab: RootTabItem = .explore
     /// 新手導覽: up at a device's first launch, and again from 設定 → 關於.
     @State private var onboarding = OnboardingState()
     /// A keyword a book source handed back via `java.searchBook`, or a detail page's author,
@@ -30,6 +30,14 @@ struct ContentView: View {
     /// for anyone who turned it off — and a fresh page also lets `initialQuery` run
     /// on appear, which an already-visited tab would not.
     @State private var sourceSearchRequest: SourceSearchRequest?
+    @State private var activeSubpage: ActiveSubpage?
+
+    private enum ActiveSubpage: String, Identifiable {
+        case search
+        case discover
+        case settings
+        var id: String { rawValue }
+    }
 
     struct SourceSearchRequest: Identifiable {
         let id = UUID()
@@ -103,7 +111,7 @@ struct ContentView: View {
         // it here is side-effect free as far as invalidation goes.
         AppearanceThemePreset.activeAppThemes = resolvedAppThemes
         GlobalAppTypography.activate(postScriptName: drawnGlobalFont, boldText: isBoldTextOn)
-        return tabView
+        return bookshelfRootView
         .environment(\.rootTabBarVisibility, rootTabBar)
         // For 關於's 新手導覽, and the tabs that open the page a start names.
         .environment(onboarding)
@@ -329,6 +337,44 @@ struct ContentView: View {
 
     /// The root tab bar is driven by `GlobalSettings` so users can hide pages
     /// and customize tab icon assets without changing the feature screens.
+    private var bookshelfRootView: some View {
+        HomeView(
+            onOpenSearch: { activeSubpage = .search },
+            onOpenDiscover: {
+                LibraryTabTiming.noteSelected()
+                activeSubpage = .discover
+            },
+            onOpenSettings: { activeSubpage = .settings }
+        )
+        .modifier(ThemedSurfaceBackground(
+            scope: .bookshelf,
+            isProActive: subscriptionStore.hasAccess(.readerThemePacks)
+        ))
+        .background { RootTabBarHider(visibility: rootTabBar) }
+        .fullScreenCover(item: $activeSubpage) { page in
+            switch page {
+            case .search:
+                SearchTabRoot(onDismiss: { activeSubpage = nil })
+                    .modifier(ThemedSurfaceBackground(
+                        scope: .search,
+                        isProActive: subscriptionStore.hasAccess(.readerThemePacks)
+                    ))
+            case .discover:
+                LibraryTabRoot(browser: browser, onDismiss: { activeSubpage = nil })
+                    .modifier(ThemedSurfaceBackground(
+                        scope: .library,
+                        isProActive: subscriptionStore.hasAccess(.readerThemePacks)
+                    ))
+            case .settings:
+                SettingsView(onDismiss: { activeSubpage = nil })
+                    .modifier(ThemedSurfaceBackground(
+                        scope: .settings,
+                        isProActive: subscriptionStore.hasAccess(.readerThemePacks)
+                    ))
+            }
+        }
+    }
+
     @ViewBuilder
     private var tabView: some View {
         if #available(iOS 18.0, *) {
@@ -388,7 +434,7 @@ struct ContentView: View {
         case .explore:
             BrowserView(browser: browser)
         case .library:
-            SourceDiscoverRootView(browser: browser)
+            LibraryTabRoot(browser: browser)
         case .rss:
             // Not a tab since 5h (`RootTabItem.tabs` leaves it out); its feeds are in 資源庫.
             EmptyView()
