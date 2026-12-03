@@ -200,7 +200,7 @@ extension EnvironmentValues {
 /// into the bar and the primary action follows it as a compact button — the App
 /// Store and Apple Books pattern — so the primary action is never more than one tap
 /// away without a bar permanently covering the chapter list.
-struct BookDetailScaffold<Hero: View, Content: View, Actions: View>: View {
+struct BookDetailScaffold<Hero: View, Content: View, Actions: View, BottomBar: View>: View {
     let title: String
     let compactAction: BookDetailAction
     var onRefresh: (() async -> Void)?
@@ -208,6 +208,7 @@ struct BookDetailScaffold<Hero: View, Content: View, Actions: View>: View {
     var content: Content
     /// Trailing buttons: in the navigation bar, or in the card's header when embedded.
     var actions: Actions
+    var bottomBar: BottomBar
     /// Lays the hero from the top edge of the screen, under the status bar and the
     /// navigation bar, for a hero that is artwork (a video's poster, as plezy and Infuse
     /// show it). The hero keeps its text clear of the bars with `bookDetailHeroBarInset`.
@@ -233,7 +234,8 @@ struct BookDetailScaffold<Hero: View, Content: View, Actions: View>: View {
     init(title: String, compactAction: BookDetailAction, onRefresh: (() async -> Void)? = nil,
          heroUnderBars: Bool = false, pageTint: Color? = nil,
          @ViewBuilder hero: () -> Hero, @ViewBuilder content: () -> Content,
-         @ViewBuilder actions: () -> Actions) {
+         @ViewBuilder actions: () -> Actions,
+         @ViewBuilder bottomBar: () -> BottomBar) {
         self.title = title
         self.compactAction = compactAction
         self.onRefresh = onRefresh
@@ -242,11 +244,18 @@ struct BookDetailScaffold<Hero: View, Content: View, Actions: View>: View {
         self.hero = hero()
         self.content = content()
         self.actions = actions()
+        self.bottomBar = bottomBar()
     }
 
     var body: some View {
         if embedding != nil {
-            stack.frame(maxWidth: .infinity)
+            VStack(spacing: 0) {
+                stack
+                if BottomBar.self != EmptyView.self {
+                    bottomBar
+                }
+            }
+            .frame(maxWidth: .infinity)
         } else {
             ScrollView {
                 stack
@@ -288,6 +297,11 @@ struct BookDetailScaffold<Hero: View, Content: View, Actions: View>: View {
                 .background { BarItemsOnBlock(isOnBlock: pageTint == nil && !heroScrolledAway) }
                 .toolbarTitleDisplayMode(.inline)
                 .hidesRootTabBar()
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if BottomBar.self != EmptyView.self {
+                        bottomBar
+                    }
+                }
                 .toolbar {
                     ToolbarItem(placement: .principal) {
                         Text(title)
@@ -298,7 +312,7 @@ struct BookDetailScaffold<Hero: View, Content: View, Actions: View>: View {
                             .accessibilityHidden(!heroScrolledAway)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        if heroScrolledAway {
+                        if heroScrolledAway && BottomBar.self == EmptyView.self {
                             compactButton
                                 .disabled(!compactAction.isEnabled || compactAction.isBusy)
                                 .transition(.opacity)
@@ -352,13 +366,35 @@ struct BookDetailScaffold<Hero: View, Content: View, Actions: View>: View {
     }
 }
 
+extension BookDetailScaffold where BottomBar == EmptyView {
+    init(title: String, compactAction: BookDetailAction, onRefresh: (() async -> Void)? = nil,
+         heroUnderBars: Bool = false, pageTint: Color? = nil,
+         @ViewBuilder hero: () -> Hero, @ViewBuilder content: () -> Content,
+         @ViewBuilder actions: () -> Actions) {
+        self.init(title: title, compactAction: compactAction, onRefresh: onRefresh,
+                  heroUnderBars: heroUnderBars, pageTint: pageTint, hero: hero, content: content,
+                  actions: actions, bottomBar: { EmptyView() })
+    }
+}
+
 extension BookDetailScaffold where Actions == EmptyView {
+    init(title: String, compactAction: BookDetailAction, onRefresh: (() async -> Void)? = nil,
+         heroUnderBars: Bool = false, pageTint: Color? = nil,
+         @ViewBuilder hero: () -> Hero, @ViewBuilder content: () -> Content,
+         @ViewBuilder bottomBar: () -> BottomBar) {
+        self.init(title: title, compactAction: compactAction, onRefresh: onRefresh,
+                  heroUnderBars: heroUnderBars, pageTint: pageTint, hero: hero, content: content,
+                  actions: { EmptyView() }, bottomBar: bottomBar)
+    }
+}
+
+extension BookDetailScaffold where Actions == EmptyView, BottomBar == EmptyView {
     init(title: String, compactAction: BookDetailAction, onRefresh: (() async -> Void)? = nil,
          heroUnderBars: Bool = false, pageTint: Color? = nil,
          @ViewBuilder hero: () -> Hero, @ViewBuilder content: () -> Content) {
         self.init(title: title, compactAction: compactAction, onRefresh: onRefresh,
                   heroUnderBars: heroUnderBars, pageTint: pageTint, hero: hero, content: content,
-                  actions: { EmptyView() })
+                  actions: { EmptyView() }, bottomBar: { EmptyView() })
     }
 }
 
@@ -1106,6 +1142,386 @@ struct BookDetailHero<Cover: View>: View {
 /// white play button: a flat capsule whose colours do not change when the action is
 /// unavailable, so a card does not flicker as its page loads. Whether it can be pressed is
 /// still announced.
+
+
+// MARK: - Compact Hero, Source & Floating Bottom Bar
+
+struct BookDetailCompactHero<Cover: View>: View {
+    let cover: Cover
+    let title: String
+    let author: String
+    let meta: String
+    var facts: [String] = []
+    var authorActions: [BookDetailAuthorAction] = []
+    var sourceGestures: BookDetailSourceGestures? = nil
+    var links: [BookDetailLink] = []
+
+    @Environment(\.bookDetailEmbedding) private var embedding
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var coverColor: CoverTint.RGB?
+
+    private var isCard: Bool { embedding != nil }
+    private var primaryText: Color { embedding?.tone.ink ?? DSColor.textOnFixedFill }
+    private var secondaryText: Color {
+        embedding.map { $0.tone.ink.opacity(DSLayout.cardSecondaryTextOpacity) } ?? CoverTint.blockLine(for: coverColor).color
+    }
+
+    private var coverSize: CGSize { CGSize(width: 84, height: 118) }
+
+    private var metadataLine: String {
+        var parts: [String] = []
+        let trimmedMeta = meta.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedMeta.isEmpty { parts.append(trimmedMeta) }
+        for f in facts where !f.isEmpty && !parts.contains(f) {
+            parts.append(f)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var chipLinks: [BookDetailLink] {
+        Array(links.filter { $0.id != "series" }.prefix(4))
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: DSSpacing.md) {
+            let shape = RoundedRectangle(cornerRadius: 0, style: .continuous)
+            cover
+                .environment(\.coverImageObserver, CoverTintObserver(tint: $coverColor))
+                .frame(width: coverSize.width, height: coverSize.height)
+                .clipShape(shape)
+                .overlay(shape.stroke(DSColor.separator.opacity(0.35), lineWidth: 0.5))
+                .shadow(
+                    color: DSColor.bookDetailCoverShadow,
+                    radius: 10,
+                    y: 4
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: DSSpacing.xs) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(title)
+                        .font(DSFont.title3.weight(.bold))
+                        .foregroundStyle(primaryText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityAddTraits(.isHeader)
+                        .sourceGesture(
+                            tap: sourceGestures?.tapName,
+                            longPress: sourceGestures?.longPressName,
+                            longPressName: localized("長按書名")
+                        )
+                }
+
+                if let gestures = sourceGestures, authorActions.isEmpty {
+                    Text(author)
+                        .font(DSFont.subheadline)
+                        .foregroundStyle(primaryText.opacity(0.92))
+                        .lineLimit(1)
+                        .sourceGesture(
+                            tap: gestures.tapAuthor,
+                            longPress: gestures.longPressAuthor,
+                            longPressName: localized("長按作者")
+                        )
+                } else if authorActions.isEmpty {
+                    Text(author)
+                        .font(DSFont.subheadline)
+                        .foregroundStyle(primaryText.opacity(0.92))
+                        .lineLimit(1)
+                } else {
+                    ForEach(authorActions) { item in
+                        Button(action: item.action) {
+                            HStack(spacing: 4) {
+                                Text(item.name)
+                                Image(systemName: "chevron.right")
+                                    .font(DSFont.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                            .font(DSFont.subheadline)
+                            .foregroundStyle(primaryText.opacity(0.95))
+                            .frame(minHeight: 26)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("publicLibrary.author.\(item.id)")
+                    }
+                }
+
+                if !metadataLine.isEmpty {
+                    Text(metadataLine)
+                        .font(DSFont.footnote)
+                        .foregroundStyle(secondaryText)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .padding(.top, 1)
+                }
+
+                if let gestures = sourceGestures, !gestures.labels.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: DSSpacing.xs) {
+                            ForEach(gestures.labels, id: \.self) { label in
+                                Text(label)
+                                    .font(DSFont.caption)
+                                    .foregroundStyle(primaryText)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule()
+                                            .fill((embedding?.tone.ink ?? Color.white).opacity(0.16))
+                                    )
+                                    .sourceGesture(
+                                        tap: { gestures.tapLabel(label) },
+                                        longPress: { gestures.longPressLabel(label) },
+                                        longPressName: localized("長按標籤")
+                                    )
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                } else if !chipLinks.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: DSSpacing.xs) {
+                            ForEach(chipLinks) { link in
+                                Button(action: link.action) {
+                                    Text(link.title)
+                                        .font(DSFont.caption)
+                                        .foregroundStyle(primaryText)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            Capsule()
+                                                .fill((embedding?.tone.ink ?? Color.white).opacity(0.16))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("detail.link.\(link.id)")
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
+        }
+        .padding(.horizontal, DSSpacing.lg)
+        .padding(.top, isCard ? DSLayout.cardCarouselCoverTop - DSSpacing.lg - DSLayout.minimumTapTarget : 20)
+        .padding(.bottom, DSSpacing.lg)
+        .frame(maxWidth: embedding?.contentWidth ?? .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .top) { block }
+        .animation(reduceMotion ? nil : DSAnimation.standard, value: coverColor)
+    }
+
+    private var block: some View {
+        GeometryReader { proxy in
+            let extensionHeight = DSLayout.bookDetailBackdropTopExtension
+            Group {
+                if let tone = embedding?.tone {
+                    LinearGradient(colors: [tone.top, tone.bottom], startPoint: .top, endPoint: .bottom)
+                } else {
+                    CoverTint.blockGround(for: coverColor, increasedContrast: contrast == .increased).color
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height + extensionHeight)
+            .offset(y: -extensionHeight)
+        }
+        .groundUnderVerticalBar(isEnabled: !isCard)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct BookDetailCompactSourceSection: View {
+    let source: BookDetailHeroSource
+
+    private var subtitleText: String? {
+        if let status = source.status, !status.isEmpty {
+            return status
+        }
+        if let count = source.count {
+            return String(format: localized("共 %d 個來源"), count)
+        }
+        if !source.facts.isEmpty {
+            return source.facts.joined(separator: " · ")
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            BookDetailSectionHeader(title: localized("來源"))
+            if let choice = source.choice {
+                Menu {
+                    Picker(localized("來源"), selection: choice.selection) {
+                        ForEach(choice.options) { Text($0.title).tag($0.id) }
+                    }
+                    if let extra = choice.extra {
+                        Divider()
+                        Button(extra.title, action: extra.action)
+                    }
+                } label: {
+                    rowContent(showSwitchIndicator: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("detail.info.source")
+            } else if let action = source.switchAction {
+                Button(action: action) {
+                    rowContent(showSwitchIndicator: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("detail.info.source")
+            } else if let followUp = source.followUp {
+                Button(action: followUp.action) {
+                    rowContent(showSwitchIndicator: false, trailingText: followUp.title)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("detail.info.source")
+            } else {
+                rowContent(showSwitchIndicator: false)
+                    .accessibilityIdentifier("detail.info.source")
+            }
+        }
+        .padding(.horizontal, DSSpacing.lg)
+    }
+
+    private func rowContent(showSwitchIndicator: Bool, trailingText: String? = nil) -> some View {
+        HStack(spacing: DSSpacing.md) {
+            Image(systemName: "book.pages")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(DSColor.accent)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: DSRadius.sm, style: .continuous)
+                        .fill(DSColor.accentLight)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(source.name)
+                    .font(DSFont.subheadline.weight(.semibold))
+                    .foregroundStyle(DSColor.textPrimary)
+                    .lineLimit(1)
+                if let subtitleText, !subtitleText.isEmpty {
+                    Text(subtitleText)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DSColor.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: DSSpacing.sm)
+
+            if let trailingText, !trailingText.isEmpty {
+                Text(trailingText)
+                    .font(DSFont.footnote)
+                    .foregroundStyle(DSColor.accent)
+            } else if showSwitchIndicator {
+                HStack(spacing: 4) {
+                    Text(localized("換源"))
+                        .font(DSFont.footnote)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(DSFont.caption2.weight(.semibold))
+                }
+                .foregroundStyle(DSColor.textSecondary)
+            }
+        }
+        .padding(.horizontal, DSSpacing.md)
+        .padding(.vertical, DSSpacing.md)
+        .background(
+            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                .fill(DSColor.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                .strokeBorder(DSColor.separator.opacity(0.35), lineWidth: 0.5)
+        )
+        .contentShape(Rectangle())
+    }
+}
+
+struct BookDetailFloatingBottomBar: View {
+    let primary: BookDetailAction
+    var secondary: BookDetailAction? = nil
+
+    var body: some View {
+        HStack(spacing: DSSpacing.md) {
+            if let secondary {
+                Button(action: secondary.action) {
+                    HStack(spacing: DSSpacing.xs) {
+                        if secondary.isBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: secondary.systemImage)
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        Text(secondary.title)
+                            .font(DSFont.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(DSColor.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                            .fill(DSColor.surface.opacity(0.85))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                            .strokeBorder(DSColor.separator.opacity(0.4), lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!secondary.isEnabled || secondary.isBusy)
+                .opacity(secondary.dimsWhenUnavailable && !secondary.isEnabled ? DSLayout.bookDetailUnavailableActionOpacity : 1)
+                .accessibilityLabel(secondary.title)
+                .removalConfirmation(secondary.removalConfirmation)
+            }
+
+            Button(action: primary.action) {
+                HStack(spacing: DSSpacing.xs) {
+                    if primary.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(DSColor.textOnAccent)
+                    } else {
+                        Image(systemName: primary.systemImage)
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    Text(primary.title)
+                        .font(DSFont.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(DSColor.textOnAccent)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(
+                    RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                        .fill(DSColor.accent)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!primary.isEnabled || primary.isBusy)
+            .opacity(primary.isEnabled || primary.isBusy ? 1 : DSLayout.bookDetailUnavailableActionOpacity)
+            .accessibilityLabel(primary.title)
+            .accessibilityValue(primary.detail ?? "")
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.ultraThinMaterial)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(DSColor.separator.opacity(0.35), lineWidth: 0.5)
+        )
+        .shadow(color: DSColor.shadow.opacity(0.9), radius: 12, y: 4)
+        .padding(.horizontal, DSSpacing.lg)
+        .padding(.top, DSSpacing.xs)
+        .padding(.bottom, DSSpacing.sm)
+    }
+}
+
 struct BookDetailCardActionStyle: ButtonStyle {
     let fill: Color
     let label: Color
