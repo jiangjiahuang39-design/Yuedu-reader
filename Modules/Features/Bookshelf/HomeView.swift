@@ -1229,9 +1229,10 @@ struct HomeView: View {
         // edit mode. A book row is tagged with its id; a folder has no id to select.
         return List(selection: $selectedBookIds) {
             if page.isOnPager, let onOpenSearch, !isSelecting {
+                let rowInset: CGFloat = sizeClass == .regular ? 32 : 16
                 shelfSearchBar(action: onOpenSearch)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: hInset, bottom: 8, trailing: hInset))
+                    .listRowInsets(EdgeInsets(top: 4, leading: rowInset, bottom: 10, trailing: rowInset))
                     .listRowBackground(Color.clear)
                     .moveDisabled(true)
             }
@@ -1293,7 +1294,7 @@ struct HomeView: View {
                     }
                 }
                 .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 5, leading: hInset, bottom: 5, trailing: hInset))
+                .listRowInsets(EdgeInsets(top: 0, leading: sizeClass == .regular ? 32 : 16, bottom: 0, trailing: sizeClass == .regular ? 32 : 16))
                 .listRowBackground(Color.clear)
                 .background {
                     // The first row of the page in view measures its scroll for the title's fade.
@@ -1317,8 +1318,6 @@ struct HomeView: View {
         }
         .hiddenScrollEdges()
         .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(DSColor.groupedBackground)
         .environment(\.editMode, $editMode)
         .animation(reduceMotion ? nil : DSAnimation.standard, value: entries.map(\.id))
         .accessibilityIdentifier(shelfAccessibilityIdentifier(for: page, isInView: isInView, grid: false))
@@ -2007,7 +2006,7 @@ struct BookRow: View {
     var swipeIsOffered: Bool = false
 
     /// A row's cover. A group's folder in the list takes the same frame.
-    static let coverSize = CGSize(width: 54, height: 76)
+    static let coverSize = CGSize(width: 52, height: 72)
     private let coverW: CGFloat = BookRow.coverSize.width
     private let coverH: CGFloat = BookRow.coverSize.height
     @State private var coverFrame = BookshelfCoverFrameBox()
@@ -2019,6 +2018,28 @@ struct BookRow: View {
             content
         } else {
             content
+                .contextMenu {
+                    if let onShowWork {
+                        Button(action: onShowWork) {
+                            Label(localized("作品詳情"), systemImage: "info.circle")
+                        }
+                    }
+                    if let onTogglePin {
+                        Button(action: onTogglePin) {
+                            Label(
+                                BookshelfPinLabel.title(isPinned: book.isPinned),
+                                systemImage: BookshelfPinLabel.systemImage(isPinned: book.isPinned)
+                            )
+                        }
+                    }
+                    Button(action: onEdit) {
+                        Label(localized("編輯書籍資訊"), systemImage: "pencil")
+                    }
+                    Divider()
+                    Button(role: .destructive, action: onDelete) {
+                        Label(localized("刪除書籍"), systemImage: "trash")
+                    }
+                }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(BookshelfAccessibility.description(for: book))
                 .accessibilityAddTraits(.isButton)
@@ -2051,33 +2072,12 @@ struct BookRow: View {
                 rowContent
             } else {
                 Button(action: openBook) { rowContent }
-
-                VStack {
-                    Spacer(minLength: 0)
-                    HStack(spacing: 10) {
-                        if book.offlineDownloadState == .downloading {
-                            BookSyncIndicator(progress: offlineDownloadProgress)
-                        }
-                        BookOverflowMenu(
-                            iconSize: 16,
-                            isPinned: book.isPinned,
-                            onEdit: onEdit,
-                            onDelete: onDelete,
-                            onShowWork: onShowWork,
-                            onTogglePin: onTogglePin
-                        )
-                    }
-                    Spacer(minLength: 0)
+                if book.offlineDownloadState == .downloading {
+                    BookSyncIndicator(progress: offlineDownloadProgress)
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(DSColor.border.opacity(0.6), lineWidth: 0.5)
-        )
+        .padding(.vertical, 9)
     }
 
     private var rowContent: some View {
@@ -2091,7 +2091,7 @@ struct BookRow: View {
             }
             .reportBookshelfCoverFrame(into: coverFrame, onChange: onCoverFrameChange)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(book.title)
                         .font(DSFont.fixed(size: 16, weight: .semibold))
@@ -2106,39 +2106,24 @@ struct BookRow: View {
                             .foregroundStyle(DSColor.textSecondary)
                             .accessibilityHidden(true)
                     }
-                    if book.hasNewChapterUpdate {
-                        updateBadge
-                    } else if book.shouldShowNewOnBookshelf {
+                    if book.shouldShowNewOnBookshelf {
                         progressBadge
                     }
                 }
 
-                if let subtitle = rowSubtitle {
-                    Text(subtitle)
-                        .font(DSFont.footnote)
+                Text(authorAndStatusLine)
+                    .font(DSFont.footnote)
+                    .foregroundColor(DSColor.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                if let latest = book.latestChapterDisplayTitle {
+                    Text(localized("最新") + " · " + latest)
+                        .font(DSFont.caption)
                         .foregroundColor(DSColor.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-
-                HStack(spacing: 8) {
-                    GeometryReader { geo in
-                        let ratio = min(max(book.currentPosition, 0), 1)
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.08))
-                            if ratio > 0 {
-                                Capsule()
-                                    .fill(DSColor.accent)
-                                    .frame(width: max(3, geo.size.width * ratio))
-                            }
-                        }
-                    }
-                    .frame(height: 2.5)
-
-                    progressLabel
-                }
-                .padding(.top, 2)
             }
 
             Spacer(minLength: 0)
@@ -2167,29 +2152,22 @@ struct BookRow: View {
             .accessibilityLabel(localized("有新章節"))
     }
 
-    private var rowSubtitle: String? {
-        let parts: [String] = [
-            book.author.isEmpty ? nil : book.author,
-            book.latestChapterDisplayTitle
-        ].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private var readingStateText: String {
+        let percent = Int(book.currentPosition * 100)
+        if book.currentPosition >= 0.99 {
+            return localized("已讀完")
+        } else if percent <= 0 {
+            return "未读过"
+        } else {
+            return "已读 \(percent)%"
+        }
     }
 
-    @ViewBuilder
-    private var progressLabel: some View {
-        if book.currentPosition >= 0.99 {
-            Text(localized("已讀完"))
-                .font(DSFont.caption)
-                .foregroundColor(DSColor.textSecondary)
-        } else if book.currentPosition <= 0 {
-            Text("未读")
-                .font(DSFont.caption)
-                .foregroundColor(DSColor.textSecondary)
-        } else {
-            Text("\(Int(book.currentPosition * 100))%")
-                .font(DSFont.caption.monospacedDigit())
-                .foregroundColor(DSColor.textSecondary)
+    private var authorAndStatusLine: String {
+        if book.author.isEmpty {
+            return readingStateText
         }
+        return "\(book.author) · \(readingStateText)"
     }
 
     @ViewBuilder
@@ -2218,8 +2196,21 @@ struct BookRow: View {
                     .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
             .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 3)
+            .overlay(alignment: .bottom) {
+                if book.hasNewChapterUpdate {
+                    Text("有更新")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 2)
+                        .background(Color.red.opacity(0.88))
+                        .accessibilityLabel(localized("有新章節"))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius))
             .overlay(alignment: .bottomTrailing) {
-                if let symbol = ContentKind(book.resolvedPipelineKind).coverBadgeSymbol {
+                if !book.hasNewChapterUpdate,
+                   let symbol = ContentKind(book.resolvedPipelineKind).coverBadgeSymbol {
                     MediaCoverBadge(systemImage: symbol, glyphSize: 7)
                 }
             }
@@ -2504,51 +2495,47 @@ private struct BookshelfFolderRow: View {
     @State private var confirmsDissolving = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Button(action: onOpen) {
-                HStack(alignment: .center, spacing: 12) {
-                    BookshelfFolderCover(books: books, displaySize: BookRow.coverSize)
-                        .frame(width: BookRow.coverSize.width, height: BookRow.coverSize.height)
-                        .clipShape(RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius)
-                                .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-                        )
-                        .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 3)
+        Button(action: onOpen) {
+            HStack(alignment: .center, spacing: 12) {
+                BookshelfFolderCover(books: books, displaySize: BookRow.coverSize)
+                    .frame(width: BookRow.coverSize.width, height: BookRow.coverSize.height)
+                    .clipShape(RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: BookshelfCoverStyle.cornerRadius)
+                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 3)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(name)
-                            .font(DSFont.fixed(size: 16, weight: .semibold))
-                            .lineLimit(1)
-                            .foregroundStyle(DSColor.textPrimary)
-                        Text(BookshelfFolderLabel.count(books.count))
-                            .font(DSFont.footnote)
-                            .foregroundColor(DSColor.textSecondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(name)
+                        .font(DSFont.fixed(size: 16, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(DSColor.textPrimary)
+                    Text(BookshelfFolderLabel.count(books.count))
+                        .font(DSFont.footnote)
+                        .foregroundColor(DSColor.textSecondary)
+                        .lineLimit(1)
                 }
-                .contentShape(Rectangle())
-            }
-            .opacity(isSelecting ? DSLayout.bookshelfUnselectedCoverOpacity : 1)
 
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .opacity(isSelecting ? DSLayout.bookshelfUnselectedCoverOpacity : 1)
+        .padding(.vertical, 9)
+        .contextMenu {
             if !isSelecting {
-                BookshelfFolderMenu(
-                    iconSize: 16,
-                    onRename: onRename,
-                    onDissolve: { confirmsDissolving = true }
-                )
-                .confirmsDissolving(group: name, isPresented: $confirmsDissolving, onDissolve: onDissolve)
+                Button(action: onRename) {
+                    Label(localized("重新命名分組"), systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    confirmsDissolving = true
+                } label: {
+                    Label(localized("解散分組"), systemImage: "folder.badge.minus")
+                }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(DSColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(DSColor.border.opacity(0.6), lineWidth: 0.5)
-        )
+        .confirmsDissolving(group: name, isPresented: $confirmsDissolving, onDissolve: onDissolve)
         .disabled(isSelecting)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(BookshelfFolderLabel.accessibilityLabel(name: name, books: books))
