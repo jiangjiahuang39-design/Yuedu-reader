@@ -257,7 +257,7 @@ private struct RootTabTitleText: View {
 
         var body: some View {
             Text(title)
-                .font(DSFont.largeTitle.weight(.bold))
+                .font(DSFont.fixed(size: 20, weight: .bold))
                 .foregroundStyle(DSColor.textPrimary)
                 .lineLimit(1)
                 .fixedSize()
