@@ -279,7 +279,7 @@ enum DSUIColor {
     static var textTertiary: UIColor { themedText(\.tertiary, fallback: .tertiaryLabel) }
 
     /// `DSColor.background`.
-    static var background: UIColor { themed(\.appPageBackground, fallback: .systemGroupedBackground) }
+    static var background: UIColor { themed(\.appPageBackground, fallback: .systemBackground) }
     /// `DSColor.surface`.
     static var surface: UIColor { themed(\.appCardBackground, fallback: .secondarySystemGroupedBackground) }
     /// `DSColor.surfaceTertiary`.
