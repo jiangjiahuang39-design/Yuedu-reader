@@ -1,0 +1,110 @@
+name: iOS Personal Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Yuedu Reader
+    runs-on: macos-26-intel
+
+    env:
+      PROJECT_PATH: Yuedu-Reader.xcodeproj
+      SCHEME: Yuedu-Reader
+      CONFIGURATION: Debug
+      DERIVED_DATA: ${{ github.workspace }}/.ci/YueduDerivedData
+      PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Cache Swift Packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PACKAGE_CACHE }}
+          key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Check Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcodebuild -list -project "$PROJECT_PATH"
+
+      - name: Prepare build directories
+        run: |
+          mkdir -p "$DERIVED_DATA"
+          mkdir -p "$PACKAGE_CACHE"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+      - name: Resolve packages
+        run: |
+          xcodebuild \
+            -resolvePackageDependencies \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
+
+      - name: Build iOS App
+        run: |
+          set -o pipefail
+
+          xcodebuild build \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee "$GITHUB_WORKSPACE/output/build.log"
+
+      - name: Locate application
+        run: |
+          APP_PATH=$(find "$DERIVED_DATA/Build/Products" \
+            -maxdepth 2 \
+            -name "*.app" \
+            -type d \
+            | head -n 1)
+
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: No .app found"
+            exit 1
+          fi
+
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+          echo "Found: $APP_PATH"
+
+      - name: Package unsigned IPA
+        run: |
+          BUILD_NO="${{ github.run_number }}"
+          mkdir -p "$GITHUB_WORKSPACE/output/Payload"
+          cp -R "$APP_PATH" "$GITHUB_WORKSPACE/output/Payload/"
+          cd "$GITHUB_WORKSPACE/output"
+          zip -qry "Yuedu-Reader-unsigned-${BUILD_NO}.ipa" Payload
+          rm -rf Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Yuedu-Reader-unsigned-IPA-${{ github.run_number }}
+          path: ${{ github.workspace }}/output/Yuedu-Reader-unsigned-${{ github.run_number }}.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Yuedu-Reader-build-log-${{ github.run_number }}
+          path: output/build.log
+          if-no-files-found: ignore
+          retention-days: 7
