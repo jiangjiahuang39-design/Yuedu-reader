@@ -214,7 +214,7 @@ private struct SeriesFanCover: View {
     var body: some View {
         let scale = DSLayout.bookDetailSeriesFanScales[depth]
         let isOpen = isOpen || reduceMotion
-        let shape = RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 0, style: .continuous)
         Image(uiImage: image)
             .resizable()
             .scaledToFill()
