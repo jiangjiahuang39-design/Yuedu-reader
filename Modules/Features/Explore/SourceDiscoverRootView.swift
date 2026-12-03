@@ -268,8 +268,9 @@ private struct SourceDiscoverContentView: View {
 
     @ViewBuilder
     private var categoryControlBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
+                Spacer(minLength: 0)
                 Button {
                     showsSourcePicker = true
                 } label: {
