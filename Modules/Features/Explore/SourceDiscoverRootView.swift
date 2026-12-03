@@ -177,11 +177,15 @@ private struct SourceDiscoverContentView: View {
 
     init(
         source: BookSource,
+        hasMultipleSources: Bool,
+        showsSourcePicker: Binding<Bool>,
         showsFilterSheet: Binding<Bool>,
         showsLogin: Binding<Bool>,
         onOpenPage: @escaping (String) -> Void
     ) {
         self.source = source
+        self.hasMultipleSources = hasMultipleSources
+        _showsSourcePicker = showsSourcePicker
         _showsFilterSheet = showsFilterSheet
         _showsLogin = showsLogin
         self.onOpenPage = onOpenPage
