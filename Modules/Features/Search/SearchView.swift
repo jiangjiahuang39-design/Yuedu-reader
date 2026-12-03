@@ -30,12 +30,24 @@ extension EnvironmentValues {
 /// (unified library 5d-1b, Phase 5 plan decision 17). A public-library book opens 作品詳情, as
 /// on 探索; the card carousel is off here too (decision 27, extended to 搜索 after 5f-2).
 struct SearchTabRoot: View {
+    var onDismiss: (() -> Void)? = nil
     @State private var navigation = SearchTabNavigation()
 
     var body: some View {
         @Bindable var navigation = navigation
         NavigationStack(path: $navigation.path) {
             SearchView(isTabRoot: true)
+                .toolbar {
+                    if let onDismiss {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button(action: onDismiss) {
+                                Image(systemName: "xmark")
+                                    .font(DSFont.toolbarIcon)
+                            }
+                            .accessibilityLabel(localized("關閉"))
+                        }
+                    }
+                }
                 .remoteLibraryDestinations()
                 .publicLibraryDestinations()
         }
