@@ -4,6 +4,7 @@ import SwiftUI
 /// 第一版独立「發現」页：替代原資源庫 Tab，直接按书源浏览发现分类，单分类按需加载。
 struct SourceDiscoverRootView: View {
     @ObservedObject var browser: BrowserState
+    var onDismiss: (() -> Void)? = nil
     @EnvironmentObject private var store: BookStore
     @ObservedObject private var sourceStore = BookSourceStore.shared
 
@@ -52,12 +53,22 @@ struct SourceDiscoverRootView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showsGlobalSearch = true
-                    } label: {
-                        Image(systemName: "magnifyingglass")
+                    HStack(spacing: 12) {
+                        if let onDismiss {
+                            Button(action: onDismiss) {
+                                Image(systemName: "xmark")
+                                    .font(DSFont.toolbarIcon)
+                            }
+                            .accessibilityLabel(localized("關閉"))
+                        }
+                        Button {
+                            showsGlobalSearch = true
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(DSFont.toolbarIcon)
+                        }
+                        .accessibilityLabel(localized("搜索"))
                     }
-                    .accessibilityLabel(localized("搜索"))
                 }
 
                 ToolbarItem(placement: .principal) {
