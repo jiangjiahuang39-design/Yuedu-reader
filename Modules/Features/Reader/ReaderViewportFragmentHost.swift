@@ -197,7 +197,7 @@ final class ReaderViewportFragmentHost: UIView {
         let underline = ReaderTextUnderlineDecoration.current()
         var wanted = Set<Key>()
         var late = 0
-        var prepaintCandidates: [(global: CGRect, cost: Int, admit: () -> Void)] = []
+        var prepaintCandidates: [(global: CGRect, cost: Int, admit: @MainActor () -> Void)] = []
         func backingPixels(_ rect: CGRect) -> Int {
             Int(ceil(rect.width * scale) * ceil(rect.height * scale))
         }
@@ -225,7 +225,7 @@ final class ReaderViewportFragmentHost: UIView {
         /// paint window only an existing surface is prepared; a new one waits for
         /// spare budget below, and neither is shown or protected from the budget.
         func place(_ key: Key, global: CGRect, renderingRect: CGRect, in ownerView: UIView,
-                   prepare: @escaping (Entry) -> Void) {
+                   prepare: @escaping @MainActor (Entry) -> Void) {
             let inPaintWindow = global.intersects(paintWindow)
             guard let entry = entries[key] ?? (inPaintWindow ? makeEntry(key, in: ownerView) : nil) else {
                 prepaintCandidates.append((global, backingPixels(renderingRect) * 4,
