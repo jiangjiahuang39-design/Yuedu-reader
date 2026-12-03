@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     name: Build Yuedu Reader
-    runs-on: xcode-26 # 注意：如果排队久，可换成 macos-26-intel
+    runs-on: macos-26-intel # 注意：如果排队久，可换成 macos-26-intel
 
     env:
       PROJECT_PATH: Yuedu-Reader.xcodeproj
