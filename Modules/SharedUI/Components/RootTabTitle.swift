@@ -168,13 +168,13 @@ private struct RootTabTitleModifier: ViewModifier {
                 #if compiler(>=6.2)
                 if #available(iOS 26.0, *) {
                     // Otherwise the title sits in a glass capsule, like a button.
-                    ToolbarItem(placement: .topBarLeading) { RootTabTitleText(title: title, fade: fade) }
+                    ToolbarItem(placement: .principal) { RootTabTitleText(title: title, fade: fade) }
                         .sharedBackgroundVisibility(.hidden)
                 } else {
-                    ToolbarItem(placement: .topBarLeading) { RootTabTitleText(title: title, fade: fade) }
+                    ToolbarItem(placement: .principal) { RootTabTitleText(title: title, fade: fade) }
                 }
                 #else
-                ToolbarItem(placement: .topBarLeading) { RootTabTitleText(title: title, fade: fade) }
+                ToolbarItem(placement: .principal) { RootTabTitleText(title: title, fade: fade) }
                 #endif
             }
             .modifier(BarMinimization(minimizes: behavior == .minimizesBar))
