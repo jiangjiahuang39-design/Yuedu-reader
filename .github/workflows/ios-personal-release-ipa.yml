@@ -139,6 +139,7 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) PERSONAL_BUILD' \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+            SWIFT_COMPILATION_MODE=incremental \
             | tee "$GITHUB_WORKSPACE/output/build.log"
 
       # 9. 检查 Readium 资源访问器（即使编译失败也执行）
