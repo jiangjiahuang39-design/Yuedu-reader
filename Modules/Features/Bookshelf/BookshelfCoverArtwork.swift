@@ -10,7 +10,7 @@ enum BookshelfCoverStyle {
     /// `GlobalSettings`, so a change there rebuilds every row with the new value.
     @MainActor
     static var cornerRadius: CGFloat {
-        CGFloat(GlobalSettings.shared.bookshelfCoverCornerRadius)
+        0
     }
 
     /// What a card shows. Always something: the book's own cover, the user's
