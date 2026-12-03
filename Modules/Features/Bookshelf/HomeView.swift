@@ -1229,7 +1229,7 @@ struct HomeView: View {
         // edit mode. A book row is tagged with its id; a folder has no id to select.
         return List(selection: $selectedBookIds) {
             if page.isOnPager, let onOpenSearch, !isSelecting {
-                let rowInset: CGFloat = sizeClass == .regular ? 32 : 16
+                let rowInset: CGFloat = sizeClass == .regular ? 24 : 12
                 shelfSearchBar(action: onOpenSearch)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: rowInset, bottom: 10, trailing: rowInset))
@@ -1294,7 +1294,7 @@ struct HomeView: View {
                     }
                 }
                 .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 0, leading: sizeClass == .regular ? 32 : 16, bottom: 0, trailing: sizeClass == .regular ? 32 : 16))
+                .listRowInsets(EdgeInsets(top: 0, leading: sizeClass == .regular ? 24 : 12, bottom: 0, trailing: sizeClass == .regular ? 24 : 12))
                 .listRowBackground(Color.clear)
                 .background {
                     // The first row of the page in view measures its scroll for the title's fade.
@@ -1988,6 +1988,15 @@ struct EmptyLibraryView: View {
 }
 
 // MARK: - Book Row (Apple Books Style)
+@MainActor
+private enum LocalBookChapterSummaryCache {
+    struct Summary {
+        let count: Int
+        let latestTitle: String?
+    }
+    static var entries: [UUID: Summary] = [:]
+}
+
 struct BookRow: View {
     let book: ReadingBook
     var isEditing: Bool = false
@@ -2010,9 +2019,43 @@ struct BookRow: View {
     private let coverW: CGFloat = BookRow.coverSize.width
     private let coverH: CGFloat = BookRow.coverSize.height
     @State private var coverFrame = BookshelfCoverFrameBox()
+    @State private var localChapterSummary: LocalBookChapterSummaryCache.Summary?
+    @EnvironmentObject private var store: BookStore
+    @Environment(\.appDependencies) private var appDependencies
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        rowBody
+            .task(id: book.id) {
+                guard !book.isOnline,
+                      book.latestChapterDisplayTitle == nil,
+                      book.remoteSource == nil else { return }
+                if let cached = LocalBookChapterSummaryCache.entries[book.id] {
+                    localChapterSummary = cached
+                    return
+                }
+                guard let chapters = try? await WorkTableOfContents.chapters(
+                    of: book,
+                    store: store,
+                    remoteLibrary: appDependencies.remoteLibrary,
+                    positions: appDependencies.readingPositionStore
+                ), !chapters.isEmpty else { return }
+                let latest = chapters.last(where: { !$0.shouldRenderAsVolumeSeparator }) ?? chapters.last
+                let title = latest.map {
+                    ReaderHTMLUtilities.displayText(fromHTMLFragment: $0.title)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                let summary = LocalBookChapterSummaryCache.Summary(
+                    count: chapters.count,
+                    latestTitle: (title?.isEmpty == false) ? title : nil
+                )
+                LocalBookChapterSummaryCache.entries[book.id] = summary
+                localChapterSummary = summary
+            }
+    }
+
+    @ViewBuilder
+    private var rowBody: some View {
         if isEditing {
             // Let List retain its native multi-selection accessibility actions.
             content
@@ -2117,8 +2160,8 @@ struct BookRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                if let latest = book.latestChapterDisplayTitle {
-                    Text(localized("最新") + " · " + latest)
+                if let thirdLine = thirdLineText {
+                    Text(thirdLine)
                         .font(DSFont.caption)
                         .foregroundColor(DSColor.textSecondary)
                         .lineLimit(1)
@@ -2168,6 +2211,20 @@ struct BookRow: View {
             return readingStateText
         }
         return "\(book.author) · \(readingStateText)"
+    }
+
+    private var thirdLineText: String? {
+        if let latest = book.latestChapterDisplayTitle {
+            return localized("最新") + " · " + latest
+        }
+        if let latest = localChapterSummary?.latestTitle, !latest.isEmpty {
+            return localized("最新") + " · " + latest
+        }
+        let count = localChapterSummary?.count ?? book.totalChapterNum
+        if let count, count > 0 {
+            return "共 \(count) 章"
+        }
+        return nil
     }
 
     @ViewBuilder
