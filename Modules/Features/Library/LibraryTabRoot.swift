@@ -13,6 +13,7 @@ import SwiftUI
 /// One stack, with 探索's destinations: every page here is one 探索 already pushes.
 struct LibraryTabRoot: View {
     @ObservedObject var browser: BrowserState
+    var onDismiss: (() -> Void)? = nil
     @EnvironmentObject private var store: BookStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var availability = PublicLibraryAvailability.shared
@@ -100,6 +101,15 @@ struct LibraryTabRoot: View {
             .pageBackgroundToolbar(for: .library)
             .rootTabTitle(localized("資源庫"), onScroll: .minimizesBar)
             .toolbar {
+                if let onDismiss {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onDismiss) {
+                            Image(systemName: "xmark")
+                                .font(DSFont.toolbarIcon)
+                        }
+                        .accessibilityLabel(localized("關閉"))
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) { moreControl }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
