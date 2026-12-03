@@ -656,7 +656,10 @@ struct ChapterTitleInspectorView: View {
     }
 
     private func doubleBinding(get: @escaping @MainActor @Sendable () -> Double, set: @escaping @MainActor @Sendable (Double) -> Void) -> Binding<Double> {
-        Binding(get: get, set: set)
+        Binding(
+            get: { get() },
+            set: { value in set(value) }
+        )
     }
 
     private func colorBinding(hex: UInt32, update: @escaping (UInt32) -> Void) -> Binding<Color> {
