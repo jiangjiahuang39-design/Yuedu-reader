@@ -89,7 +89,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/output/Payload"
           cp -R "$APP_PATH" "$GITHUB_WORKSPACE/output/Payload/"
           cd "$GITHUB_WORKSPACE/output"
-          zip -qry "Yuedu-Reader-unsigned-${BUILD_NO}.ipa" Payload
+          zip -qry "Yuedu-Reader-Debug-${BUILD_NO}.ipa" Payload
           rm -rf Payload
 
       - name: Upload IPA
