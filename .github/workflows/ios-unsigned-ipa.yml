@@ -1,5 +1,5 @@
 
-name: iOS Personal Build (Unsigned IPA)
+name: iOS Personal Build
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   build:
     name: Build Yuedu Reader
-    runs-on: xcode-27
+    runs-on: xcode-26
 
     env:
       PROJECT_PATH: Yuedu-Reader.xcodeproj
