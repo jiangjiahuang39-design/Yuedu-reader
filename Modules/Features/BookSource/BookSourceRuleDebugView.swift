@@ -234,7 +234,7 @@ struct BookSourceRuleDebugView: View {
                     } label: {
                         Text(localized(tab.rawValue))
                             .font(isSelected ? DSFont.subheadline.weight(.semibold) : DSFont.subheadline)
-                            .foregroundStyle(isSelected ? DSColor.textOnAccent : DSColor.textPrimary)
+                            .foregroundStyle(isSelected ? AnyShapeStyle(DSColor.textOnAccent) : AnyShapeStyle(DSColor.textPrimary))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(
@@ -440,7 +440,7 @@ struct BookSourceRuleDebugView: View {
                             } label: {
                                 Text(title.isEmpty ? url : title)
                                     .font(DSFont.caption)
-                                    .foregroundStyle(isSelected ? DSColor.textOnAccent : DSColor.textPrimary)
+                                    .foregroundStyle(isSelected ? AnyShapeStyle(DSColor.textOnAccent) : AnyShapeStyle(DSColor.textPrimary))
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
                                     .background(
