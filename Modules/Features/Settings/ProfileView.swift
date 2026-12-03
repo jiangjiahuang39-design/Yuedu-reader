@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct SettingsView: View {
+    var onDismiss: (() -> Void)? = nil
     @EnvironmentObject var store: BookStore
     @EnvironmentObject private var subscriptionStore: SubscriptionStore
     @Environment(\.openURL) private var openURL
@@ -282,6 +283,17 @@ struct SettingsView: View {
             .softScrollEdges()
             .themedAppSurface(for: .settings)
             .rootTabTitle(localized("設定"), onScroll: .minimizesBar)
+            .toolbar {
+                if let onDismiss {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onDismiss) {
+                            Image(systemName: "xmark")
+                                .font(DSFont.toolbarIcon)
+                        }
+                        .accessibilityLabel(localized("關閉"))
+                    }
+                }
+            }
             // Back from 外觀主題: its 淺色／深色 preview ends here.
             .onAppear { gs.endAppearanceSlotPreview() }
             // 來源配置管理, 模組 and 聚合設定 are `ExploreNavigationRoute` values, as are 模組's own
