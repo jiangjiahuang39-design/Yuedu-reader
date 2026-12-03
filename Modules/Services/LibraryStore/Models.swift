@@ -167,7 +167,7 @@ extension ReadingBook {
     /// shown on the bookshelf so a TOC refresh is visible. Nil for local books or
     /// when no chapters are known yet.
     var latestChapterDisplayTitle: String? {
-        guard isOnline, let latestChapterTitle, !latestChapterTitle.isEmpty else { return nil }
+        guard let latestChapterTitle, !latestChapterTitle.isEmpty else { return nil }
         return latestChapterTitle
     }
 
