@@ -300,14 +300,16 @@ final class WorkIndexService {
 
     /// A copy's entry: its record, plus the identifiers and language its sidecar holds.
     nonisolated static func entry(for record: SourceRecord, sidecar: ImportedMetadata?) -> WorkIndexEntry {
-        let series = sidecar.flatMap { series(in: $0.values, for: record) }
+        let resolvedSeries: (name: String, number: Double?)? = sidecar.flatMap { Self.series(in: $0.values, for: record) }
+        let resolvedLanguage: LanguageTag? = sidecar.flatMap { Self.language(in: $0, for: record) }
+        let resolvedTags: [String] = sidecar.map { Self.tags(in: $0.values, for: record) } ?? []
         return WorkIndexEntry(
             record: record,
             extraIdentifiers: sidecar?.identifiers ?? [],
-            language: sidecar.flatMap { language(in: $0, for: record) } ?? LanguageTag(record.language),
-            series: series?.name,
-            seriesIndex: series?.number,
-            tags: sidecar.map { tags(in: $0.values, for: record) } ?? []
+            language: resolvedLanguage ?? LanguageTag(record.language),
+            series: resolvedSeries?.name,
+            seriesIndex: resolvedSeries?.number,
+            tags: resolvedTags
         )
     }
 
