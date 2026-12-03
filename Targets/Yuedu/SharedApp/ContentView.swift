@@ -360,9 +360,9 @@ struct ContentView: View {
                         isProActive: subscriptionStore.hasAccess(.readerThemePacks)
                     ))
             case .discover:
-                LibraryTabRoot(browser: browser, onDismiss: { activeSubpage = nil })
+                SourceDiscoverRootView(browser: browser, onDismiss: { activeSubpage = nil })
                     .modifier(ThemedSurfaceBackground(
-                        scope: .library,
+                        scope: .explore,
                         isProActive: subscriptionStore.hasAccess(.readerThemePacks)
                     ))
             case .settings:
