@@ -28,6 +28,7 @@ struct BookSourceRuleDebugView: View {
     @State private var showVariablesSheet = false
     @State private var fullTextSheet: FullTextDetail? = nil
     @State private var recentKeywords: [String] = []
+    @FocusState private var focusedRuleField: String?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -637,36 +638,42 @@ struct BookSourceRuleDebugView: View {
         if steps.isEmpty && snap.logs.isEmpty {
             emptyPlaceholder(icon: "list.bullet.rectangle", text: localized("點擊「執行」查看解析過程"))
         } else {
+            let fullProcessText = buildProcessPlainText(snap: snap, steps: steps)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let duration = snap.totalDurationSeconds {
-                        Text(String(format: localized("⎣ 總共解析時長：%.5f 秒"), duration))
-                            .font(.system(.caption, design: .monospaced).weight(.semibold))
-                            .foregroundStyle(DSColor.accent)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        if let duration = snap.totalDurationSeconds {
+                            Text(String(format: localized("⎣ 總共解析時長：%.5f 秒"), duration))
+                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .foregroundStyle(DSColor.accent)
+                        }
+                        Spacer()
+                        Button(localized("複製全部")) {
+                            UIPasteboard.general.string = fullProcessText
+                            copiedMessage = localized("解析過程已複製到剪貼簿。")
+                            showCopiedAlert = true
+                        }
+                        .font(DSFont.caption.weight(.medium))
+                        .buttonStyle(.bordered)
                     }
 
-                    if steps.isEmpty {
-                        ForEach(snap.logs) { entry in
-                            Text(entry.plainText)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(DSColor.textPrimary)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    } else {
-                        ForEach(steps) { step in
-                            Text(step.formattedText)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(step.isError ? Color.red : (step.isWarning ? Color.orange : DSColor.textPrimary))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                    Text(fullProcessText)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(DSColor.textPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(14)
             }
             .background(DSColor.background)
         }
+    }
+
+    private func buildProcessPlainText(snap: DebugStageSnapshot, steps: [DebugProcessStep]) -> String {
+        if steps.isEmpty {
+            return snap.logs.map(\.plainText).joined(separator: "\n\n")
+        }
+        return steps.map(\.formattedText).joined(separator: "\n\n")
     }
 
     // MARK: Tab 3: 請求與響應
@@ -705,10 +712,13 @@ struct BookSourceRuleDebugView: View {
                                 .foregroundStyle(DSColor.textSecondary)
                         }
 
-                        let codeText = trace.statusCode.map { "\($0)" } ?? localized("未知")
+                        let isWebView = trace.method.hasPrefix("WebView")
+                        let codeText = trace.statusCode.map { "\($0)" } ?? (isWebView ? "WebView" : localized("未知"))
                         let codeColor: Color = {
-                            guard let code = trace.statusCode else { return .secondary }
-                            return (200..<300).contains(code) ? .green : .red
+                            if let code = trace.statusCode {
+                                return (200..<300).contains(code) ? .green : .red
+                            }
+                            return isWebView ? DSColor.accent : .secondary
                         }()
                         networkKVRow(label: localized("響應狀態"), value: codeText, badgeColor: codeColor)
 
@@ -857,15 +867,26 @@ struct BookSourceRuleDebugView: View {
     }
 
     private func ruleEditorField(_ title: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(DSFont.caption.weight(.semibold))
-                .foregroundStyle(DSColor.textSecondary)
+        let isFocused = (focusedRuleField == title)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(DSFont.caption.weight(.semibold))
+                    .foregroundStyle(isFocused ? DSColor.accent : DSColor.textSecondary)
+                Spacer()
+                if isFocused {
+                    Button(localized("完成")) {
+                        focusedRuleField = nil
+                    }
+                    .font(DSFont.caption.weight(.medium))
+                }
+            }
             TextField(title, text: text, axis: .vertical)
                 .font(.system(.caption, design: .monospaced))
-                .lineLimit(1...5)
+                .lineLimit(isFocused ? 8...22 : 1...5)
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
+                .focused($focusedRuleField, equals: title)
         }
         .padding(.vertical, 2)
     }
