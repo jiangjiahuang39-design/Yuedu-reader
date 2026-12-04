@@ -3466,6 +3466,7 @@ class BookStore: @MainActor ObservableObject, BookProvider {
     /// named an author, writes it back; the filtering, the files and the sidecars stay off
     /// it (a 5000-book shelf's filter costs ~5 ms, too much for launch).
     nonisolated func rereadTXTHeaders() async {
+        try? await Task.sleep(nanoseconds: 500_000_000)
         let placeholder = "未知作者"
         let done = Set(UserDefaults.standard.stringArray(forKey: Self.txtHeadersReadKey) ?? [])
         let shelf = await MainActor.run { records }
