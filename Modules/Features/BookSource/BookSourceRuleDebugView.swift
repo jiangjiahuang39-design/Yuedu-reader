@@ -443,7 +443,7 @@ struct BookSourceRuleDebugView: View {
         let snap = activeSnapshot
         let hasContent = !(snap.contentText ?? "").isEmpty
         if selectedTab == .content,
-           let media = nonTextSourceNotice,
+           let media = resolvedMediaNotice(for: snap.contentText),
            (!snap.badges.isEmpty || hasContent) {
             nonTextMediaNoticeCard(media: media, badges: snap.badges, content: snap.contentText)
         } else if snap.books.isEmpty && snap.bookInfo == nil && snap.chapters.isEmpty && !hasContent {
@@ -461,7 +461,7 @@ struct BookSourceRuleDebugView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if selectedTab == .fullPipeline,
                       !snap.badges.isEmpty,
-                      let media = nonTextSourceNotice {
+                      let media = resolvedMediaNotice(for: snap.contentText) {
                 nonTextMediaNoticeCard(media: media, badges: snap.badges, content: snap.contentText)
             } else {
                 emptyPlaceholder(icon: "doc.text.magnifyingglass", text: localized("點擊「執行」查看解析結果"))
@@ -523,23 +523,13 @@ struct BookSourceRuleDebugView: View {
 
                 if let content = snap.contentText, !content.isEmpty {
                     Section(header: Text(contentSectionHeader(content))) {
-                        if let media = nonTextSourceNotice {
-                            HStack(spacing: 10) {
-                                Image(systemName: media.icon)
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(DSColor.accent)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(media.title)
-                                        .font(DSFont.caption.weight(.semibold))
-                                        .foregroundStyle(DSColor.textPrimary)
-                                    Text(media.hint)
-                                        .font(DSFont.caption2)
-                                        .foregroundStyle(DSColor.textSecondary)
-                                }
-                            }
-                            .padding(.vertical, 4)
+                        if let media = resolvedMediaNotice(for: content) {
+                            nonTextMediaInnerCard(media: media, content: content)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                                .listRowSeparator(.hidden)
+                        } else {
+                            contentPreviewRow(content)
                         }
-                        contentPreviewRow(content)
                     }
                 }
             }
@@ -1162,6 +1152,42 @@ struct BookSourceRuleDebugView: View {
         let hint: String
     }
 
+    private func resolvedMediaNotice(for content: String?) -> NonTextSourceNotice? {
+        if let byType = nonTextSourceNotice {
+            return byType
+        }
+        guard let raw = content?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let lower = raw.lowercased()
+        if lower.contains("<img ") || lower.contains("<img\n") {
+            return NonTextSourceNotice(
+                icon: "photo.on.rectangle.angled",
+                title: localized("漫畫／圖片內容"),
+                hint: localized("檢測到正文結果為漫畫圖片標籤，而非純文字章節。")
+            )
+        }
+        let lines = raw.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }
+        if lines.count <= 3, let first = lines.first?.lowercased(),
+           first.hasPrefix("http://") || first.hasPrefix("https://") {
+            if first.contains(".mp3") || first.contains(".m4a") || first.contains(".aac") || first.contains(".flac") || first.contains("/sound/") {
+                return NonTextSourceNotice(
+                    icon: "headphones",
+                    title: localized("有聲書（音頻流）"),
+                    hint: localized("檢測到正文結果為音頻播放地址，而非純文字章節。")
+                )
+            }
+            if first.contains(".m3u8") || first.contains(".mp4") || first.contains(".flv") {
+                return NonTextSourceNotice(
+                    icon: "play.rectangle.fill",
+                    title: localized("流媒體／音視頻地址"),
+                    hint: localized("檢測到正文結果為流媒體播放地址，而非純文字章節。")
+                )
+            }
+        }
+        return nil
+    }
+
     private var nonTextSourceNotice: NonTextSourceNotice? {
         switch currentSource.bookSourceType {
         case 1:
@@ -1206,34 +1232,43 @@ struct BookSourceRuleDebugView: View {
         guard let content, !content.isEmpty else {
             return localized("無純文字正文可預覽")
         }
-        switch currentSource.bookSourceType {
-        case 1:
-            return localized("已解析到音頻流地址（\(content.count) 字符）")
-        case 2:
-            let imgCount = content.components(separatedBy: "<img").count - 1
+        let imgCount = content.lowercased().components(separatedBy: "<img").count - 1
+        if currentSource.bookSourceType == 2 || imgCount > 0 {
             if imgCount > 0 {
                 return localized("已解析到漫畫圖片（約 \(imgCount) 張）")
             }
             let lineCount = content.split(separator: "\n").count
             return localized("已解析到漫畫圖片地址（約 \(max(1, lineCount)) 項）")
+        }
+        switch currentSource.bookSourceType {
+        case 1:
+            return localized("已解析到音頻流地址（\(content.count) 字符）")
         case 3:
             return localized("已解析到文件資源地址（\(content.count) 字符）")
         case 4:
             return localized("已解析到流媒體地址（\(content.count) 字符）")
         default:
-            return localized("已解析到媒體內容")
+            return localized("已解析到媒體流地址（\(content.count) 字符）")
         }
     }
 
     private func nonTextMediaNoticeCard(media: NonTextSourceNotice, badges: [DebugStageBadge], content: String?) -> some View {
-        let trimmed = (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !badges.isEmpty {
                     stageBadgesRow(badges)
                 }
 
-                VStack(alignment: .leading, spacing: 12) {
+                nonTextMediaInnerCard(media: media, content: content)
+            }
+            .padding(14)
+        }
+        .background(DSColor.background)
+    }
+
+    private func nonTextMediaInnerCard(media: NonTextSourceNotice, content: String?) -> some View {
+        let trimmed = (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         Image(systemName: media.icon)
                             .font(.system(size: 22, weight: .semibold))
@@ -1313,16 +1348,12 @@ struct BookSourceRuleDebugView: View {
                         }
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(uiColor: .secondarySystemBackground))
-                )
-            }
-            .padding(14)
-        }
-        .background(DSColor.background)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemBackground))
+        )
     }
 }
 
