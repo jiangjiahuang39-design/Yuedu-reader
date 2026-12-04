@@ -1,14 +1,14 @@
 import Foundation
 import Combine
 
-// MARK: - Log Model
+// MARK: - Log & Network Models
 
 enum DebugLevel: String {
     case info     = "info"
     case success  = "success"
     case warning  = "warning"
     case error    = "error"
-    case pipeline = "pipeline"   // granular per-rule steps
+    case pipeline = "pipeline"
 }
 
 struct DebugLogEntry: Identifiable {
@@ -28,14 +28,7 @@ struct DebugLogEntry: Identifiable {
     }
 }
 
-// MARK: - Plain text (copying a log out of the app)
-
 extension DebugLogEntry {
-    /// The entry as it is copied: time, level and step on one line, then the whole summary and
-    /// the whole detail — nothing the row truncates or folds away is left out (FB-194).
-    ///
-    /// The level is written as its name: the row shows it as a colour and an emoji, and
-    /// neither says much once pasted.
     var plainText: String {
         let time = timestamp.formatted(.verbatim(
             "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
@@ -49,13 +42,44 @@ extension DebugLogEntry {
         return lines.joined(separator: "\n")
     }
 
-    /// A run's log in the order it happened, entries separated by a blank line.
     static func plainText(of entries: [DebugLogEntry]) -> String {
         entries.map(\.plainText).joined(separator: "\n\n")
     }
 }
 
-// MARK: - Stage Summary & Snapshot Models
+struct DebugNetworkTrace: Sendable, Identifiable {
+    let id = UUID()
+    let timestamp: Date
+    let method: String
+    let url: String
+    let requestHeaders: [String: String]
+    let requestBody: String
+    let statusCode: Int?
+    let responseHeaders: [String: String]
+    let responseBody: String
+}
+
+struct DebugProcessStep: Identifiable {
+    let id = UUID()
+    let timestamp: Date
+    let title: String
+    let rule: String
+    let result: String
+    let isError: Bool
+    let isWarning: Bool
+
+    var formattedText: String {
+        let time = timestamp.formatted(.verbatim(
+            "\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction(.fractional(3)))",
+            timeZone: .current,
+            calendar: .current
+        ))
+        var lines = ["[\(time)] \(title)"]
+        if !rule.isEmpty { lines.append("⎡ \(rule)") }
+        if !result.isEmpty { lines.append("⎣ \(result)") }
+        return lines.joined(separator: "\n")
+    }
+}
 
 enum DebugStageKey: String, CaseIterable, Identifiable {
     case search
@@ -85,17 +109,19 @@ struct DebugStageBadge: Identifiable, Equatable {
 struct DebugStageSnapshot {
     var logs: [DebugLogEntry] = []
     var badges: [DebugStageBadge] = []
+    var totalDurationSeconds: TimeInterval? = nil
+    var processSteps: [DebugProcessStep] = []
+    var networkTraces: [DebugNetworkTrace] = []
     var books: [OnlineBook] = []
     var bookInfo: OnlineBook? = nil
     var chapters: [OnlineChapterRef] = []
     var contentText: String? = nil
     var totalCount: Int? = nil
+    var errorMessage: String? = nil
 }
 
 // MARK: - Engine
 
-/// Wraps `ModernParserBridge` to provide structured, per-step debug logs
-/// for all parsing stages: search / explore / bookInfo / TOC / content.
 @MainActor
 final class BookSourceDebugEngine: ObservableObject {
 
@@ -111,7 +137,6 @@ final class BookSourceDebugEngine: ObservableObject {
     private let requestSession: URLSession
     private var activeStage: DebugStageKey = .search
 
-    /// `requestSession` carries a test's URLProtocol; production keeps the bridge's default.
     init(source: BookSource, requestSession: URLSession = LegadoJSBridge.requestSession) {
         self.source = source
         self.requestSession = requestSession
@@ -147,8 +172,7 @@ final class BookSourceDebugEngine: ObservableObject {
         do {
             let items = try await host.getExploreItems(page: 1, variableOverlay: [:])
             exploreCategories = items.filter {
-                let u = ($0.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return !u.isEmpty
+                !($0.url ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
         } catch {
             exploreCategoriesError = error.localizedDescription
@@ -165,18 +189,19 @@ final class BookSourceDebugEngine: ObservableObject {
             return
         }
         resetStage(.search)
-        await observing(stage: "搜索", key: .search) {
+        await observing(stage: "搜索", key: .search, singleItemOnly: true) {
             appendLog(.info, step: "搜索", summary: "關鍵字: \(keyword)，頁碼: \(page)")
             appendLog(.info, step: "搜索 URL", summary: source.searchUrl)
 
             let t0 = Date()
             do {
                 let books = try await host.searchBooks(keyword: keyword, page: page)
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
-                let previewBooks = Array(books.prefix(3))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.search] ?? DebugStageSnapshot()
-                snap.books = previewBooks
+                snap.books = books
                 snap.totalCount = books.count
+                snap.totalDurationSeconds = duration
                 if books.isEmpty {
                     snap.badges = [DebugStageBadge(title: "搜索", durationText: elapsed, status: .warning)]
                     snapshots[.search] = snap
@@ -185,23 +210,20 @@ final class BookSourceDebugEngine: ObservableObject {
                     snap.badges = [DebugStageBadge(title: "搜索 \(books.count)本", durationText: elapsed, status: .success)]
                     snapshots[.search] = snap
                     appendLog(.success, step: "搜索結果",
-                              summary: "共 \(books.count) 本書，展示前 \(previewBooks.count) 本（\(elapsed)）",
-                              detail: previewBooks.map {
+                              summary: "共 \(books.count) 本書（\(elapsed)）",
+                              detail: books.prefix(3).map {
                                   "📖 \($0.name) — \($0.author)\n    詳情URL: \($0.bookUrl)"
                               }.joined(separator: "\n"))
-                    for book in previewBooks {
-                        appendLog(.info, step: "  書目",
-                                  summary: "《\(book.name)》 \(book.author)",
-                                  detail: "URL: \(book.bookUrl)\n介紹: \(book.intro.prefix(100))")
-                    }
                 }
             } catch {
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.search] ?? DebugStageSnapshot()
+                snap.totalDurationSeconds = duration
+                snap.errorMessage = error.localizedDescription
                 snap.badges = [DebugStageBadge(title: "搜索", durationText: elapsed, status: .error)]
                 snapshots[.search] = snap
-                appendLog(.error, step: "搜索失敗",
-                          summary: error.localizedDescription)
+                appendLog(.error, step: "搜索失敗", summary: error.localizedDescription)
             }
         }
     }
@@ -214,18 +236,19 @@ final class BookSourceDebugEngine: ObservableObject {
             return
         }
         resetStage(.explore)
-        await observing(stage: "發現", key: .explore) {
+        await observing(stage: "發現", key: .explore, singleItemOnly: true) {
             let label = title.isEmpty ? trimmed : "\(title) (\(trimmed))"
             appendLog(.info, step: "發現", summary: "入口: \(label)，頁碼: \(page)")
 
             let t0 = Date()
             do {
                 let books = try await host.exploreBooks(ruleUrl: trimmed, page: page)
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
-                let previewBooks = Array(books.prefix(3))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.explore] ?? DebugStageSnapshot()
-                snap.books = previewBooks
+                snap.books = books
                 snap.totalCount = books.count
+                snap.totalDurationSeconds = duration
                 if books.isEmpty {
                     snap.badges = [DebugStageBadge(title: "發現", durationText: elapsed, status: .warning)]
                     snapshots[.explore] = snap
@@ -234,19 +257,17 @@ final class BookSourceDebugEngine: ObservableObject {
                     snap.badges = [DebugStageBadge(title: "發現 \(books.count)本", durationText: elapsed, status: .success)]
                     snapshots[.explore] = snap
                     appendLog(.success, step: "發現結果",
-                              summary: "共 \(books.count) 本書，展示前 \(previewBooks.count) 本（\(elapsed)）",
-                              detail: previewBooks.map {
+                              summary: "共 \(books.count) 本書（\(elapsed)）",
+                              detail: books.prefix(3).map {
                                   "📖 \($0.name) — \($0.author)\n    詳情URL: \($0.bookUrl)"
                               }.joined(separator: "\n"))
-                    for book in previewBooks {
-                        appendLog(.info, step: "  書目",
-                                  summary: "《\(book.name)》 \(book.author)",
-                                  detail: "URL: \(book.bookUrl)\n介紹: \(book.intro.prefix(100))")
-                    }
                 }
             } catch {
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.explore] ?? DebugStageSnapshot()
+                snap.totalDurationSeconds = duration
+                snap.errorMessage = error.localizedDescription
                 snap.badges = [DebugStageBadge(title: "發現", durationText: elapsed, status: .error)]
                 snapshots[.explore] = snap
                 appendLog(.error, step: "發現失敗", summary: error.localizedDescription)
@@ -260,15 +281,17 @@ final class BookSourceDebugEngine: ObservableObject {
             appendLog(.warning, step: "詳情", summary: "URL 不能為空"); return
         }
         resetStage(.detail)
-        await observing(stage: "詳情", key: .detail) {
+        await observing(stage: "詳情", key: .detail, singleItemOnly: false) {
             appendLog(.info, step: "詳情", summary: "URL: \(url)")
 
             let t0 = Date()
             do {
                 let book = try await host.getBookInfo(url: url)
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.detail] ?? DebugStageSnapshot()
                 snap.bookInfo = book
+                snap.totalDurationSeconds = duration
                 snap.badges = [DebugStageBadge(title: "詳情", durationText: elapsed, status: .success)]
                 snapshots[.detail] = snap
                 appendLog(.success, step: "書籍詳情", summary: "《\(book.name)》（\(elapsed)）",
@@ -280,8 +303,11 @@ final class BookSourceDebugEngine: ObservableObject {
                           目錄URL: \(book.tocUrl)
                           """)
             } catch {
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.detail] ?? DebugStageSnapshot()
+                snap.totalDurationSeconds = duration
+                snap.errorMessage = error.localizedDescription
                 snap.badges = [DebugStageBadge(title: "詳情", durationText: elapsed, status: .error)]
                 snapshots[.detail] = snap
                 appendLog(.error, step: "詳情失敗", summary: error.localizedDescription)
@@ -295,17 +321,18 @@ final class BookSourceDebugEngine: ObservableObject {
             appendLog(.warning, step: "目錄", summary: "URL 不能為空"); return
         }
         resetStage(.toc)
-        await observing(stage: "目錄", key: .toc) {
+        await observing(stage: "目錄", key: .toc, singleItemOnly: true) {
             appendLog(.info, step: "目錄", summary: "URL: \(url)")
 
             let t0 = Date()
             do {
                 let chapters = try await host.getChapterList(url: url)
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
-                let previewChapters = Array(chapters.prefix(10))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.toc] ?? DebugStageSnapshot()
-                snap.chapters = previewChapters
+                snap.chapters = chapters
                 snap.totalCount = chapters.count
+                snap.totalDurationSeconds = duration
                 if chapters.isEmpty {
                     snap.badges = [DebugStageBadge(title: "目錄", durationText: elapsed, status: .warning)]
                     snapshots[.toc] = snap
@@ -313,22 +340,14 @@ final class BookSourceDebugEngine: ObservableObject {
                 } else {
                     snap.badges = [DebugStageBadge(title: "目錄 \(chapters.count)章", durationText: elapsed, status: .success)]
                     snapshots[.toc] = snap
-                    appendLog(.success, step: "目錄結果",
-                              summary: "共 \(chapters.count) 章，展示前 \(previewChapters.count) 章（\(elapsed)）")
-                    for ch in previewChapters {
-                        let flags = [ch.isVolume ? "卷" : nil, ch.isVip ? "VIP" : nil, ch.isPay ? "付費" : nil]
-                            .compactMap { $0 }.joined(separator: " ")
-                        appendLog(.info, step: "  第 \(ch.index + 1) 章",
-                                  summary: ch.title + (flags.isEmpty ? "" : " [\(flags)]"),
-                                  detail: "URL: \(ch.url)")
-                    }
-                    if chapters.count > 10 {
-                        appendLog(.info, step: "  …", summary: "還有 \(chapters.count - 10) 章（僅展示前 10 章）")
-                    }
+                    appendLog(.success, step: "目錄結果", summary: "共 \(chapters.count) 章（\(elapsed)）")
                 }
             } catch {
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.toc] ?? DebugStageSnapshot()
+                snap.totalDurationSeconds = duration
+                snap.errorMessage = error.localizedDescription
                 snap.badges = [DebugStageBadge(title: "目錄", durationText: elapsed, status: .error)]
                 snapshots[.toc] = snap
                 appendLog(.error, step: "目錄失敗", summary: error.localizedDescription)
@@ -342,15 +361,17 @@ final class BookSourceDebugEngine: ObservableObject {
             appendLog(.warning, step: "正文", summary: "URL 不能為空"); return
         }
         resetStage(.content)
-        await observing(stage: "正文", key: .content) {
+        await observing(stage: "正文", key: .content, singleItemOnly: false) {
             appendLog(.info, step: "正文", summary: "URL: \(url)")
 
             let t0 = Date()
             do {
                 let content = try await host.getContent(url: url)
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.content] ?? DebugStageSnapshot()
                 snap.contentText = content
+                snap.totalDurationSeconds = duration
                 if content.isEmpty {
                     snap.badges = [DebugStageBadge(title: "正文", durationText: elapsed, status: .warning)]
                     snapshots[.content] = snap
@@ -360,11 +381,14 @@ final class BookSourceDebugEngine: ObservableObject {
                     snapshots[.content] = snap
                     appendLog(.success, step: "正文結果",
                               summary: "\(content.count) 字符（\(elapsed)）",
-                              detail: String(content.prefix(800)))
+                              detail: content)
                 }
             } catch {
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
+                let duration = Date().timeIntervalSince(t0)
+                let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.content] ?? DebugStageSnapshot()
+                snap.totalDurationSeconds = duration
+                snap.errorMessage = error.localizedDescription
                 snap.badges = [DebugStageBadge(title: "正文", durationText: elapsed, status: .error)]
                 snapshots[.content] = snap
                 appendLog(.error, step: "正文失敗", summary: error.localizedDescription)
@@ -372,9 +396,6 @@ final class BookSourceDebugEngine: ObservableObject {
         }
     }
 
-    /// 一鍵全流程 (調試源): runs search → book detail → TOC → first chapter content
-    /// back to back, mirroring Legado's `BookSourceDebugActivity` auto-chain, and logs
-    /// every stage (including the parser's raw-data events) in one stream.
     func runFullPipeline(keyword: String) async {
         activeStage = .fullPipeline
         guard !keyword.trimmingCharacters(in: .whitespaces).isEmpty else {
@@ -382,7 +403,7 @@ final class BookSourceDebugEngine: ObservableObject {
             return
         }
         resetStage(.fullPipeline)
-        await observing(stage: "流程", key: .fullPipeline) {
+        await observing(stage: "流程", key: .fullPipeline, singleItemOnly: true) {
             let t0 = Date()
             var badges: [DebugStageBadge] = []
             appendLog(.info, step: "搜索", summary: "關鍵字: \(keyword)，頁碼: 1")
@@ -407,7 +428,7 @@ final class BookSourceDebugEngine: ObservableObject {
                 let detailElapsed = String(format: "%.2fs", Date().timeIntervalSince(tDetail))
                 badges.append(DebugStageBadge(title: "詳情", durationText: detailElapsed, status: .success))
                 var snap = snapshots[.fullPipeline] ?? DebugStageSnapshot()
-                snap.books = Array(books.prefix(3))
+                snap.books = books
                 snap.bookInfo = info
                 snap.badges = badges
                 snapshots[.fullPipeline] = snap
@@ -426,7 +447,7 @@ final class BookSourceDebugEngine: ObservableObject {
                 }
                 badges.append(DebugStageBadge(title: "目錄", durationText: tocElapsed, status: .success))
                 snap = snapshots[.fullPipeline] ?? DebugStageSnapshot()
-                snap.chapters = Array(chapters.prefix(10))
+                snap.chapters = chapters
                 snap.badges = badges
                 snapshots[.fullPipeline] = snap
 
@@ -446,16 +467,22 @@ final class BookSourceDebugEngine: ObservableObject {
                     snap = snapshots[.fullPipeline] ?? DebugStageSnapshot()
                     snap.contentText = content
                     snap.badges = badges
+                    snap.totalDurationSeconds = Date().timeIntervalSince(t0)
                     snapshots[.fullPipeline] = snap
                     appendLog(.success, step: "正文結果",
                               summary: "\(content.count) 字符",
-                              detail: String(content.prefix(800)))
+                              detail: content)
                 }
                 let elapsed = String(format: "%.2fs", Date().timeIntervalSince(t0))
                 appendLog(.success, step: "全流程", summary: "完成（\(elapsed)）")
             } catch {
+                let duration = Date().timeIntervalSince(t0)
+                var snap = snapshots[.fullPipeline] ?? DebugStageSnapshot()
+                snap.totalDurationSeconds = duration
+                snap.errorMessage = error.localizedDescription
                 badges.append(DebugStageBadge(title: "失敗", durationText: "", status: .error))
-                updateBadges(badges, for: .fullPipeline)
+                snap.badges = badges
+                snapshots[.fullPipeline] = snap
                 appendLog(.error, step: "全流程失敗", summary: error.localizedDescription)
             }
         }
@@ -473,7 +500,6 @@ final class BookSourceDebugEngine: ObservableObject {
         }
     }
 
-    /// Export the current pipeline logs as a plain-text file in legadoStyleLog format.
     @discardableResult
     func exportLogsAsText() -> URL {
         let lines = logs.map { entry -> String in
@@ -505,33 +531,39 @@ final class BookSourceDebugEngine: ObservableObject {
         snapshots[stage] = snap
     }
 
-    /// Runs one stage (`body`) with the pipeline observer attached to the host's bridge for
-    /// its length.
-    private func observing(stage: String, key: DebugStageKey, _ body: () async -> Void) async {
+    private func observing(stage: String, key: DebugStageKey, singleItemOnly: Bool, _ body: () async -> Void) async {
         isRunning = true
-        await host.setDebugObserver(Self.observer(stage: stage, key: key, engine: self))
-        await body()
-        await host.setDebugObserver(nil)
-        isRunning = false
-    }
-
-    /// The pipeline observer for one stage. Events arrive on the engine's host, so it hops to
-    /// `MainActor` before mutating `logs`.
-    private nonisolated static func observer(
-        stage: String, key: DebugStageKey, engine: BookSourceDebugEngine
-    ) -> (RuleDebugEvent) -> Void {
-        { [weak engine] event in
-            let entry = debugEntry(for: event, stage: stage)
-            Task { @MainActor [weak engine] in
-                guard let engine else { return }
-                var snap = engine.snapshots[key] ?? DebugStageSnapshot()
-                snap.logs.append(entry)
-                engine.snapshots[key] = snap
-                if engine.activeStage == key {
-                    engine.logs.append(entry)
+        let tracker = SingleItemProcessTracker(stage: stage, singleItemOnly: singleItemOnly)
+        await host.setDebugObserver { [weak self] event in
+            let processed = tracker.consume(event)
+            let legacyEntry = Self.debugEntry(for: event, stage: stage)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                var snap = self.snapshots[key] ?? DebugStageSnapshot()
+                if !processed.skipLegacy {
+                    snap.logs.append(legacyEntry)
+                    if self.activeStage == key {
+                        self.logs.append(legacyEntry)
+                    }
                 }
+                if let step = processed.step {
+                    snap.processSteps.append(step)
+                }
+                self.snapshots[key] = snap
             }
         }
+        await host.setNetworkObserver { [weak self] trace in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                var snap = self.snapshots[key] ?? DebugStageSnapshot()
+                snap.networkTraces.append(trace)
+                self.snapshots[key] = snap
+            }
+        }
+        await body()
+        await host.setDebugObserver(nil)
+        await host.setNetworkObserver(nil)
+        isRunning = false
     }
 
     private func appendLog(_ level: DebugLevel, step: String, summary: String, detail: String? = nil) {
@@ -541,8 +573,6 @@ final class BookSourceDebugEngine: ObservableObject {
         snapshots[activeStage] = snap
         logs.append(entry)
     }
-
-    // MARK: - RuleDebugEvent → DebugLogEntry
 
     private nonisolated static func debugEntry(for event: RuleDebugEvent, stage: String) -> DebugLogEntry {
         let log = event.legadoStyleLog
@@ -557,7 +587,6 @@ final class BookSourceDebugEngine: ObservableObject {
             step = "[\(stage)] 原始數據"
             summary = "類型: \(type)  長度: \(length)字符"
             detail = preview.isEmpty ? nil : preview
-
         case .rulesParsed(let ruleStr, let segments):
             level = .pipeline
             step = "[\(stage)] 規則解析"
@@ -566,50 +595,42 @@ final class BookSourceDebugEngine: ObservableObject {
                 "  [\(s.index)] mode=\(s.mode)  rule=\(String(s.rule.prefix(60)))"
                 + (s.replacePattern.isEmpty ? "" : "  ##\(s.replacePattern)")
             }.joined(separator: "\n")
-
         case .beforeExtract(let idx, let mode, let qualifiedRule, _):
             level = .pipeline
             step = "[\(stage)] 提取 #\(idx)"
             summary = "[\(mode)] \(String(qualifiedRule.prefix(80)))"
             detail = nil
-
         case .afterExtractValue(let idx, let result):
             level = result.isEmpty ? .warning : .pipeline
             step = "[\(stage)] 提取結果 #\(idx)"
             summary = result.isEmpty ? "（空）" : String(result.prefix(120))
             detail = result.count > 120 ? result : nil
-
         case .afterExtractList(let idx, let count, let items):
             level = count == 0 ? .warning : .pipeline
             step = "[\(stage)] 提取列表 #\(idx)"
             summary = "共 \(count) 項"
             detail = items.enumerated().map { "  [\($0)] \($1)" }.joined(separator: "\n")
-
         case .regexApplied(let idx, let pattern, let replacement, let before, let after):
             level = .pipeline
             step = "[\(stage)] 正則替換 #\(idx)"
             summary = "##\(String(pattern.prefix(40)))##\(String(replacement.prefix(20)))"
             detail = "前: \(String(before.prefix(100)))\n後: \(String(after.prefix(100)))"
-
         case .jsExecuted(let idx, _, _, let result):
             level = .pipeline
             step = "[\(stage)] JS執行 #\(idx)"
             summary = result.isEmpty ? "（空結果）" : String(result.prefix(120))
             detail = log
-
         case .extractionError(let idx, let mode, _, let error):
             level = .error
             step = "[\(stage)] 提取錯誤 #\(idx)"
             summary = "[\(mode)] \(error)"
             detail = nil
-
         case .finalResult(let value, let ms):
             level = value.isEmpty ? .warning : .success
             step = "[\(stage)] 最終值"
             summary = (value.isEmpty ? "（空）" : String(value.prefix(120)))
                 + String(format: "  (%.1fms)", ms)
             detail = value.count > 120 ? value : nil
-
         case .finalResultList(let values, let ms):
             level = values.isEmpty ? .warning : .success
             step = "[\(stage)] 最終列表"
@@ -618,5 +639,95 @@ final class BookSourceDebugEngine: ObservableObject {
         }
 
         return DebugLogEntry(level: level, step: step, summary: summary, detail: detail)
+    }
+}
+
+/// Filters per-item `RuleDebugEvent`s so multi-item stages (search/explore/TOC) only record
+/// the list split + the 1st item's field extraction trace in `⎡ / ⎣` format.
+private final class SingleItemProcessTracker: @unchecked Sendable {
+    private let stage: String
+    private let singleItemOnly: Bool
+    private let lock = NSLock()
+    private var sawListSplit = false
+    private var itemContentCount = 0
+    private var lastRule: String = ""
+
+    init(stage: String, singleItemOnly: Bool) {
+        self.stage = stage
+        self.singleItemOnly = singleItemOnly
+    }
+
+    func consume(_ event: RuleDebugEvent) -> (step: DebugProcessStep?, skipLegacy: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if singleItemOnly && sawListSplit {
+            if case .contentSet = event {
+                itemContentCount += 1
+            }
+            if itemContentCount >= 2 {
+                return (nil, true)
+            }
+        }
+
+        switch event {
+        case .contentSet(let type, let length, let preview, _):
+            let title = sawListSplit ? "第 1 項原始切片（\(type)，\(length) 字符）" : "執行分割／載入原始數據（\(type)，\(length) 字符）"
+            return (DebugProcessStep(
+                timestamp: Date(),
+                title: title,
+                rule: "",
+                result: String(preview.prefix(300)),
+                isError: false,
+                isWarning: false
+            ), false)
+
+        case .rulesParsed(let ruleStr, _):
+            lastRule = ruleStr
+            return (nil, false)
+
+        case .beforeExtract(_, let mode, let qualifiedRule, _):
+            lastRule = "[\(mode)] \(qualifiedRule)"
+            return (nil, false)
+
+        case .afterExtractList(_, _, _):
+            return (nil, false)
+
+        case .finalResultList(let values, let ms):
+            sawListSplit = true
+            let suffix = singleItemOnly ? "（以下僅展示第 1 項解析過程）" : ""
+            return (DebugProcessStep(
+                timestamp: Date(),
+                title: String(format: "執行分割規則 (%.1fms)", ms),
+                rule: lastRule,
+                result: "共 \(values.count) 項\(suffix)",
+                isError: false,
+                isWarning: values.isEmpty
+            ), false)
+
+        case .finalResult(let value, let ms):
+            let display = value.isEmpty ? "（空）" : value
+            return (DebugProcessStep(
+                timestamp: Date(),
+                title: String(format: "執行規則 (%.1fms)", ms),
+                rule: lastRule,
+                result: display,
+                isError: false,
+                isWarning: value.isEmpty
+            ), false)
+
+        case .extractionError(_, let mode, _, let error):
+            return (DebugProcessStep(
+                timestamp: Date(),
+                title: "提取錯誤",
+                rule: lastRule.isEmpty ? "[\(mode)]" : lastRule,
+                result: error,
+                isError: true,
+                isWarning: false
+            ), false)
+
+        default:
+            return (nil, false)
+        }
     }
 }
