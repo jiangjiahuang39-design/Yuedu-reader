@@ -237,11 +237,9 @@ struct BookSourceListView: View {
                         source: src, validation: healthChecker.healthById[src.id])
                 }
             }
-            .sheet(item: $editingSource) { src in
-                AdaptiveSheetContainer(maxWidth: DSLayout.readableExpandedWidth) {
-                    BookSourceEditView(source: src) { updated in
-                        store.update(updated)
-                    }
+            .fullScreenCover(item: $editingSource) { src in
+                BookSourceEditView(source: src) { updated in
+                    store.update(updated)
                 }
             }
             .sheet(item: $loginSource) { src in
