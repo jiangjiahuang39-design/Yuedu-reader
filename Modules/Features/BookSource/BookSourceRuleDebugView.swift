@@ -441,7 +441,8 @@ struct BookSourceRuleDebugView: View {
     @ViewBuilder
     private var resultTabView: some View {
         let snap = activeSnapshot
-        if snap.books.isEmpty && snap.bookInfo == nil && snap.chapters.isEmpty && snap.contentText == nil {
+        let hasContent = !(snap.contentText ?? "").isEmpty
+        if snap.books.isEmpty && snap.bookInfo == nil && snap.chapters.isEmpty && !hasContent {
             if let err = snap.errorMessage {
                 VStack(spacing: 10) {
                     Image(systemName: "xmark.octagon.fill")
@@ -454,6 +455,10 @@ struct BookSourceRuleDebugView: View {
                         .padding(.horizontal, 24)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if (selectedTab == .content || selectedTab == .fullPipeline),
+                      !snap.badges.isEmpty,
+                      let media = nonTextSourceNotice {
+                nonTextMediaNoticeCard(media: media, badges: snap.badges)
             } else {
                 emptyPlaceholder(icon: "doc.text.magnifyingglass", text: localized("點擊「執行」查看解析結果"))
             }
@@ -513,7 +518,23 @@ struct BookSourceRuleDebugView: View {
                 }
 
                 if let content = snap.contentText, !content.isEmpty {
-                    Section(header: Text(localized("正文內容（\(content.count) 字符）"))) {
+                    Section(header: Text(contentSectionHeader(content))) {
+                        if let media = nonTextSourceNotice {
+                            HStack(spacing: 10) {
+                                Image(systemName: media.icon)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(DSColor.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(media.title)
+                                        .font(DSFont.caption.weight(.semibold))
+                                        .foregroundStyle(DSColor.textPrimary)
+                                    Text(media.hint)
+                                        .font(DSFont.caption2)
+                                        .foregroundStyle(DSColor.textSecondary)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
                         contentPreviewRow(content)
                     }
                 }
@@ -639,33 +660,31 @@ struct BookSourceRuleDebugView: View {
             emptyPlaceholder(icon: "list.bullet.rectangle", text: localized("點擊「執行」查看解析過程"))
         } else {
             let fullProcessText = buildProcessPlainText(snap: snap, steps: steps)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        if let duration = snap.totalDurationSeconds {
-                            Text(String(format: localized("⎣ 總共解析時長：%.5f 秒"), duration))
-                                .font(.system(.caption, design: .monospaced).weight(.semibold))
-                                .foregroundStyle(DSColor.accent)
-                        }
-                        Spacer()
-                        Button(localized("複製全部")) {
-                            UIPasteboard.general.string = fullProcessText
-                            copiedMessage = localized("解析過程已複製到剪貼簿。")
-                            showCopiedAlert = true
-                        }
-                        .font(DSFont.caption.weight(.medium))
-                        .buttonStyle(.bordered)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    if let duration = snap.totalDurationSeconds {
+                        Text(String(format: localized("⎣ 總共解析時長：%.5f 秒"), duration))
+                            .font(.system(.caption, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(DSColor.accent)
                     }
-
-                    Text(fullProcessText)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(DSColor.textPrimary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer()
+                    Button(localized("複製全部")) {
+                        UIPasteboard.general.string = fullProcessText
+                        copiedMessage = localized("解析過程已複製到剪貼簿。")
+                        showCopiedAlert = true
+                    }
+                    .font(DSFont.caption.weight(.medium))
+                    .buttonStyle(.bordered)
                 }
-                .padding(14)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(DSColor.background)
+
+                Divider()
+
+                SelectableProcessTextView(text: fullProcessText)
+                    .background(DSColor.background)
             }
-            .background(DSColor.background)
         }
     }
 
@@ -1129,5 +1148,134 @@ struct BookSourceRuleDebugView: View {
         if list.count > 4 { list = Array(list.prefix(4)) }
         recentKeywords = list
         UserDefaults.standard.set(list, forKey: Self.recentKeywordsKey)
+    }
+
+    // MARK: - Non-Text Source Notice (有聲書 / 漫畫 / 流媒體)
+
+    private struct NonTextSourceNotice {
+        let icon: String
+        let title: String
+        let hint: String
+    }
+
+    private var nonTextSourceNotice: NonTextSourceNotice? {
+        switch currentSource.bookSourceType {
+        case 1:
+            return NonTextSourceNotice(
+                icon: "headphones",
+                title: localized("有聲書書源（音頻流）"),
+                hint: localized("當前書源為有聲書，正文規則用於解析音頻流或播放地址，而非純文字章節。")
+            )
+        case 2:
+            return NonTextSourceNotice(
+                icon: "photo.on.rectangle.angled",
+                title: localized("漫畫／圖片書源"),
+                hint: localized("當前書源為漫畫／圖片類型，正文規則用於解析圖片地址列表，而非純文字章節。")
+            )
+        case 3:
+            return NonTextSourceNotice(
+                icon: "doc.fill",
+                title: localized("文件／文檔書源"),
+                hint: localized("當前書源為文件類型，正文結果可能為文檔資源或下載地址。")
+            )
+        case 4:
+            return NonTextSourceNotice(
+                icon: "play.rectangle.fill",
+                title: localized("視頻／流媒體書源"),
+                hint: localized("當前書源為流媒體類型，正文規則用於解析視頻流地址，而非純文字章節。")
+            )
+        default:
+            return nil
+        }
+    }
+
+    private func contentSectionHeader(_ content: String) -> String {
+        switch currentSource.bookSourceType {
+        case 1: return localized("音頻流解析結果（\(content.count) 字符）")
+        case 2: return localized("漫畫圖片解析結果（\(content.count) 字符）")
+        case 4: return localized("流媒體地址解析結果（\(content.count) 字符）")
+        default: return localized("正文內容（\(content.count) 字符）")
+        }
+    }
+
+    private func nonTextMediaNoticeCard(media: NonTextSourceNotice, badges: [DebugStageBadge]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                stageBadgesRow(badges)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Image(systemName: media.icon)
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(DSColor.accent)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(DSColor.accent.opacity(0.12)))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(media.title)
+                                .font(DSFont.subheadline.weight(.semibold))
+                                .foregroundStyle(DSColor.textPrimary)
+                            Text(localized("無純文字正文可預覽"))
+                                .font(DSFont.caption)
+                                .foregroundStyle(DSColor.textSecondary)
+                        }
+                    }
+
+                    Text(media.hint)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DSColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            resultTab = .process
+                        } label: {
+                            Label(localized("查看解析過程"), systemImage: "list.bullet.rectangle")
+                                .font(DSFont.caption.weight(.medium))
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button {
+                            resultTab = .network
+                        } label: {
+                            Label(localized("查看請求與響應"), systemImage: "network")
+                                .font(DSFont.caption.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(uiColor: .secondarySystemBackground))
+                )
+            }
+            .padding(14)
+        }
+        .background(DSColor.background)
+    }
+}
+
+private struct SelectableProcessTextView: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = true
+        tv.alwaysBounceVertical = true
+        tv.backgroundColor = .clear
+        tv.dataDetectorTypes = []
+        tv.font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        tv.textColor = UIColor.label
+        tv.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 20, right: 10)
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
     }
 }
