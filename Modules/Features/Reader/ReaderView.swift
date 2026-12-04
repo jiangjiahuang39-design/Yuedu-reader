@@ -3174,7 +3174,7 @@ struct ReaderView: View {
             readerViewModel.recordModuleComments()
             applyCommentUpdate(spine: spine)
         }
-        .sheet(item: $contentDebugTarget) { target in
+        .fullScreenCover(item: $contentDebugTarget) { target in
             BookSourceRuleDebugView(source: target.source, initialTab: .content, initialURL: target.chapterURL)
         }
         .sheet(item: $replaceRuleDraft) { rule in
