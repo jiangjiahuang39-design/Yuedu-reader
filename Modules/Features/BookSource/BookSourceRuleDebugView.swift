@@ -742,11 +742,25 @@ struct BookSourceRuleDebugView: View {
                                 .font(DSFont.caption)
                                 .buttonStyle(.bordered)
                             }
-                            Text(trace.responseBody.isEmpty ? localized("（無）") : String(trace.responseBody.prefix(600)))
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textPrimary)
-                                .lineLimit(10)
-                                .textSelection(.enabled)
+                            if trace.responseBody.isEmpty {
+                                Text(localized("（無）"))
+                                    .font(DSFont.caption)
+                                    .foregroundStyle(DSColor.textSecondary)
+                            } else {
+                                ScrollView {
+                                    Text(String(trace.responseBody.prefix(8000)))
+                                        .font(DSFont.caption)
+                                        .foregroundStyle(DSColor.textPrimary)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(8)
+                                }
+                                .frame(minHeight: 160, maxHeight: 280)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color(uiColor: .secondarySystemBackground))
+                                )
+                            }
                         }
                     }
                 }
@@ -890,6 +904,15 @@ struct BookSourceRuleDebugView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(badgeColor.opacity(0.14)))
+            } else if value.count > 140 {
+                ScrollView {
+                    Text(value)
+                        .font(DSFont.caption)
+                        .foregroundStyle(DSColor.textPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 110)
             } else {
                 Text(value)
                     .font(DSFont.caption)
@@ -923,16 +946,13 @@ struct BookSourceRuleDebugView: View {
     }
 
     private func detailPreviewRow(_ info: OnlineBook) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(info.name)
-                        .font(DSFont.subheadline.weight(.semibold))
-                        .foregroundStyle(DSColor.textPrimary)
-                    Text(info.author.isEmpty ? localized("未知作者") : info.author)
-                        .font(DSFont.caption)
-                        .foregroundStyle(DSColor.textSecondary)
-                }
+        let fields = configuredDetailFields(for: info)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center) {
+                Text(info.name.isEmpty ? localized("（未解析出書名）") : info.name)
+                    .font(DSFont.subheadline.weight(.semibold))
+                    .foregroundStyle(DSColor.textPrimary)
+                    .lineLimit(1)
                 Spacer()
                 Button(localized("測目錄")) {
                     let target = info.tocUrl.isEmpty ? info.bookUrl : info.tocUrl
@@ -940,17 +960,57 @@ struct BookSourceRuleDebugView: View {
                     selectedTab = .toc
                     Task { await engine.runTOC(url: target) }
                 }
-                .font(DSFont.caption.weight(.medium))
+                .font(DSFont.caption.weight(.semibold))
                 .buttonStyle(.borderedProminent)
             }
-            if !info.intro.isEmpty {
-                Text(info.intro)
-                    .font(DSFont.caption)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .lineLimit(3)
+
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(fields, id: \.0) { label, value in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(label)
+                            .font(DSFont.caption)
+                            .foregroundStyle(DSColor.textSecondary)
+                            .frame(width: 60, alignment: .leading)
+                        Text(value.isEmpty ? localized("（空）") : value)
+                            .font(DSFont.caption)
+                            .foregroundStyle(value.isEmpty ? Color.orange : DSColor.textPrimary)
+                            .textSelection(.enabled)
+                            .lineLimit(4)
+                    }
+                }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+    }
+
+    private func configuredDetailFields(for info: OnlineBook) -> [(String, String)] {
+        var rows: [(String, String)] = []
+        let r = currentSource.ruleBookInfo
+        if !r.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.name.isEmpty {
+            rows.append((localized("書名"), info.name))
+        }
+        if !r.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.author.isEmpty {
+            rows.append((localized("作者"), info.author))
+        }
+        if !r.kind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.kind.isEmpty {
+            rows.append((localized("分類"), info.kind))
+        }
+        if !r.wordCount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.wordCount.isEmpty {
+            rows.append((localized("字數"), info.wordCount))
+        }
+        if !r.lastChapter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.lastChapter.isEmpty {
+            rows.append((localized("最新章"), info.lastChapter))
+        }
+        if !r.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.coverUrl.isEmpty {
+            rows.append((localized("封面"), info.coverUrl))
+        }
+        if !r.intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.intro.isEmpty {
+            rows.append((localized("簡介"), info.intro))
+        }
+        if !r.tocUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !info.tocUrl.isEmpty {
+            rows.append((localized("目錄URL"), info.tocUrl))
+        }
+        return rows
     }
 
     private func chapterResultRow(_ ch: OnlineChapterRef) -> some View {
