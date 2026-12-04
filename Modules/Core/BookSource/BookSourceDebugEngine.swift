@@ -565,9 +565,9 @@ final class BookSourceDebugEngine: ObservableObject {
                         self.logs.append(legacyEntry)
                     }
                 }
-                if let step = processed.step {
+                if !processed.steps.isEmpty && processed.itemIndex >= 0 {
                     var list = snap.itemProcessSteps[processed.itemIndex] ?? []
-                    list.append(step)
+                    list.append(contentsOf: processed.steps)
                     snap.itemProcessSteps[processed.itemIndex] = list
                 }
                 self.snapshots[key] = snap
@@ -687,91 +687,136 @@ private final class NetworkStageLabelBox: @unchecked Sendable {
 private final class SingleItemProcessTracker: @unchecked Sendable {
     private let isListStage: Bool
     private let lock = NSLock()
-    private var sawFullPageContent = false
     private var sawListSplit = false
     private var currentItemIndex = -1
     private var lastRule: String = ""
+    private var pendingContent: (type: String, length: Int, preview: String)? = nil
 
     init(isListStage: Bool) {
         self.isListStage = isListStage
     }
 
-    func consume(_ event: RuleDebugEvent) -> (itemIndex: Int, step: DebugProcessStep?, skipLegacy: Bool) {
+    func consume(_ event: RuleDebugEvent) -> (itemIndex: Int, steps: [DebugProcessStep], skipLegacy: Bool) {
         lock.lock()
         defer { lock.unlock() }
 
+        var emitted: [DebugProcessStep] = []
         let skipLegacy = (isListStage && sawListSplit && currentItemIndex >= 1)
+
+        func flushPendingAsFirstItemIfNeeded() {
+            if isListStage && !sawListSplit {
+                sawListSplit = true
+                currentItemIndex = 0
+                if let pending = pendingContent {
+                    pendingContent = nil
+                    emitted.append(DebugProcessStep(
+                        timestamp: Date(),
+                        title: "執行書源列表規則（\(pending.type)，\(pending.length) 字符）",
+                        rule: "",
+                        result: String(pending.preview.prefix(300)),
+                        isError: false,
+                        isWarning: false
+                    ))
+                }
+            }
+        }
 
         switch event {
         case .contentSet(let type, let length, let preview, _):
-            if !sawFullPageContent {
-                sawFullPageContent = true
-                return (-1, nil, skipLegacy)
-            }
-            if isListStage && sawListSplit {
+            if isListStage {
+                if !sawListSplit {
+                    pendingContent = (type, length, preview)
+                    return (-1, [], skipLegacy)
+                }
                 currentItemIndex += 1
                 guard currentItemIndex < 10 else {
-                    return (currentItemIndex, nil, true)
+                    return (currentItemIndex, [], true)
                 }
-                return (currentItemIndex, DebugProcessStep(
+                emitted.append(DebugProcessStep(
                     timestamp: Date(),
                     title: "執行書源列表規則（\(type)，\(length) 字符）",
                     rule: "",
                     result: String(preview.prefix(300)),
                     isError: false,
                     isWarning: false
-                ), skipLegacy)
+                ))
+                return (currentItemIndex, emitted, currentItemIndex >= 1)
+            } else {
+                if currentItemIndex < 0 { currentItemIndex = 0 }
+                return (0, [], false)
             }
-            return (max(0, currentItemIndex), nil, skipLegacy)
 
         case .rulesParsed(let ruleStr, _):
+            if isListStage && !sawListSplit && pendingContent != nil {
+                // Could be bookList rule itself, or 1st field if bookList was @js
+                lastRule = ruleStr
+                return (max(0, currentItemIndex), [], skipLegacy)
+            }
             lastRule = ruleStr
-            return (max(0, currentItemIndex), nil, skipLegacy)
+            return (max(0, currentItemIndex), [], skipLegacy)
 
         case .beforeExtract(_, let mode, let qualifiedRule, _):
             lastRule = "[\(mode)] \(qualifiedRule)"
-            return (max(0, currentItemIndex), nil, skipLegacy)
+            if isListStage && !sawListSplit && pendingContent != nil {
+                // If it's a single-value extraction before any finalResultList, it's already item 0's field (e.g. @js bookList)
+                flushPendingAsFirstItemIfNeeded()
+            }
+            return (max(0, currentItemIndex), emitted, skipLegacy)
 
         case .finalResultList(let values, let ms):
-            sawListSplit = true
+            if isListStage && !sawListSplit {
+                // This is the bookList / chapterList split itself: discard the full-page pendingContent
+                pendingContent = nil
+                sawListSplit = true
+                return (-1, [], false)
+            }
             let idx = max(0, currentItemIndex)
-            guard idx < 10 else { return (idx, nil, true) }
-            return (idx, DebugProcessStep(
+            guard !isListStage || idx < 10 else { return (idx, [], true) }
+            emitted.append(DebugProcessStep(
                 timestamp: Date(),
-                title: String(format: "執行列表分割規則 (%.1fms)", ms),
+                title: String(format: "解析列表規則 (%.1fms)", ms),
                 rule: lastRule,
                 result: "共 \(values.count) 項",
                 isError: false,
                 isWarning: values.isEmpty
-            ), skipLegacy)
+            ))
+            return (idx, emitted, skipLegacy)
 
         case .finalResult(let value, let ms):
+            if isListStage && !sawListSplit {
+                flushPendingAsFirstItemIfNeeded()
+            }
             let idx = max(0, currentItemIndex)
-            guard idx < 10 else { return (idx, nil, true) }
+            guard !isListStage || idx < 10 else { return (idx, [], true) }
             let display = value.isEmpty ? "（空）" : value
-            return (idx, DebugProcessStep(
+            emitted.append(DebugProcessStep(
                 timestamp: Date(),
                 title: String(format: "解析規則 (%.1fms)", ms),
                 rule: lastRule,
                 result: display,
                 isError: false,
                 isWarning: value.isEmpty
-            ), skipLegacy)
+            ))
+            return (idx, emitted, skipLegacy)
 
         case .extractionError(_, let mode, _, let error):
+            if isListStage && !sawListSplit {
+                flushPendingAsFirstItemIfNeeded()
+            }
             let idx = max(0, currentItemIndex)
-            guard idx < 10 else { return (idx, nil, true) }
-            return (idx, DebugProcessStep(
+            guard !isListStage || idx < 10 else { return (idx, [], true) }
+            emitted.append(DebugProcessStep(
                 timestamp: Date(),
                 title: "解析錯誤",
                 rule: lastRule.isEmpty ? "[\(mode)]" : lastRule,
                 result: error,
                 isError: true,
                 isWarning: false
-            ), skipLegacy)
+            ))
+            return (idx, emitted, skipLegacy)
 
         default:
-            return (max(0, currentItemIndex), nil, skipLegacy)
+            return (max(0, currentItemIndex), [], skipLegacy)
         }
     }
 }
