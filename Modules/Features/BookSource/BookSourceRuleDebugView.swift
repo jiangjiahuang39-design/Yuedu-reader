@@ -1271,36 +1271,44 @@ struct BookSourceRuleDebugView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    HStack(spacing: 8) {
-                        Button {
-                            resultTab = .process
-                        } label: {
-                            Label(localized("查看解析過程"), systemImage: "list.bullet.rectangle")
-                                .font(DSFont.caption.weight(.medium))
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button {
-                            resultTab = .network
-                        } label: {
-                            Label(localized("請求與響應"), systemImage: "network")
-                                .font(DSFont.caption.weight(.medium))
-                        }
-                        .buttonStyle(.bordered)
-
+                    HStack(spacing: 10) {
                         if !trimmed.isEmpty {
-                            Button(localized("複製")) {
+                            Button {
+                                fullTextSheet = FullTextDetail(title: media.title, text: trimmed)
+                            } label: {
+                                Label(localized("全螢幕查看正文"), systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(DSFont.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
                                 UIPasteboard.general.string = trimmed
                                 copiedMessage = localized("解析結果已複製到剪貼簿。")
                                 showCopiedAlert = true
+                            } label: {
+                                Label(localized("複製正文"), systemImage: "doc.on.doc")
+                                    .font(DSFont.caption.weight(.medium))
+                                    .lineLimit(1)
                             }
-                            .font(DSFont.caption.weight(.medium))
                             .buttonStyle(.bordered)
-
-                            Button(localized("全螢幕")) {
-                                fullTextSheet = FullTextDetail(title: media.title, text: trimmed)
+                        } else {
+                            Button {
+                                resultTab = .process
+                            } label: {
+                                Label(localized("查看解析過程"), systemImage: "list.bullet.rectangle")
+                                    .font(DSFont.caption.weight(.medium))
+                                    .lineLimit(1)
                             }
-                            .font(DSFont.caption.weight(.medium))
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                resultTab = .network
+                            } label: {
+                                Label(localized("查看請求與響應"), systemImage: "network")
+                                    .font(DSFont.caption.weight(.medium))
+                                    .lineLimit(1)
+                            }
                             .buttonStyle(.bordered)
                         }
                     }
