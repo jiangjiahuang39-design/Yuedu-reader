@@ -2,13 +2,17 @@ import SwiftUI
 import UIKit
 
 /// Full per-rule book source debugger.
-/// Supports 6 stages: Search / Explore / Detail / TOC / Content / Full Pipeline.
+/// Styled consistently with `BookSourceEditView` (segmented tabs, full-screen presentation)
+/// and organized into 4 result tabs: 解析結果 / 解析過程 / 請求與響應 / 規則定義.
 struct BookSourceRuleDebugView: View {
 
     @State private var currentSource: BookSource
     @StateObject private var engine: BookSourceDebugEngine
 
     @State private var selectedTab: DebugTab = .search
+    @State private var resultTab: ResultSubTab = .result
+    @State private var showJSONResult = false
+
     @State private var keyword: String = ""
     @State private var exploreURL: String = ""
     @State private var selectedExploreTitle: String = ""
@@ -17,20 +21,17 @@ struct BookSourceRuleDebugView: View {
     @State private var contentURL: String = ""
     @State private var page: Int = 1
 
-    @State private var logFilter: LogFilter = .all
-    @State private var showRuleDefinition = false
     @State private var showCopiedAlert = false
-    @State private var copiedMessage = localized("除錯紀錄已複製到剪貼簿。")
+    @State private var copiedMessage = localized("已複製到剪貼簿。")
     @State private var showEditSheet = false
     @State private var showVariablesSheet = false
     @State private var fullTextSheet: FullTextDetail? = nil
     @State private var recentKeywords: [String] = []
 
     @Environment(\.dismiss) private var dismiss
-    @Bindable private var gs = GlobalSettings.shared
 
     private static let recentKeywordsKey = "yd_source_debug_recent_keywords"
-    private static let presetKeywords = ["凡人", "遮天", "我的", "鬥破"]
+    private static let hotKeywords = ["至尊", "系统", "校园", "我的"]
 
     enum DebugTab: String, CaseIterable, Identifiable {
         case search       = "搜索"
@@ -53,10 +54,11 @@ struct BookSourceRuleDebugView: View {
         }
     }
 
-    enum LogFilter: String, CaseIterable, Identifiable {
-        case all = "全部"
-        case warningsAndErrors = "僅警告與錯誤"
-        case resultsOnly = "僅結果"
+    enum ResultSubTab: String, CaseIterable, Identifiable {
+        case result   = "解析結果"
+        case process  = "解析過程"
+        case network  = "請求與響應"
+        case ruleDef  = "規則定義"
         var id: String { rawValue }
     }
 
@@ -66,8 +68,6 @@ struct BookSourceRuleDebugView: View {
         let text: String
     }
 
-    /// `initialTab` and `initialURL` open it on one stage with its input filled in — the
-    /// reader's 調試正文 opens 正文 with the chapter on screen.
     init(source: BookSource, initialTab: DebugTab = .search, initialURL: String = "") {
         _currentSource = State(initialValue: source)
         _engine = StateObject(wrappedValue: BookSourceDebugEngine(source: source))
@@ -86,28 +86,18 @@ struct BookSourceRuleDebugView: View {
         engine.snapshot(for: selectedTab.stageKey)
     }
 
-    private var filteredLogs: [DebugLogEntry] {
-        let entries = activeSnapshot.logs
-        switch logFilter {
-        case .all:
-            return entries
-        case .warningsAndErrors:
-            return entries.filter { $0.level == .warning || $0.level == .error }
-        case .resultsOnly:
-            return entries.filter { $0.level == .success || $0.level == .warning || $0.level == .error }
-        }
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                stageTabBar
+                stageSegmentedBar
                 inputArea
                 Divider()
-                contentBody
+                resultSubTabBar
+                Divider()
+                subTabContent
             }
             .background(DSColor.background)
-            .navigationTitle(currentSource.bookSourceName.isEmpty ? localized("來源配置調試") : currentSource.bookSourceName)
+            .navigationTitle(currentSource.bookSourceName.isEmpty ? localized("書源調試") : currentSource.bookSourceName)
             .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -123,7 +113,7 @@ struct BookSourceRuleDebugView: View {
                         Button {
                             showEditSheet = true
                         } label: {
-                            Label(localized("編輯來源配置"), systemImage: "square.and.pencil")
+                            Label(localized("完整編輯來源配置"), systemImage: "square.and.pencil")
                         }
                         Button {
                             showVariablesSheet = true
@@ -169,13 +159,11 @@ struct BookSourceRuleDebugView: View {
             } message: {
                 Text(copiedMessage)
             }
-            .sheet(isPresented: $showEditSheet) {
-                AdaptiveSheetContainer(maxWidth: DSLayout.readableExpandedWidth) {
-                    BookSourceEditView(source: currentSource) { updated in
-                        currentSource = updated
-                        BookSourceStore.shared.update(updated)
-                        engine.updateSource(updated)
-                    }
+            .fullScreenCover(isPresented: $showEditSheet) {
+                BookSourceEditView(source: currentSource) { updated in
+                    currentSource = updated
+                    BookSourceStore.shared.update(updated)
+                    engine.updateSource(updated)
                 }
             }
             .sheet(isPresented: $showVariablesSheet) {
@@ -190,7 +178,7 @@ struct BookSourceRuleDebugView: View {
                     }
                 }
             }
-            .sheet(item: $fullTextSheet) { item in
+            .fullScreenCover(item: $fullTextSheet) { item in
                 NavigationStack {
                     ScrollView {
                         Text(item.text)
@@ -222,33 +210,30 @@ struct BookSourceRuleDebugView: View {
         }
     }
 
-    // MARK: - Stage Tab Bar
+    // MARK: - Top Stage Segmented Bar (matches BookSourceEditView)
 
-    private var stageTabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(DebugTab.allCases) { tab in
-                    let isSelected = selectedTab == tab
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        Text(localized(tab.rawValue))
-                            .font(isSelected ? DSFont.subheadline.weight(.semibold) : DSFont.subheadline)
-                            .foregroundStyle(isSelected ? AnyShapeStyle(DSColor.textOnAccent) : AnyShapeStyle(DSColor.textPrimary))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(isSelected ? DSColor.accent : Color(uiColor: .tertiarySystemFill))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
+    private var stageSegmentedBar: some View {
+        Picker(localized("解析階段"), selection: $selectedTab) {
+            ForEach(DebugTab.allCases) { tab in
+                Text(localized(tab.rawValue)).tag(tab)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
         }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(DSColor.background)
+    }
+
+    private var resultSubTabBar: some View {
+        Picker(localized("調試視圖"), selection: $resultTab) {
+            ForEach(ResultSubTab.allCases) { sub in
+                Text(localized(sub.rawValue)).tag(sub)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .secondarySystemBackground))
     }
 
     // MARK: - Input Area
@@ -259,15 +244,13 @@ struct BookSourceRuleDebugView: View {
                 HStack(spacing: 8) {
                     TextField(
                         selectedTab == .fullPipeline
-                            ? localized("全流程：輸入關鍵字（搜索→詳情→目錄→正文）")
+                            ? localized("全流程關鍵字（搜索→詳情→目錄→正文）")
                             : localized("搜索關鍵字"),
                         text: $keyword
                     )
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.search)
-                    .onSubmit {
-                        Task { await runCurrentTab() }
-                    }
+                    .onSubmit { Task { await runCurrentTab() } }
 
                     if !keyword.isEmpty {
                         Button {
@@ -284,6 +267,8 @@ struct BookSourceRuleDebugView: View {
                             .fixedSize()
                             .accessibilityStepper(localized("頁碼"), value: $page, in: 1...999, valueText: "\(page)")
                     }
+
+                    runButton
                 }
 
                 keywordChipsRow
@@ -297,18 +282,14 @@ struct BookSourceRuleDebugView: View {
                         .disableAutocorrection(true)
                         .keyboardType(.URL)
                         .submitLabel(.go)
-                        .onSubmit {
-                            Task { await runCurrentTab() }
-                        }
+                        .onSubmit { Task { await runCurrentTab() } }
 
-                    Button {
+                    Button(localized("貼上")) {
                         if let pasted = UIPasteboard.general.string {
                             activeURLBinding.wrappedValue = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
                         }
-                    } label: {
-                        Text(localized("貼上"))
-                            .font(DSFont.caption)
                     }
+                    .font(DSFont.caption)
                     .buttonStyle(.bordered)
 
                     if !activeURLBinding.wrappedValue.isEmpty {
@@ -320,51 +301,9 @@ struct BookSourceRuleDebugView: View {
                         }
                         .buttonStyle(.plain)
                     }
+
+                    runButton
                 }
-            }
-
-            HStack(spacing: 10) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        showRuleDefinition.toggle()
-                    }
-                } label: {
-                    Label(
-                        showRuleDefinition ? localized("收起規則定義") : localized("規則定義"),
-                        systemImage: showRuleDefinition ? "chevron.up.circle" : "doc.text.magnifyingglass"
-                    )
-                    .font(DSFont.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    engine.clear(stage: selectedTab.stageKey)
-                } label: {
-                    Label(localized("清空"), systemImage: "trash")
-                        .font(DSFont.caption.weight(.medium))
-                        .foregroundStyle(.red)
-                }
-                .buttonStyle(.bordered)
-                .disabled(activeSnapshot.logs.isEmpty)
-
-                Spacer()
-
-                Button {
-                    Task { await runCurrentTab() }
-                } label: {
-                    if engine.isRunning {
-                        ProgressView().tint(DSColor.textOnAccent)
-                            .padding(.horizontal, 12)
-                    } else {
-                        Label(localized("執行"), systemImage: "play.fill")
-                            .padding(.horizontal, 12)
-                    }
-                }
-                .buttonStyle(.onAccentProminent(working: engine.isRunning, title: Text(localized("執行"))))
-            }
-
-            if showRuleDefinition {
-                ruleDefinitionCard
             }
         }
         .padding(.horizontal, 12)
@@ -372,8 +311,24 @@ struct BookSourceRuleDebugView: View {
         .background(DSColor.background)
     }
 
+    private var runButton: some View {
+        Button {
+            Task { await runCurrentTab() }
+        } label: {
+            if engine.isRunning {
+                ProgressView().tint(DSColor.textOnAccent)
+                    .padding(.horizontal, 10)
+            } else {
+                Text(localized("執行"))
+                    .font(DSFont.subheadline.weight(.semibold))
+                    .padding(.horizontal, 8)
+            }
+        }
+        .buttonStyle(.onAccentProminent(working: engine.isRunning, title: Text(localized("執行"))))
+    }
+
     private var keywordChipsRow: some View {
-        let merged = Array(NSOrderedSet(array: recentKeywords + Self.presetKeywords)).compactMap { $0 as? String }
+        let merged = Array(NSOrderedSet(array: Self.hotKeywords + recentKeywords)).compactMap { $0 as? String }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(merged.prefix(8), id: \.self) { item in
@@ -405,18 +360,10 @@ struct BookSourceRuleDebugView: View {
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
 
-                Button {
-                    if let pasted = UIPasteboard.general.string {
-                        exploreURL = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                } label: {
-                    Text(localized("貼上"))
-                        .font(DSFont.caption)
-                }
-                .buttonStyle(.bordered)
-
                 Stepper("P\(page)", value: $page, in: 1...999)
                     .fixedSize()
+
+                runButton
             }
 
             if engine.isLoadingExploreCategories {
@@ -469,97 +416,43 @@ struct BookSourceRuleDebugView: View {
         }
     }
 
-    // MARK: - Rule Definition Card (书源规则定义)
-
-    private var ruleDefinitionCard: some View {
-        let rows = ruleDefinitionRows(for: selectedTab)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(localized("當前階段規則定義"))
-                .font(DSFont.caption.weight(.semibold))
-                .foregroundStyle(DSColor.textSecondary)
-
-            ForEach(rows, id: \.0) { label, value in
-                HStack(alignment: .top, spacing: 8) {
-                    Text(label)
-                        .font(DSFont.caption)
-                        .foregroundStyle(DSColor.textSecondary)
-                        .frame(width: 72, alignment: .leading)
-                    Text(value.isEmpty ? "（未設置）" : value)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(value.isEmpty ? DSColor.textSecondary : DSColor.textPrimary)
-                        .textSelection(.enabled)
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground))
-        )
-    }
-
-    private func ruleDefinitionRows(for tab: DebugTab) -> [(String, String)] {
-        switch tab {
-        case .search, .fullPipeline:
-            return [
-                ("搜索 URL", currentSource.searchUrl),
-                ("請求頭", currentSource.header),
-                ("書籍列表", currentSource.ruleSearch.bookList),
-                ("書名／作者", "\(currentSource.ruleSearch.name) ｜ \(currentSource.ruleSearch.author)"),
-                ("詳情 URL", currentSource.ruleSearch.bookUrl),
-            ]
-        case .explore:
-            return [
-                ("發現 URL", currentSource.exploreUrl),
-                ("請求頭", currentSource.header),
-                ("書籍列表", currentSource.ruleExplore.bookList),
-                ("書名／作者", "\(currentSource.ruleExplore.name) ｜ \(currentSource.ruleExplore.author)"),
-                ("詳情 URL", currentSource.ruleExplore.bookUrl),
-            ]
-        case .detail:
-            return [
-                ("詳情預處理", currentSource.ruleBookInfo.initScript),
-                ("書名／作者", "\(currentSource.ruleBookInfo.name) ｜ \(currentSource.ruleBookInfo.author)"),
-                ("簡介規則", currentSource.ruleBookInfo.intro),
-                ("封面規則", currentSource.ruleBookInfo.coverUrl),
-                ("目錄 URL", currentSource.ruleBookInfo.tocUrl),
-            ]
-        case .toc:
-            return [
-                ("目錄預處理", currentSource.ruleToc.preUpdateJs),
-                ("章節列表", currentSource.ruleToc.chapterList),
-                ("章節名稱", currentSource.ruleToc.chapterName),
-                ("章節 URL", currentSource.ruleToc.chapterUrl),
-                ("下一頁目錄", currentSource.ruleToc.nextTocUrl),
-            ]
-        case .content:
-            return [
-                ("正文規則", currentSource.ruleContent.content),
-                ("標題規則", currentSource.ruleContent.title),
-                ("淨化替換", currentSource.ruleContent.replaceRegex),
-                ("下一頁正文", currentSource.ruleContent.nextContentUrl),
-                ("請求頭", currentSource.header),
-            ]
-        }
-    }
-
-    // MARK: - Content Body
+    // MARK: - 4 Result Sub-Tabs Content
 
     @ViewBuilder
-    private var contentBody: some View {
+    private var subTabContent: some View {
+        switch resultTab {
+        case .result:
+            resultTabView
+        case .process:
+            processTabView
+        case .network:
+            networkTabView
+        case .ruleDef:
+            ruleDefinitionEditView
+        }
+    }
+
+    // MARK: Tab 1: 解析結果
+
+    @ViewBuilder
+    private var resultTabView: some View {
         let snap = activeSnapshot
-        if snap.logs.isEmpty && snap.books.isEmpty && snap.bookInfo == nil && snap.chapters.isEmpty && snap.contentText == nil {
-            VStack(spacing: 12) {
-                Image(systemName: "ladybug")
-                    .font(DSFont.largeTitle)
-                    .foregroundStyle(DSColor.textSecondary)
-                Text(localized("輸入條件后點擊「執行」開始調試"))
-                    .font(DSFont.subheadline)
-                    .foregroundStyle(DSColor.textSecondary)
+        if snap.books.isEmpty && snap.bookInfo == nil && snap.chapters.isEmpty && snap.contentText == nil {
+            if let err = snap.errorMessage {
+                VStack(spacing: 10) {
+                    Image(systemName: "xmark.octagon.fill")
+                        .font(.largeTitle)
+                        .foregroundStyle(.red)
+                    Text(err)
+                        .font(DSFont.subheadline)
+                        .foregroundStyle(DSColor.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                emptyPlaceholder(icon: "doc.text.magnifyingglass", text: localized("點擊「執行」查看解析結果"))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             List {
                 if !snap.badges.isEmpty {
@@ -567,47 +460,72 @@ struct BookSourceRuleDebugView: View {
                         stageBadgesRow(snap.badges)
                     }
                     .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                    .listRowBackground(DSColor.background)
-                }
-
-                if !snap.books.isEmpty {
-                    Section(header: Text(booksSectionTitle(snap))) {
-                        ForEach(snap.books.prefix(3)) { book in
-                            bookResultRow(book)
-                        }
-                    }
-                }
-
-                if let info = snap.bookInfo {
-                    Section(header: Text(localized("書籍詳情預覽"))) {
-                        detailPreviewRow(info)
-                    }
-                }
-
-                if !snap.chapters.isEmpty {
-                    Section(header: Text(chaptersSectionTitle(snap))) {
-                        ForEach(snap.chapters.prefix(10)) { ch in
-                            chapterResultRow(ch)
-                        }
-                    }
-                }
-
-                if let content = snap.contentText, !content.isEmpty {
-                    Section(header: Text(localized("正文預覽（\(content.count) 字符）"))) {
-                        contentPreviewRow(content)
-                    }
                 }
 
                 Section {
-                    logFilterRow
-                    ForEach(filteredLogs) { entry in
-                        DebugLogRow(entry: entry) {
-                            fullTextSheet = FullTextDetail(title: entry.step, text: entry.plainText)
+                    HStack {
+                        Text(resultSummaryTitle(snap))
+                            .font(DSFont.caption.weight(.semibold))
+                            .foregroundStyle(DSColor.textSecondary)
+                        Spacer()
+                        Button(showJSONResult ? localized("切換為列表") : localized("查看 JSON")) {
+                            showJSONResult.toggle()
                         }
-                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                        .font(DSFont.caption.weight(.medium))
+                        .buttonStyle(.bordered)
                     }
-                } header: {
-                    Text(localized("執行日誌（\(filteredLogs.count)）"))
+                }
+
+                if showJSONResult {
+                    let json = buildResultJSON(snap)
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Button(localized("複製 JSON")) {
+                                    UIPasteboard.general.string = json
+                                    copiedMessage = localized("JSON 解析結果已複製到剪貼簿。")
+                                    showCopiedAlert = true
+                                }
+                                .font(DSFont.caption.weight(.medium))
+                                .buttonStyle(.bordered)
+
+                                Button(localized("全螢幕查看")) {
+                                    fullTextSheet = FullTextDetail(title: localized("解析結果 JSON"), text: json)
+                                }
+                                .font(DSFont.caption.weight(.medium))
+                                .buttonStyle(.bordered)
+                            }
+                            Text(json)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(DSColor.textPrimary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                } else {
+                    if !snap.books.isEmpty {
+                        Section(header: Text(localized("書籍列表（默認展示前 3 本）"))) {
+                            ForEach(snap.books.prefix(3)) { book in
+                                bookResultRow(book)
+                            }
+                        }
+                    }
+                    if let info = snap.bookInfo {
+                        Section(header: Text(localized("書籍詳情"))) {
+                            detailPreviewRow(info)
+                        }
+                    }
+                    if !snap.chapters.isEmpty {
+                        Section(header: Text(localized("章節目錄（默認展示前 10 章）"))) {
+                            ForEach(snap.chapters.prefix(10)) { ch in
+                                chapterResultRow(ch)
+                            }
+                        }
+                    }
+                    if let content = snap.contentText, !content.isEmpty {
+                        Section(header: Text(localized("正文內容（\(content.count) 字符）"))) {
+                            contentPreviewRow(content)
+                        }
+                    }
                 }
             }
             .listStyle(.plain)
@@ -615,18 +533,322 @@ struct BookSourceRuleDebugView: View {
         }
     }
 
-    private func booksSectionTitle(_ snap: DebugStageSnapshot) -> String {
-        if let total = snap.totalCount {
-            return localized("書籍結果（共 \(total) 本，默認展示前 3 本）")
+    // MARK: Tab 2: 解析過程 (仅第1项，⎡ / ⎣ 简洁格式)
+
+    @ViewBuilder
+    private var processTabView: some View {
+        let snap = activeSnapshot
+        if snap.processSteps.isEmpty && snap.logs.isEmpty {
+            emptyPlaceholder(icon: "list.bullet.rectangle", text: localized("點擊「執行」查看第 1 項解析過程"))
+        } else {
+            List {
+                if let duration = snap.totalDurationSeconds {
+                    Section {
+                        Text(String(format: localized("⎣ 總共解析時長：%.5f 秒"), duration))
+                            .font(.system(.caption, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(DSColor.accent)
+                    }
+                }
+
+                if snap.processSteps.isEmpty {
+                    ForEach(snap.logs) { entry in
+                        Text(entry.plainText)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(DSColor.textPrimary)
+                            .textSelection(.enabled)
+                    }
+                } else {
+                    ForEach(snap.processSteps) { step in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(step.formattedText)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(step.isError ? Color.red : (step.isWarning ? Color.orange : DSColor.textPrimary))
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
-        return localized("書籍結果（前 3 本）")
     }
 
-    private func chaptersSectionTitle(_ snap: DebugStageSnapshot) -> String {
-        if let total = snap.totalCount {
-            return localized("章節目錄（共 \(total) 章，默認展示前 10 章）")
+    // MARK: Tab 3: 請求與響應
+
+    @ViewBuilder
+    private var networkTabView: some View {
+        let traces = activeSnapshot.networkTraces
+        if traces.isEmpty {
+            emptyPlaceholder(icon: "network", text: localized("點擊「執行」查看請求與響應詳情"))
+        } else {
+            List {
+                ForEach(Array(traces.enumerated()), id: \.element.id) { idx, trace in
+                    Section(header: Text(traces.count > 1 ? localized("請求 #\(idx + 1)") : localized("網絡請求與響應"))) {
+                        networkKVRow(label: localized("請求方法"), value: trace.method, badgeColor: trace.method.uppercased() == "POST" ? .purple : DSColor.accent)
+                        networkKVRow(label: localized("請求地址"), value: trace.url)
+                        if !trace.requestHeaders.isEmpty {
+                            DisclosureGroup(localized("請求頭 (\(trace.requestHeaders.count))")) {
+                                Text(formatHeaders(trace.requestHeaders))
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        if !trace.requestBody.isEmpty {
+                            DisclosureGroup(localized("請求體")) {
+                                Text(trace.requestBody)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                        }
+
+                        let codeText = trace.statusCode.map { "\($0)" } ?? localized("未知")
+                        let codeColor: Color = {
+                            guard let code = trace.statusCode else { return .secondary }
+                            return (200..<300).contains(code) ? .green : .red
+                        }()
+                        networkKVRow(label: localized("響應狀態"), value: codeText, badgeColor: codeColor)
+
+                        if !trace.responseHeaders.isEmpty {
+                            DisclosureGroup(localized("響應頭 (\(trace.responseHeaders.count))")) {
+                                Text(formatHeaders(trace.responseHeaders))
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(localized("響應體（\(trace.responseBody.count) 字符）"))
+                                    .font(DSFont.caption.weight(.semibold))
+                                    .foregroundStyle(DSColor.textSecondary)
+                                Spacer()
+                                Button(localized("複製")) {
+                                    UIPasteboard.general.string = trace.responseBody
+                                    copiedMessage = localized("響應體已複製到剪貼簿。")
+                                    showCopiedAlert = true
+                                }
+                                .font(DSFont.caption2)
+                                .buttonStyle(.bordered)
+                                Button(localized("全螢幕")) {
+                                    fullTextSheet = FullTextDetail(title: localized("響應體原文"), text: trace.responseBody)
+                                }
+                                .font(DSFont.caption2)
+                                .buttonStyle(.bordered)
+                            }
+                            Text(String(trace.responseBody.prefix(600)))
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(DSColor.textPrimary)
+                                .lineLimit(10)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
         }
-        return localized("章節目錄（前 10 章）")
+    }
+
+    // MARK: Tab 4: 規則定義（可直接修改並保存）
+
+    private var ruleDefinitionEditView: some View {
+        Form {
+            Section(header: Text(localized("當前階段規則（可直接修改）"))) {
+                switch selectedTab {
+                case .search, .fullPipeline:
+                    ruleEditorField(localized("搜索 URL"), text: $currentSource.searchUrl)
+                    ruleEditorField(localized("請求頭"), text: $currentSource.header)
+                    ruleEditorField(localized("書籍列表"), text: $currentSource.ruleSearch.bookList)
+                    ruleEditorField(localized("書名規則"), text: $currentSource.ruleSearch.name)
+                    ruleEditorField(localized("作者規則"), text: $currentSource.ruleSearch.author)
+                    ruleEditorField(localized("分類規則"), text: $currentSource.ruleSearch.kind)
+                    ruleEditorField(localized("字數規則"), text: $currentSource.ruleSearch.wordCount)
+                    ruleEditorField(localized("最新章節"), text: $currentSource.ruleSearch.lastChapter)
+                    ruleEditorField(localized("簡介規則"), text: $currentSource.ruleSearch.intro)
+                    ruleEditorField(localized("封面規則"), text: $currentSource.ruleSearch.coverUrl)
+                    ruleEditorField(localized("詳情 URL"), text: $currentSource.ruleSearch.bookUrl)
+
+                case .explore:
+                    ruleEditorField(localized("發現 URL"), text: $currentSource.exploreUrl)
+                    ruleEditorField(localized("請求頭"), text: $currentSource.header)
+                    ruleEditorField(localized("書籍列表"), text: $currentSource.ruleExplore.bookList)
+                    ruleEditorField(localized("書名規則"), text: $currentSource.ruleExplore.name)
+                    ruleEditorField(localized("作者規則"), text: $currentSource.ruleExplore.author)
+                    ruleEditorField(localized("簡介規則"), text: $currentSource.ruleExplore.intro)
+                    ruleEditorField(localized("封面規則"), text: $currentSource.ruleExplore.coverUrl)
+                    ruleEditorField(localized("詳情 URL"), text: $currentSource.ruleExplore.bookUrl)
+
+                case .detail:
+                    ruleEditorField(localized("預處理"), text: $currentSource.ruleBookInfo.initScript)
+                    ruleEditorField(localized("書名規則"), text: $currentSource.ruleBookInfo.name)
+                    ruleEditorField(localized("作者規則"), text: $currentSource.ruleBookInfo.author)
+                    ruleEditorField(localized("簡介規則"), text: $currentSource.ruleBookInfo.intro)
+                    ruleEditorField(localized("封面規則"), text: $currentSource.ruleBookInfo.coverUrl)
+                    ruleEditorField(localized("目錄 URL"), text: $currentSource.ruleBookInfo.tocUrl)
+
+                case .toc:
+                    ruleEditorField(localized("目錄預處理"), text: $currentSource.ruleToc.preUpdateJs)
+                    ruleEditorField(localized("章節列表"), text: $currentSource.ruleToc.chapterList)
+                    ruleEditorField(localized("章節名稱"), text: $currentSource.ruleToc.chapterName)
+                    ruleEditorField(localized("章節 URL"), text: $currentSource.ruleToc.chapterUrl)
+                    ruleEditorField(localized("下一頁目錄"), text: $currentSource.ruleToc.nextTocUrl)
+
+                case .content:
+                    ruleEditorField(localized("正文規則"), text: $currentSource.ruleContent.content)
+                    ruleEditorField(localized("標題規則"), text: $currentSource.ruleContent.title)
+                    ruleEditorField(localized("淨化替換"), text: $currentSource.ruleContent.replaceRegex)
+                    ruleEditorField(localized("下一頁正文"), text: $currentSource.ruleContent.nextContentUrl)
+                    ruleEditorField(localized("請求頭"), text: $currentSource.header)
+                }
+            }
+
+            Section {
+                HStack(spacing: 12) {
+                    Button {
+                        saveEditedSource()
+                    } label: {
+                        Text(localized("保存規則"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        saveEditedSource()
+                        resultTab = .result
+                        Task { await runCurrentTab() }
+                    } label: {
+                        Text(localized("保存並重跑"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+
+    private func ruleEditorField(_ title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(DSFont.caption.weight(.semibold))
+                .foregroundStyle(DSColor.textSecondary)
+            TextField(title, text: text, axis: .vertical)
+                .font(.system(.caption, design: .monospaced))
+                .lineLimit(1...5)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func saveEditedSource() {
+        BookSourceStore.shared.update(currentSource)
+        engine.updateSource(currentSource)
+        copiedMessage = localized("來源規則已保存。")
+        showCopiedAlert = true
+    }
+
+    // MARK: - Subviews & Helpers
+
+    private func emptyPlaceholder(icon: String, text: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(DSFont.largeTitle)
+                .foregroundStyle(DSColor.textSecondary)
+            Text(text)
+                .font(DSFont.subheadline)
+                .foregroundStyle(DSColor.textSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func networkKVRow(label: String, value: String, badgeColor: Color? = nil) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(label)
+                .font(DSFont.caption)
+                .foregroundStyle(DSColor.textSecondary)
+                .frame(width: 68, alignment: .leading)
+            if let badgeColor {
+                Text(value)
+                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(badgeColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(badgeColor.opacity(0.14)))
+            } else {
+                Text(value)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(DSColor.textPrimary)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func formatHeaders(_ headers: [String: String]) -> String {
+        headers.keys.sorted().map { "\($0): \(headers[$0] ?? "")" }.joined(separator: "\n")
+    }
+
+    private func resultSummaryTitle(_ snap: DebugStageSnapshot) -> String {
+        if let total = snap.totalCount, !snap.books.isEmpty {
+            return localized("共解析到 \(total) 本書")
+        }
+        if let total = snap.totalCount, !snap.chapters.isEmpty {
+            return localized("共解析到 \(total) 章")
+        }
+        if let content = snap.contentText {
+            return localized("共解析到 \(content.count) 字符")
+        }
+        if let info = snap.bookInfo {
+            return localized("《\(info.name)》詳情已解析")
+        }
+        return localized("解析完成")
+    }
+
+    private func buildResultJSON(_ snap: DebugStageSnapshot) -> String {
+        if !snap.books.isEmpty {
+            let items: [[String: Any]] = snap.books.map { b in
+                [
+                    "bookName": b.name,
+                    "author": b.author,
+                    "kind": b.kind,
+                    "wordCount": b.wordCount,
+                    "lastChapter": b.lastChapter,
+                    "coverUrl": b.coverUrl,
+                    "bookUrl": b.bookUrl,
+                    "intro": b.intro
+                ]
+            }
+            return prettyJSON(items)
+        }
+        if let info = snap.bookInfo {
+            let dict: [String: Any] = [
+                "bookName": info.name,
+                "author": info.author,
+                "kind": info.kind,
+                "wordCount": info.wordCount,
+                "lastChapter": info.lastChapter,
+                "coverUrl": info.coverUrl,
+                "bookUrl": info.bookUrl,
+                "tocUrl": info.tocUrl,
+                "intro": info.intro
+            ]
+            return prettyJSON(dict)
+        }
+        if !snap.chapters.isEmpty {
+            let items: [[String: Any]] = snap.chapters.prefix(30).map { c in
+                ["index": c.index, "title": c.title, "url": c.url, "isVolume": c.isVolume, "isVip": c.isVip]
+            }
+            return prettyJSON(items)
+        }
+        return snap.contentText ?? "{}"
+    }
+
+    private func prettyJSON(_ object: Any) -> String {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
     }
 
     private func stageBadgesRow(_ badges: [DebugStageBadge]) -> some View {
@@ -642,10 +864,7 @@ struct BookSourceRuleDebugView: View {
                     .foregroundStyle(color(for: badge.status))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(color(for: badge.status).opacity(0.12))
-                    )
+                    .background(Capsule().fill(color(for: badge.status).opacity(0.12)))
                 }
             }
         }
@@ -663,24 +882,13 @@ struct BookSourceRuleDebugView: View {
                         .foregroundStyle(DSColor.textSecondary)
                 }
                 Spacer()
-                HStack(spacing: 6) {
-                    Button(localized("測詳情")) {
-                        detailURL = book.bookUrl
-                        selectedTab = .detail
-                        Task { await engine.runBookInfo(url: book.bookUrl) }
-                    }
-                    .font(DSFont.caption.weight(.medium))
-                    .buttonStyle(.bordered)
-
-                    Button(localized("測目錄")) {
-                        let target = book.tocUrl.isEmpty ? book.bookUrl : book.tocUrl
-                        tocURL = target
-                        selectedTab = .toc
-                        Task { await engine.runTOC(url: target) }
-                    }
-                    .font(DSFont.caption.weight(.medium))
-                    .buttonStyle(.bordered)
+                Button(localized("測詳情")) {
+                    detailURL = book.bookUrl
+                    selectedTab = .detail
+                    Task { await engine.runBookInfo(url: book.bookUrl) }
                 }
+                .font(DSFont.caption.weight(.medium))
+                .buttonStyle(.bordered)
             }
             if !book.bookUrl.isEmpty {
                 Text(book.bookUrl)
@@ -771,32 +979,6 @@ struct BookSourceRuleDebugView: View {
         .padding(.vertical, 2)
     }
 
-    private var logFilterRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(LogFilter.allCases) { filter in
-                    let isSelected = logFilter == filter
-                    Button {
-                        logFilter = filter
-                    } label: {
-                        Text(localized(filter.rawValue))
-                            .font(DSFont.caption.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? DSColor.accent : DSColor.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule()
-                                    .fill(isSelected ? DSColor.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    // MARK: - Helpers
-
     private func iconName(for status: DebugStageBadge.Status) -> String {
         switch status {
         case .running: return "hourglass"
@@ -839,125 +1021,8 @@ struct BookSourceRuleDebugView: View {
         guard !trimmed.isEmpty else { return }
         var list = recentKeywords.filter { $0 != trimmed }
         list.insert(trimmed, at: 0)
-        if list.count > 6 { list = Array(list.prefix(6)) }
+        if list.count > 4 { list = Array(list.prefix(4)) }
         recentKeywords = list
         UserDefaults.standard.set(list, forKey: Self.recentKeywordsKey)
-    }
-}
-
-// MARK: - Log Row
-
-private struct DebugLogRow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let entry: DebugLogEntry
-    var onExpandFullText: (() -> Void)? = nil
-    @State private var isExpanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if entry.detail != nil {
-                Button {
-                    withAnimation(reduceMotion ? nil : DSAnimation.fast) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    header
-                }
-            } else {
-                header
-            }
-
-            if isExpanded, let detail = entry.detail {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(detail)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(DSColor.textSecondary)
-                        .textSelection(.enabled)
-                    if detail.count > 240, let onExpandFullText {
-                        Button(localized("全螢幕查看")) {
-                            onExpandFullText()
-                        }
-                        .font(DSFont.caption2.weight(.medium))
-                    }
-                }
-                .padding(.leading, 28)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 8)
-                .background(Color(.systemGray6))
-                .cornerRadius(6)
-            }
-
-            if entry.detail != nil {
-                HStack {
-                    Spacer()
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(DSFont.caption2)
-                        .foregroundStyle(DSColor.textSecondary)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-        .contextMenu {
-            Button {
-                UIPasteboard.general.string = entry.plainText
-            } label: {
-                Label(localized("複製"), systemImage: "doc.on.doc")
-            }
-            if let onExpandFullText, entry.detail != nil {
-                Button {
-                    onExpandFullText()
-                } label: {
-                    Label(localized("全螢幕查看"), systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(icon)
-                .font(DSFont.body)
-                .foregroundStyle(DSColor.textPrimary)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.step)
-                    .font(DSFont.caption)
-                    .foregroundColor(color.opacity(0.8))
-                    .bold()
-
-                Text(entry.summary)
-                    .font(DSFont.subheadline)
-                    .foregroundColor(color)
-                    .lineLimit(isExpanded ? nil : 2)
-            }
-
-            Spacer()
-
-            Text(entry.timestamp, style: .time)
-                .font(DSFont.caption2)
-                .foregroundStyle(DSColor.textSecondary)
-        }
-        .multilineTextAlignment(.leading)
-    }
-
-    private var icon: String {
-        switch entry.level {
-        case .info:     return "ℹ️"
-        case .success:  return "✅"
-        case .warning:  return "⚠️"
-        case .error:    return "❌"
-        case .pipeline: return "🔍"
-        }
-    }
-
-    private var color: Color {
-        switch entry.level {
-        case .info:     return .primary
-        case .success:  return .green
-        case .warning:  return .orange
-        case .error:    return .red
-        case .pipeline: return .secondary
-        }
     }
 }
