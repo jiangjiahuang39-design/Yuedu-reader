@@ -97,4 +97,9 @@ extension SourceScriptHost where Resident == ModernParserBridge {
     func setDebugObserver(_ observer: sending ((RuleDebugEvent) -> Void)?) {
         resident.debugObserver = observer
     }
+
+    /// Captures HTTP request/response snapshots for the rule-debug view's network tab.
+    func setNetworkObserver(_ observer: sending (@Sendable (DebugNetworkTrace) -> Void)?) {
+        resident.networkObserver = observer
+    }
 }
