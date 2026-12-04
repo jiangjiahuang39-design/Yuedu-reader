@@ -70,15 +70,30 @@ extension View {
     /// hangs off the source's own card (`bookSourceDeleteConfirmation`), so on iOS 26+ its
     /// popover points at the card the long press was on, not the middle of the page.
     func bookSourceActionSheets(sheet: Binding<BookSourceActionSheet?>) -> some View {
-        self
-            .sheet(item: sheet) { action in
+        let editBinding = Binding<BookSource?>(
+            get: {
+                if case .edit(let source) = sheet.wrappedValue { return source }
+                return nil
+            },
+            set: { if $0 == nil { sheet.wrappedValue = nil } }
+        )
+        let otherBinding = Binding<BookSourceActionSheet?>(
+            get: {
+                if case .edit = sheet.wrappedValue { return nil }
+                return sheet.wrappedValue
+            },
+            set: { sheet.wrappedValue = $0 }
+        )
+        return self
+            .fullScreenCover(item: editBinding) { source in
+                BookSourceEditView(source: source) { updated in
+                    BookSourceStore.shared.update(updated)
+                }
+            }
+            .sheet(item: otherBinding) { action in
                 switch action {
-                case .edit(let source):
-                    AdaptiveSheetContainer(maxWidth: DSLayout.readableExpandedWidth) {
-                        BookSourceEditView(source: source) { updated in
-                            BookSourceStore.shared.update(updated)
-                        }
-                    }
+                case .edit:
+                    EmptyView()
                 case .login(let source):
                     BookSourceLoginSheet(source: source) { sheet.wrappedValue = nil }
                 case .variable(let source):
