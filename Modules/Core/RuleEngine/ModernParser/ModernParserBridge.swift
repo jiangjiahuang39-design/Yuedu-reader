@@ -754,6 +754,25 @@ class ModernParserBridge {
                 timedOut: timedOut,
                 body: result
             )
+            if let networkObserver = self?.networkObserver {
+                let reqBody: String
+                if let httpBody = request.httpBody, !httpBody.isEmpty {
+                    reqBody = String(data: httpBody, encoding: .utf8) ?? "<binary \(httpBody.count) bytes>"
+                } else {
+                    reqBody = ""
+                }
+                networkObserver(DebugNetworkTrace(
+                    timestamp: Date(),
+                    stageLabel: "",
+                    method: request.httpMethod ?? "GET",
+                    url: responseResult?.finalURL.absoluteString ?? request.url?.absoluteString ?? "",
+                    requestHeaders: request.allHTTPHeaderFields ?? [:],
+                    requestBody: reqBody,
+                    statusCode: statusCode,
+                    responseHeaders: responseResult?.headers ?? [:],
+                    responseBody: result ?? ""
+                ))
+            }
             // Every `java.*` request takes this path — a plain `java.ajax(url)` (书山聚合 fetches
             // chapter *content* here) and the AnalyzeUrl handler's `url,{…}` requests — and the
             // transport error used to be discarded outright, so a failed chapter left no trace
@@ -3214,6 +3233,7 @@ class ModernParserBridge {
             }
             networkObserver(DebugNetworkTrace(
                 timestamp: Date(),
+                stageLabel: "",
                 method: request.httpMethod ?? "GET",
                 url: request.url?.absoluteString ?? analyzeUrl.url,
                 requestHeaders: request.allHTTPHeaderFields ?? [:],
