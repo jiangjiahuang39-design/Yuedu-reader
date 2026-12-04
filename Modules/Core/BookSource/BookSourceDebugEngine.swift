@@ -70,7 +70,7 @@ struct DebugProcessStep: Identifiable {
 
     var formattedText: String {
         let time = timestamp.formatted(.verbatim(
-            "\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction(.fractional(3)))",
+            "\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction: .fractional(3))",
             timeZone: .current,
             calendar: .current
         ))
