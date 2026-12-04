@@ -130,7 +130,7 @@ struct BookSourceEditView: View {
             .sheet(isPresented: $showDebugger) {
                 BookSourceDebugView()
             }
-            .sheet(isPresented: $showRuleDebugger) {
+            .fullScreenCover(isPresented: $showRuleDebugger) {
                 BookSourceRuleDebugView(source: source)
             }
             .sheet(isPresented: $showVariables) {
