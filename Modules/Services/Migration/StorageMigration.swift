@@ -18,6 +18,7 @@ import Foundation
 /// leaves every file intact at one location or the other — never truncated.
 enum StorageMigration {
     private static let completedKey = "yd_app_storage_migration_v1_completed"
+    private static let coverRepairCompletedKey = "yd_app_repair_misplaced_covers_v1_completed"
 
     static func runIfNeeded(
         userDefaults: UserDefaults = .standard,
@@ -26,9 +27,12 @@ enum StorageMigration {
         let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
         if userDefaults.bool(forKey: completedKey) {
             // Covers imported by the first build after the migration were briefly
-            // written back to Documents. Repair those records even though the
-            // one-time directory migration itself is already complete.
-            repairMisplacedCovers(documents: documents, fileManager: fileManager)
+            // written back to Documents. Run this repair only once instead of
+            // decoding books_meta.json on every cold launch.
+            if !userDefaults.bool(forKey: coverRepairCompletedKey) {
+                repairMisplacedCovers(documents: documents, fileManager: fileManager)
+                userDefaults.set(true, forKey: coverRepairCompletedKey)
+            }
             return
         }
 
