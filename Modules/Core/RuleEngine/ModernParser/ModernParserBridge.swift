@@ -108,6 +108,7 @@ class ModernParserBridge {
     /// observer attached, emitting pipeline events for diff-driven debugging against
     /// Legado's Android logs.  Set by `BookSourceDebugEngine`.
     var debugObserver: ((RuleDebugEvent) -> Void)?
+    var networkObserver: (@Sendable (DebugNetworkTrace) -> Void)?
 
     // MARK: - Init
 
@@ -3197,6 +3198,31 @@ class ModernParserBridge {
             statusCode: (response as? HTTPURLResponse)?.statusCode ?? -1,
             htmlBody: body
         )
+        if let networkObserver {
+            let httpResponse = response as? HTTPURLResponse
+            var respHeaders: [String: String] = [:]
+            if let fields = httpResponse?.allHeaderFields {
+                for (k, v) in fields {
+                    respHeaders[String(describing: k)] = String(describing: v)
+                }
+            }
+            let reqBody: String
+            if let httpBody = request.httpBody, !httpBody.isEmpty {
+                reqBody = String(data: httpBody, encoding: .utf8) ?? "<binary \(httpBody.count) bytes>"
+            } else {
+                reqBody = ""
+            }
+            networkObserver(DebugNetworkTrace(
+                timestamp: Date(),
+                method: request.httpMethod ?? "GET",
+                url: request.url?.absoluteString ?? analyzeUrl.url,
+                requestHeaders: request.allHTTPHeaderFields ?? [:],
+                requestBody: reqBody,
+                statusCode: httpResponse?.statusCode,
+                responseHeaders: respHeaders,
+                responseBody: body
+            ))
+        }
 
         return (body, finalUrl)
     }
