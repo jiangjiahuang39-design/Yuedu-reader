@@ -442,7 +442,11 @@ struct BookSourceRuleDebugView: View {
     private var resultTabView: some View {
         let snap = activeSnapshot
         let hasContent = !(snap.contentText ?? "").isEmpty
-        if snap.books.isEmpty && snap.bookInfo == nil && snap.chapters.isEmpty && !hasContent {
+        if selectedTab == .content,
+           let media = nonTextSourceNotice,
+           (!snap.badges.isEmpty || hasContent) {
+            nonTextMediaNoticeCard(media: media, badges: snap.badges, content: snap.contentText)
+        } else if snap.books.isEmpty && snap.bookInfo == nil && snap.chapters.isEmpty && !hasContent {
             if let err = snap.errorMessage {
                 VStack(spacing: 10) {
                     Image(systemName: "xmark.octagon.fill")
@@ -455,10 +459,10 @@ struct BookSourceRuleDebugView: View {
                         .padding(.horizontal, 24)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if (selectedTab == .content || selectedTab == .fullPipeline),
+            } else if selectedTab == .fullPipeline,
                       !snap.badges.isEmpty,
                       let media = nonTextSourceNotice {
-                nonTextMediaNoticeCard(media: media, badges: snap.badges)
+                nonTextMediaNoticeCard(media: media, badges: snap.badges, content: snap.contentText)
             } else {
                 emptyPlaceholder(icon: "doc.text.magnifyingglass", text: localized("點擊「執行」查看解析結果"))
             }
@@ -1198,10 +1202,36 @@ struct BookSourceRuleDebugView: View {
         }
     }
 
-    private func nonTextMediaNoticeCard(media: NonTextSourceNotice, badges: [DebugStageBadge]) -> some View {
-        ScrollView {
+    private func nonTextMediaSubtitle(content: String?) -> String {
+        guard let content, !content.isEmpty else {
+            return localized("無純文字正文可預覽")
+        }
+        switch currentSource.bookSourceType {
+        case 1:
+            return localized("已解析到音頻流地址（\(content.count) 字符）")
+        case 2:
+            let imgCount = content.components(separatedBy: "<img").count - 1
+            if imgCount > 0 {
+                return localized("已解析到漫畫圖片（約 \(imgCount) 張）")
+            }
+            let lineCount = content.split(separator: "\n").count
+            return localized("已解析到漫畫圖片地址（約 \(max(1, lineCount)) 項）")
+        case 3:
+            return localized("已解析到文件資源地址（\(content.count) 字符）")
+        case 4:
+            return localized("已解析到流媒體地址（\(content.count) 字符）")
+        default:
+            return localized("已解析到媒體內容")
+        }
+    }
+
+    private func nonTextMediaNoticeCard(media: NonTextSourceNotice, badges: [DebugStageBadge], content: String?) -> some View {
+        let trimmed = (content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                stageBadgesRow(badges)
+                if !badges.isEmpty {
+                    stageBadgesRow(badges)
+                }
 
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
@@ -1214,18 +1244,34 @@ struct BookSourceRuleDebugView: View {
                             Text(media.title)
                                 .font(DSFont.subheadline.weight(.semibold))
                                 .foregroundStyle(DSColor.textPrimary)
-                            Text(localized("無純文字正文可預覽"))
+                            Text(nonTextMediaSubtitle(content: trimmed))
                                 .font(DSFont.caption)
                                 .foregroundStyle(DSColor.textSecondary)
                         }
                     }
 
-                    Text(media.hint)
-                        .font(DSFont.caption)
-                        .foregroundStyle(DSColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !trimmed.isEmpty {
+                        ScrollView {
+                            Text(String(trimmed.prefix(3000)))
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(DSColor.textPrimary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                        }
+                        .frame(minHeight: 72, maxHeight: 170)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(DSColor.background)
+                        )
+                    } else {
+                        Text(media.hint)
+                            .font(DSFont.caption)
+                            .foregroundStyle(DSColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Button {
                             resultTab = .process
                         } label: {
@@ -1237,10 +1283,26 @@ struct BookSourceRuleDebugView: View {
                         Button {
                             resultTab = .network
                         } label: {
-                            Label(localized("查看請求與響應"), systemImage: "network")
+                            Label(localized("請求與響應"), systemImage: "network")
                                 .font(DSFont.caption.weight(.medium))
                         }
                         .buttonStyle(.bordered)
+
+                        if !trimmed.isEmpty {
+                            Button(localized("複製")) {
+                                UIPasteboard.general.string = trimmed
+                                copiedMessage = localized("解析結果已複製到剪貼簿。")
+                                showCopiedAlert = true
+                            }
+                            .font(DSFont.caption.weight(.medium))
+                            .buttonStyle(.bordered)
+
+                            Button(localized("全螢幕")) {
+                                fullTextSheet = FullTextDetail(title: media.title, text: trimmed)
+                            }
+                            .font(DSFont.caption.weight(.medium))
+                            .buttonStyle(.bordered)
+                        }
                     }
                 }
                 .padding(16)
