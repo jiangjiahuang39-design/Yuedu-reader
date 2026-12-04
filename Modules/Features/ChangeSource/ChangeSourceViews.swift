@@ -418,11 +418,9 @@ private struct ChangeSourceEditorModifier: ViewModifier {
     @ObservedObject var search: ChangeSourceSearch
 
     func body(content: Content) -> some View {
-        content.sheet(item: $search.editingSource) { source in
-            AdaptiveSheetContainer(maxWidth: DSLayout.readableExpandedWidth) {
-                BookSourceEditView(source: source) { updated in
-                    search.saveEditedSource(updated)
-                }
+        content.fullScreenCover(item: $search.editingSource) { source in
+            BookSourceEditView(source: source) { updated in
+                search.saveEditedSource(updated)
             }
         }
     }
