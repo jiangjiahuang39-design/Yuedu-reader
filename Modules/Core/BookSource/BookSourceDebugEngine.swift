@@ -50,6 +50,7 @@ extension DebugLogEntry {
 struct DebugNetworkTrace: Sendable, Identifiable {
     let id = UUID()
     let timestamp: Date
+    var stageLabel: String
     let method: String
     let url: String
     let requestHeaders: [String: String]
@@ -110,7 +111,7 @@ struct DebugStageSnapshot {
     var logs: [DebugLogEntry] = []
     var badges: [DebugStageBadge] = []
     var totalDurationSeconds: TimeInterval? = nil
-    var processSteps: [DebugProcessStep] = []
+    var itemProcessSteps: [Int: [DebugProcessStep]] = [:]
     var networkTraces: [DebugNetworkTrace] = []
     var books: [OnlineBook] = []
     var bookInfo: OnlineBook? = nil
@@ -118,6 +119,13 @@ struct DebugStageSnapshot {
     var contentText: String? = nil
     var totalCount: Int? = nil
     var errorMessage: String? = nil
+
+    func processSteps(forItemIndex index: Int) -> [DebugProcessStep] {
+        if let specific = itemProcessSteps[index], !specific.isEmpty {
+            return specific
+        }
+        return itemProcessSteps[0] ?? itemProcessSteps[-1] ?? []
+    }
 }
 
 // MARK: - Engine
@@ -136,6 +144,7 @@ final class BookSourceDebugEngine: ObservableObject {
     private var host: SourceScriptHost<ModernParserBridge>
     private let requestSession: URLSession
     private var activeStage: DebugStageKey = .search
+    private let stageLabelBox = NetworkStageLabelBox()
 
     init(source: BookSource, requestSession: URLSession = LegadoJSBridge.requestSession) {
         self.source = source
@@ -189,7 +198,8 @@ final class BookSourceDebugEngine: ObservableObject {
             return
         }
         resetStage(.search)
-        await observing(stage: "搜索", key: .search, singleItemOnly: true) {
+        stageLabelBox.set("搜索請求")
+        await observing(stage: "搜索", key: .search, isListStage: true) {
             appendLog(.info, step: "搜索", summary: "關鍵字: \(keyword)，頁碼: \(page)")
             appendLog(.info, step: "搜索 URL", summary: source.searchUrl)
 
@@ -236,7 +246,8 @@ final class BookSourceDebugEngine: ObservableObject {
             return
         }
         resetStage(.explore)
-        await observing(stage: "發現", key: .explore, singleItemOnly: true) {
+        stageLabelBox.set("發現請求")
+        await observing(stage: "發現", key: .explore, isListStage: true) {
             let label = title.isEmpty ? trimmed : "\(title) (\(trimmed))"
             appendLog(.info, step: "發現", summary: "入口: \(label)，頁碼: \(page)")
 
@@ -281,7 +292,8 @@ final class BookSourceDebugEngine: ObservableObject {
             appendLog(.warning, step: "詳情", summary: "URL 不能為空"); return
         }
         resetStage(.detail)
-        await observing(stage: "詳情", key: .detail, singleItemOnly: false) {
+        stageLabelBox.set("詳情請求")
+        await observing(stage: "詳情", key: .detail, isListStage: false) {
             appendLog(.info, step: "詳情", summary: "URL: \(url)")
 
             let t0 = Date()
@@ -321,7 +333,8 @@ final class BookSourceDebugEngine: ObservableObject {
             appendLog(.warning, step: "目錄", summary: "URL 不能為空"); return
         }
         resetStage(.toc)
-        await observing(stage: "目錄", key: .toc, singleItemOnly: true) {
+        stageLabelBox.set("目錄請求")
+        await observing(stage: "目錄", key: .toc, isListStage: true) {
             appendLog(.info, step: "目錄", summary: "URL: \(url)")
 
             let t0 = Date()
@@ -361,7 +374,8 @@ final class BookSourceDebugEngine: ObservableObject {
             appendLog(.warning, step: "正文", summary: "URL 不能為空"); return
         }
         resetStage(.content)
-        await observing(stage: "正文", key: .content, singleItemOnly: false) {
+        stageLabelBox.set("正文請求")
+        await observing(stage: "正文", key: .content, isListStage: false) {
             appendLog(.info, step: "正文", summary: "URL: \(url)")
 
             let t0 = Date()
@@ -403,7 +417,8 @@ final class BookSourceDebugEngine: ObservableObject {
             return
         }
         resetStage(.fullPipeline)
-        await observing(stage: "流程", key: .fullPipeline, singleItemOnly: true) {
+        stageLabelBox.set("搜索請求")
+        await observing(stage: "流程", key: .fullPipeline, isListStage: true) {
             let t0 = Date()
             var badges: [DebugStageBadge] = []
             appendLog(.info, step: "搜索", summary: "關鍵字: \(keyword)，頁碼: 1")
@@ -423,6 +438,7 @@ final class BookSourceDebugEngine: ObservableObject {
                 let book = books[0]
                 appendLog(.pipeline, step: "流程", summary: "→ 詳情頁: \(book.bookUrl)")
 
+                stageLabelBox.set("詳情請求")
                 let tDetail = Date()
                 let info = try await host.getBookInfo(url: book.bookUrl)
                 let detailElapsed = String(format: "%.2fs", Date().timeIntervalSince(tDetail))
@@ -436,6 +452,7 @@ final class BookSourceDebugEngine: ObservableObject {
                 appendLog(.success, step: "書籍詳情", summary: "《\(info.name)》 \(info.author)")
                 appendLog(.pipeline, step: "流程", summary: "→ 目錄頁: \(info.tocUrl)")
 
+                stageLabelBox.set("目錄請求")
                 let tToc = Date()
                 let chapters = try await host.getChapterList(url: info.tocUrl)
                 let tocElapsed = String(format: "%.2fs", Date().timeIntervalSince(tToc))
@@ -455,6 +472,7 @@ final class BookSourceDebugEngine: ObservableObject {
                 let first = chapters[0]
                 appendLog(.pipeline, step: "流程", summary: "→ 正文: \(first.title)")
 
+                stageLabelBox.set("正文請求")
                 let tContent = Date()
                 let content = try await host.getContent(url: first.url)
                 let contentElapsed = String(format: "%.2fs", Date().timeIntervalSince(tContent))
@@ -531,9 +549,10 @@ final class BookSourceDebugEngine: ObservableObject {
         snapshots[stage] = snap
     }
 
-    private func observing(stage: String, key: DebugStageKey, singleItemOnly: Bool, _ body: () async -> Void) async {
+    private func observing(stage: String, key: DebugStageKey, isListStage: Bool, _ body: () async -> Void) async {
         isRunning = true
-        let tracker = SingleItemProcessTracker(stage: stage, singleItemOnly: singleItemOnly)
+        let tracker = SingleItemProcessTracker(isListStage: isListStage)
+        let labelBox = stageLabelBox
         await host.setDebugObserver { [weak self] event in
             let processed = tracker.consume(event)
             let legacyEntry = Self.debugEntry(for: event, stage: stage)
@@ -547,16 +566,22 @@ final class BookSourceDebugEngine: ObservableObject {
                     }
                 }
                 if let step = processed.step {
-                    snap.processSteps.append(step)
+                    var list = snap.itemProcessSteps[processed.itemIndex] ?? []
+                    list.append(step)
+                    snap.itemProcessSteps[processed.itemIndex] = list
                 }
                 self.snapshots[key] = snap
             }
         }
         await host.setNetworkObserver { [weak self] trace in
+            var tagged = trace
+            if tagged.stageLabel.isEmpty {
+                tagged.stageLabel = labelBox.get()
+            }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 var snap = self.snapshots[key] ?? DebugStageSnapshot()
-                snap.networkTraces.append(trace)
+                snap.networkTraces.append(tagged)
                 self.snapshots[key] = snap
             }
         }
@@ -642,92 +667,111 @@ final class BookSourceDebugEngine: ObservableObject {
     }
 }
 
-/// Filters per-item `RuleDebugEvent`s so multi-item stages (search/explore/TOC) only record
-/// the list split + the 1st item's field extraction trace in `⎡ / ⎣` format.
-private final class SingleItemProcessTracker: @unchecked Sendable {
-    private let stage: String
-    private let singleItemOnly: Bool
+private final class NetworkStageLabelBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var sawListSplit = false
-    private var itemContentCount = 0
-    private var lastRule: String = ""
+    private var label: String = "請求"
 
-    init(stage: String, singleItemOnly: Bool) {
-        self.stage = stage
-        self.singleItemOnly = singleItemOnly
+    func set(_ newValue: String) {
+        lock.lock()
+        label = newValue
+        lock.unlock()
     }
 
-    func consume(_ event: RuleDebugEvent) -> (step: DebugProcessStep?, skipLegacy: Bool) {
+    func get() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return label
+    }
+}
+
+private final class SingleItemProcessTracker: @unchecked Sendable {
+    private let isListStage: Bool
+    private let lock = NSLock()
+    private var sawFullPageContent = false
+    private var sawListSplit = false
+    private var currentItemIndex = -1
+    private var lastRule: String = ""
+
+    init(isListStage: Bool) {
+        self.isListStage = isListStage
+    }
+
+    func consume(_ event: RuleDebugEvent) -> (itemIndex: Int, step: DebugProcessStep?, skipLegacy: Bool) {
         lock.lock()
         defer { lock.unlock() }
 
-        if singleItemOnly && sawListSplit {
-            if case .contentSet = event {
-                itemContentCount += 1
-            }
-            if itemContentCount >= 2 {
-                return (nil, true)
-            }
-        }
+        let skipLegacy = (isListStage && sawListSplit && currentItemIndex >= 1)
 
         switch event {
         case .contentSet(let type, let length, let preview, _):
-            let title = sawListSplit ? "第 1 項原始切片（\(type)，\(length) 字符）" : "執行分割／載入原始數據（\(type)，\(length) 字符）"
-            return (DebugProcessStep(
-                timestamp: Date(),
-                title: title,
-                rule: "",
-                result: String(preview.prefix(300)),
-                isError: false,
-                isWarning: false
-            ), false)
+            if !sawFullPageContent {
+                sawFullPageContent = true
+                return (-1, nil, skipLegacy)
+            }
+            if isListStage && sawListSplit {
+                currentItemIndex += 1
+                guard currentItemIndex < 10 else {
+                    return (currentItemIndex, nil, true)
+                }
+                return (currentItemIndex, DebugProcessStep(
+                    timestamp: Date(),
+                    title: "執行書源列表規則（\(type)，\(length) 字符）",
+                    rule: "",
+                    result: String(preview.prefix(300)),
+                    isError: false,
+                    isWarning: false
+                ), skipLegacy)
+            }
+            return (max(0, currentItemIndex), nil, skipLegacy)
 
         case .rulesParsed(let ruleStr, _):
             lastRule = ruleStr
-            return (nil, false)
+            return (max(0, currentItemIndex), nil, skipLegacy)
 
         case .beforeExtract(_, let mode, let qualifiedRule, _):
             lastRule = "[\(mode)] \(qualifiedRule)"
-            return (nil, false)
-
-        case .afterExtractList(_, _, _):
-            return (nil, false)
+            return (max(0, currentItemIndex), nil, skipLegacy)
 
         case .finalResultList(let values, let ms):
             sawListSplit = true
-            let suffix = singleItemOnly ? "（以下僅展示第 1 項解析過程）" : ""
-            return (DebugProcessStep(
+            let idx = max(0, currentItemIndex)
+            guard idx < 10 else { return (idx, nil, true) }
+            return (idx, DebugProcessStep(
                 timestamp: Date(),
-                title: String(format: "執行分割規則 (%.1fms)", ms),
+                title: String(format: "執行列表分割規則 (%.1fms)", ms),
                 rule: lastRule,
-                result: "共 \(values.count) 項\(suffix)",
+                result: "共 \(values.count) 項",
                 isError: false,
                 isWarning: values.isEmpty
-            ), false)
+            ), skipLegacy)
 
         case .finalResult(let value, let ms):
+            let idx = max(0, currentItemIndex)
+            guard idx < 10 else { return (idx, nil, true) }
             let display = value.isEmpty ? "（空）" : value
-            return (DebugProcessStep(
+            return (idx, DebugProcessStep(
                 timestamp: Date(),
-                title: String(format: "執行規則 (%.1fms)", ms),
+                title: String(format: "解析規則 (%.1fms)", ms),
                 rule: lastRule,
                 result: display,
                 isError: false,
                 isWarning: value.isEmpty
-            ), false)
+            ), skipLegacy)
 
         case .extractionError(_, let mode, _, let error):
-            return (DebugProcessStep(
+            let idx = max(0, currentItemIndex)
+            guard idx < 10 else { return (idx, nil, true) }
+            return (idx, DebugProcessStep(
                 timestamp: Date(),
-                title: "提取錯誤",
+                title: "解析錯誤",
                 rule: lastRule.isEmpty ? "[\(mode)]" : lastRule,
                 result: error,
                 isError: true,
                 isWarning: false
-            ), false)
+            ), skipLegacy)
 
         default:
-            return (nil, false)
+            return (max(0, currentItemIndex), nil, skipLegacy)
         }
     }
 }
