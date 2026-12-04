@@ -354,11 +354,9 @@ private struct BookSourceAddFlowPresentations: ViewModifier {
                     )
                 }
             }
-            .sheet(isPresented: $flow.showsEditor) {
-                AdaptiveSheetContainer(maxWidth: DSLayout.readableExpandedWidth) {
-                    BookSourceEditView(source: BookSource()) { source in
-                        flow.store.add(source)
-                    }
+            .fullScreenCover(isPresented: $flow.showsEditor) {
+                BookSourceEditView(source: BookSource()) { source in
+                    flow.store.add(source)
                 }
             }
             .sheet(isPresented: $flow.showsImport, onDismiss: flow.afterImportSheetDismissal) {
