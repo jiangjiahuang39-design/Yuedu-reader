@@ -1990,11 +1990,46 @@ struct EmptyLibraryView: View {
 // MARK: - Book Row (Apple Books Style)
 @MainActor
 private enum LocalBookChapterSummaryCache {
-    struct Summary {
+    struct Summary: Codable, Equatable {
         let count: Int
         let latestTitle: String?
     }
+
+    private static let defaultsKey = "yd_local_book_chapter_summary_cache_v1"
+    private static var didLoad = false
     static var entries: [UUID: Summary] = [:]
+
+    static func cached(for bookID: UUID) -> Summary? {
+        loadIfNeeded()
+        return entries[bookID]
+    }
+
+    static func store(_ summary: Summary, for bookID: UUID) {
+        loadIfNeeded()
+        guard entries[bookID] != summary else { return }
+        entries[bookID] = summary
+        let raw = Dictionary(uniqueKeysWithValues: entries.map { ($0.key.uuidString, $0.value) })
+        if let data = try? JSONEncoder().encode(raw) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    private static func loadIfNeeded() {
+        guard !didLoad else { return }
+        didLoad = true
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let raw = try? JSONDecoder().decode([String: Summary].self, from: data) else {
+            return
+        }
+        var loaded: [UUID: Summary] = [:]
+        loaded.reserveCapacity(raw.count)
+        for (key, value) in raw {
+            if let id = UUID(uuidString: key) {
+                loaded[id] = value
+            }
+        }
+        entries = loaded
+    }
 }
 
 struct BookRow: View {
@@ -2030,8 +2065,10 @@ struct BookRow: View {
                 guard !book.isOnline,
                       book.latestChapterDisplayTitle == nil,
                       book.remoteSource == nil else { return }
-                if let cached = LocalBookChapterSummaryCache.entries[book.id] {
-                    localChapterSummary = cached
+                if let cached = LocalBookChapterSummaryCache.cached(for: book.id) {
+                    if localChapterSummary != cached {
+                        localChapterSummary = cached
+                    }
                     return
                 }
                 guard let chapters = try? await WorkTableOfContents.chapters(
@@ -2049,7 +2086,7 @@ struct BookRow: View {
                     count: chapters.count,
                     latestTitle: (title?.isEmpty == false) ? title : nil
                 )
-                LocalBookChapterSummaryCache.entries[book.id] = summary
+                LocalBookChapterSummaryCache.store(summary, for: book.id)
                 localChapterSummary = summary
             }
     }
@@ -2217,10 +2254,11 @@ struct BookRow: View {
         if let latest = book.latestChapterDisplayTitle {
             return localized("最新") + " · " + latest
         }
-        if let latest = localChapterSummary?.latestTitle, !latest.isEmpty {
+        let summary = localChapterSummary ?? LocalBookChapterSummaryCache.cached(for: book.id)
+        if let latest = summary?.latestTitle, !latest.isEmpty {
             return localized("最新") + " · " + latest
         }
-        let count = localChapterSummary?.count ?? book.totalChapterNum
+        let count = summary?.count ?? book.totalChapterNum
         if let count, count > 0 {
             return "共 \(count) 章"
         }
