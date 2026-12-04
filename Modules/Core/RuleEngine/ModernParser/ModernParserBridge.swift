@@ -639,10 +639,30 @@ class ModernParserBridge {
             )
             let fetch = { [request] () -> PreparedSourceRequest.Response? in
                 if let webView {
-                    return Self.webViewResponse(
+                    let resp = Self.webViewResponse(
                         for: request, js: webView.js, delayMs: webView.delayMs,
                         charset: charset, transport: send, sourceName: sourceName
                     )
+                    if let networkObserver = self.networkObserver {
+                        let reqBody: String
+                        if let httpBody = request.httpBody, !httpBody.isEmpty {
+                            reqBody = String(data: httpBody, encoding: .utf8) ?? "<binary \(httpBody.count) bytes>"
+                        } else {
+                            reqBody = ""
+                        }
+                        networkObserver(DebugNetworkTrace(
+                            timestamp: Date(),
+                            stageLabel: "",
+                            method: "WebView (\(request.httpMethod ?? "GET"))",
+                            url: resp.url ?? request.url?.absoluteString ?? "",
+                            requestHeaders: request.allHTTPHeaderFields ?? [:],
+                            requestBody: reqBody,
+                            statusCode: nil,
+                            responseHeaders: [:],
+                            responseBody: resp.body ?? ""
+                        ))
+                    }
+                    return resp
                 }
                 let result = send(request, charset) ?? .bodyOnly(request: request, body: "")
                 self.recordJSNetwork(
@@ -2978,6 +2998,25 @@ class ModernParserBridge {
             applyLoginCheck(
                 to: LegadoStrResponse(url: page.url ?? pageURL, body: page.body), java: analyzeUrl.scriptView
             )
+        }
+        if let networkObserver {
+            let reqBody: String
+            if let httpBody = request.httpBody, !httpBody.isEmpty {
+                reqBody = String(data: httpBody, encoding: .utf8) ?? "<binary \(httpBody.count) bytes>"
+            } else {
+                reqBody = ""
+            }
+            networkObserver(DebugNetworkTrace(
+                timestamp: Date(),
+                stageLabel: "",
+                method: "WebView (\(request.httpMethod ?? "GET"))",
+                url: checked.url(),
+                requestHeaders: request.allHTTPHeaderFields ?? [:],
+                requestBody: reqBody,
+                statusCode: nil,
+                responseHeaders: [:],
+                responseBody: checked.body()
+            ))
         }
         return (checked.body(), checked.url())
     }
