@@ -267,7 +267,9 @@ private struct ReaderPreparingSurface: View {
     let error: String?
     var onRetry: () -> Void
     var onClose: () -> Void
+    @Environment(\.readerNavigator) private var readerNavigator
     @State private var showsChrome = false
+    @State private var hasSettledOpeningTransition = false
 
     /// A failure page has its own way out, so a tap raises nothing over it, as in the reader.
     private var chromeIsShown: Bool { showsChrome && error == nil }
@@ -312,8 +314,14 @@ private struct ReaderPreparingSurface: View {
             // Inside the stack, where the reader applies them too: that layer reaches the
             // hosting controller through the stack.
             .statusBarHidden(
-                ReaderOverlayPresentationPolicy.hidesStatusBar(showsReaderChrome: chromeIsShown, isEditing: false)
+                hasSettledOpeningTransition && ReaderOverlayPresentationPolicy.hidesStatusBar(showsReaderChrome: chromeIsShown, isEditing: false)
             )
+            .task {
+                _ = await readerNavigator?.awaitOpeningTransitionEnd()
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    hasSettledOpeningTransition = true
+                }
+            }
             .persistentSystemOverlays(
                 ReaderOverlayPresentationPolicy.hidesHomeIndicator(showsReaderChrome: chromeIsShown, isEditing: false)
                     ? .hidden : .automatic
