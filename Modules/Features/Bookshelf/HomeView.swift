@@ -136,6 +136,10 @@ private final class BookshelfReaderGeometryStore: ObservableObject {
             frames[page]?[bookID] = nil
         }
     }
+
+    func invalidateAll() {
+        frames.removeAll()
+    }
 }
 
 /// The last on-screen frame of a shelf cover, held by reference so recording it does not
@@ -209,6 +213,16 @@ private extension View {
             guard !frame.isEmpty else { return }
             box.frame = frame
             onChange?(frame)
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onAppear {
+                    let frame = proxy.frame(in: .global)
+                    guard !frame.isEmpty else { return }
+                    box.frame = frame
+                    onChange?(frame)
+                }
+            }
         }
         .environment(\.bookshelfDrawnCoverObserver, BookshelfCoverReport(box: box))
         .environment(\.coverImageObserver, BookshelfCoverReport(box: box))
@@ -1130,10 +1144,15 @@ struct HomeView: View {
     @ViewBuilder
     private func shelfContent(_ page: ShelfPage, isInView: Bool) -> some View {
         let listed = entries(onPage: page)
-        if isGridMode {
-            bookGrid(entries: listed, page: page, isInView: isInView)
-        } else {
-            bookList(entries: listed, page: page, isInView: isInView)
+        Group {
+            if isGridMode {
+                bookGrid(entries: listed, page: page, isInView: isInView)
+            } else {
+                bookList(entries: listed, page: page, isInView: isInView)
+            }
+        }
+        .onChange(of: isGridMode) { _, _ in
+            readerGeometryStore.invalidateAll()
         }
     }
 
