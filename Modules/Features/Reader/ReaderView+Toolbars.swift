@@ -15,6 +15,34 @@ extension ReaderView {
             .environment(\.colorScheme, readerColorScheme)
     }
 
+    var modernTopBar: some View {
+        ZStack {
+            HStack {
+                modernBackButton
+                    .frame(minWidth: DSLayout.minimumTapTarget, minHeight: DSLayout.minimumTapTarget, alignment: .leading)
+                Spacer(minLength: 0)
+                modernCoverButton
+                    .frame(minWidth: DSLayout.minimumTapTarget, minHeight: DSLayout.minimumTapTarget, alignment: .trailing)
+            }
+            modernTitleButton
+                .padding(.horizontal, DSLayout.minimumTapTarget + DSSpacing.sm)
+        }
+        .padding(.horizontal, DSSpacing.md)
+        .frame(height: 52)
+        .frame(maxWidth: .infinity)
+        .background {
+            modernPalette.bottomFill.opacity(0.94)
+                .ignoresSafeArea(edges: .top)
+        }
+        .shadow(
+            color: Color.black.opacity(readerTheme == .night ? 0.30 : 0.08),
+            radius: 8,
+            x: 0,
+            y: 3
+        )
+        .environment(\.colorScheme, readerColorScheme)
+    }
+
     /// The appearance the reading menu's glass is drawn in: the reader theme's, never the
     /// system's. The bottom bar, the navigation bar and the book card's popover each have to
     /// be told separately — the bar is UIKit's and the popover is a presentation of its own,
