@@ -160,6 +160,19 @@ final class ReaderNavigationCoordinator: ObservableObject {
         }
     }
 
+    func bindLeftEdgeDrawer(
+        isBlocked: @escaping () -> Bool,
+        onGesture: @escaping (ReaderNavigationTransitionDriver.LeftEdgeDrawerGesturePhase) -> Void
+    ) {
+        transitionDriver.isLeftEdgeDrawerBlocked = isBlocked
+        transitionDriver.onLeftEdgeDrawerGesture = onGesture
+    }
+
+    func unbindLeftEdgeDrawer() {
+        transitionDriver.onLeftEdgeDrawerGesture = nil
+        transitionDriver.isLeftEdgeDrawerBlocked = { false }
+    }
+
     // MARK: Open / close
 
     /// Record an open-book request. `source` carries the card geometry the
