@@ -638,7 +638,6 @@ private struct ReaderTitleCapsuleButtonBody: View {
             .padding(.horizontal, DSSpacing.lg)
             .frame(minHeight: DSLayout.minimumTapTarget)
             .contentShape(Capsule())
-            .titleCapsuleGlass()
         if let onLongPress {
             if #available(iOS 18.0, *) {
                 // One gesture with the long press first, so exactly one of the two can win.
