@@ -133,6 +133,48 @@ jobs:
           echo "Swift optimization: -Osize"
           echo "Swift compilation mode: wholemodule"
 
+
+          # 临时精简 iosMath 数学字体，仅保留默认 Latin Modern Math
+          IOSMATH_FONTS=$(find "$PACKAGE_CACHE/checkouts" \
+            -type d -path '*/iosMath/fonts' -print -quit)
+
+          if [ -z "$IOSMATH_FONTS" ]; then
+            echo "ERROR: iosMath fonts directory not found"
+            exit 1
+          fi
+
+          for FONT_FILE in latinmodern-math.otf latinmodern-math.plist; do
+            if [ ! -f "$IOSMATH_FONTS/$FONT_FILE" ]; then
+              echo "ERROR: Required font missing: $FONT_FILE"
+              exit 1
+            fi
+          done
+
+          FONT_BACKUP="$RUNNER_TEMP/iosMath-fonts-backup"
+          rm -rf "$FONT_BACKUP"
+          cp -R "$IOSMATH_FONTS" "$FONT_BACKUP"
+
+          restore_iosmath_fonts() {
+            echo "Restoring original iosMath fonts..."
+            rm -rf "$IOSMATH_FONTS"
+            cp -R "$FONT_BACKUP" "$IOSMATH_FONTS"
+            rm -rf "$FONT_BACKUP"
+          }
+
+          trap restore_iosmath_fonts EXIT
+
+          chmod u+w "$IOSMATH_FONTS"
+
+          find "$IOSMATH_FONTS" -maxdepth 1 -type f \
+            \( -name '*.otf' -o -name '*.plist' \) \
+            ! -name 'latinmodern-math.otf' \
+            ! -name 'latinmodern-math.plist' \
+            -delete
+
+          echo "===== Remaining iosMath font files ====="
+          ls -lh "$IOSMATH_FONTS"
+
+
           xcodebuild build \
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
