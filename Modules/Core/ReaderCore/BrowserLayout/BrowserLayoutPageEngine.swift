@@ -575,6 +575,10 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
 
     // MARK: - LayoutLifecycle
 
+    /// Spine index to preload during `start()` so the reader opens directly onto the
+    /// restored chapter instead of laying out spine 0 first.
+    var initialSpineIndex: Int = 0
+
     func start(renderSize: CGSize, bookId: String) async {
         self.renderSize = renderSize
         startBookID = bookId
@@ -583,7 +587,8 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         // its engine, and only a fallback asks the delegate to lay it out.
         await delegate.start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: false)
         delegateStarted = true
-        await preloadChapter(at: 0)
+        let targetSpine = (0..<resource.chapterCount).contains(initialSpineIndex) ? initialSpineIndex : 0
+        await preloadChapter(at: targetSpine)
         #if DEBUG
         // Diagnostics hook: `-warmup-chapters <N>` preloads chapters 0..<N at
         // launch so a run covers gallery/album chapters without manual page
