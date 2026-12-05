@@ -233,7 +233,7 @@ extension ReaderView {
             isCurrentPageBookmarked: isCurrentPageBookmarked,
             onPrevChapter: { jumpToChapter(currentChapterIndex - 1) },
             onNextChapter: { jumpToChapter(currentChapterIndex + 1) },
-            onOpenTOC: { showTOC = true },
+            onOpenTOC: { openTOCDrawer() },
             onOpenSettings: { showQuickThemePanel = true },
             onListen: { handleListeningAction() },
             onToggleDarkMode: { toggleReaderDarkMode() },
