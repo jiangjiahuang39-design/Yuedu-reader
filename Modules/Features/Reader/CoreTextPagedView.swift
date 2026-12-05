@@ -3065,14 +3065,21 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     progress: progress,
                     velocityY: gesture.velocity(in: view).y
                 )
+                let wasArmed = swipeUpExitArmed
                 swipeUpExitArmed = false
                 if shouldExit {
+                    if !wasArmed {
+                        swipeUpExitHaptic.impactOccurred()
+                    }
                     UIView.animate(withDuration: ReaderSwipeUpExitMotion.commitFadeDuration) {
                         self.swipeUpExitChipContainer?.alpha = 0
                     } completion: { _ in
                         self.swipeUpExitChipContainer?.isHidden = true
                     }
-                    onSwipeUpExit()
+                    let exitAction = onSwipeUpExit
+                    DispatchQueue.main.async {
+                        exitAction()
+                    }
                 } else {
                     UIView.animate(
                         withDuration: ReaderSwipeUpExitMotion.cancelSettleDuration,
