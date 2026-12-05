@@ -119,6 +119,7 @@ struct ReaderView: View {
     @State var readerTranslationSelection = ""
     @State var showReaderTranslation = false
     @State var showTOC = false
+    @State var tocDrawerDragOffset: CGFloat? = nil
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
     /// then, and for a book that is not online.
     @State var tocUncachedChapters: Set<Int>?
@@ -1862,6 +1863,171 @@ struct ReaderView: View {
         }
     }
 
+    private var tocDrawerTheme: ReaderTOCDrawerTheme {
+        ReaderTOCDrawerTheme(
+            background: modernPalette.bottomFill.opacity(0.96),
+            primaryText: modernPalette.bottomIcon,
+            secondaryText: modernPalette.bottomIcon.opacity(0.58),
+            accent: modernPalette.bottomAccent,
+            colorScheme: readerColorScheme
+        )
+    }
+
+    private func bindLeftEdgeTOCDrawer() {
+        readerNavigator?.bindLeftEdgeDrawer(
+            isBlocked: { [self] in
+                showTOC
+                    || tocDrawerDragOffset != nil
+                    || showSettings
+                    || showQuickThemePanel
+                    || showBookInfo
+                    || showTTSPanel
+                    || showAIAssistantPanel
+                    || showBookmarkList
+                    || showChangeSourceSheet
+            },
+            onGesture: { [self] phase in
+                let width = max(readerViewportSize.width, UIScreen.main.bounds.width)
+                let drawerWidth = min(width * 0.78, 360)
+                switch phase {
+                case .began:
+                    if showBars {
+                        setReaderChromeVisible(false)
+                    }
+                    tocDrawerDragOffset = 0
+                case .changed(let translationX):
+                    tocDrawerDragOffset = max(0, min(drawerWidth, translationX))
+                case .ended(let translationX, let velocityX):
+                    let shouldOpen = translationX > drawerWidth * 0.32 || velocityX > 380
+                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
+                        showTOC = shouldOpen
+                        tocDrawerDragOffset = nil
+                    }
+                case .cancelled:
+                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+                        showTOC = false
+                        tocDrawerDragOffset = nil
+                    }
+                }
+            }
+        )
+    }
+
+    func openTOCDrawer() {
+        withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88)) {
+            showTOC = true
+        }
+    }
+
+    private func closeTOCDrawer() {
+        withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+            showTOC = false
+            tocDrawerDragOffset = nil
+        }
+    }
+
+    private var tocDrawerOverlay: some View {
+        GeometryReader { proxy in
+            let drawerWidth = min(proxy.size.width * 0.78, 360)
+            let progress: CGFloat = {
+                if let drag = tocDrawerDragOffset {
+                    if showTOC {
+                        return max(0, min(1, 1 + drag / drawerWidth))
+                    } else {
+                        return max(0, min(1, drag / drawerWidth))
+                    }
+                }
+                return showTOC ? 1 : 0
+            }()
+            let xOffset = -drawerWidth * (1 - progress)
+
+            ZStack(alignment: .leading) {
+                Color.black
+                    .opacity(0.32 * progress)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        closeTOCDrawer()
+                    }
+
+                ReaderTOCView(
+                    chapters: chapters.map { chapter in
+                        var display = chapter
+                        display.title = chapter.title.converted(to: settings.textConversion)
+                        display.updateTime = chapter.updateTime?.converted(to: settings.textConversion)
+                        return display
+                    },
+                    bookTitle: book?.title ?? "",
+                    bookID: book?.id,
+                    currentPage: currentPage,
+                    totalPages: renderedPageCount,
+                    tocLayoutMode: .from(writingMode: bookDirection.principalMode),
+                    pageOffsets: tocPageOffsets,
+                    showsPageNumbers: book?.isOnline != true,
+                    currentIndex: currentChapterIndex,
+                    currentChapterID: currentTOCChapterID,
+                    uncachedChapterIndexes: tocUncachedChapterIndexes,
+                    drawerTheme: tocDrawerTheme,
+                    onCloseDrawer: { closeTOCDrawer() },
+                    onSelectChapter: { jumpToTOCEntry($0) },
+                    isPresented: $showTOC
+                )
+                .frame(width: drawerWidth)
+                .frame(maxHeight: .infinity)
+                .background {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 20,
+                        topTrailingRadius: 20,
+                        style: .continuous
+                    )
+                    .fill(tocDrawerTheme.background)
+                    .ignoresSafeArea()
+                    .shadow(
+                        color: Color.black.opacity(readerTheme == .night ? 0.36 : 0.14),
+                        radius: 14,
+                        x: 4,
+                        y: 0
+                    )
+                }
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 20,
+                        topTrailingRadius: 20,
+                        style: .continuous
+                    )
+                )
+                .offset(x: xOffset)
+                .gesture(
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { value in
+                            guard showTOC,
+                                  value.translation.width < 0,
+                                  abs(value.translation.width) > abs(value.translation.height)
+                            else { return }
+                            tocDrawerDragOffset = max(-drawerWidth, value.translation.width)
+                        }
+                        .onEnded { value in
+                            guard showTOC else { return }
+                            let dx = value.translation.width
+                            let predicted = value.predictedEndTranslation.width
+                            let shouldClose = dx < -drawerWidth * 0.28 || predicted < -drawerWidth * 0.5
+                            withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+                                if shouldClose {
+                                    showTOC = false
+                                }
+                                tocDrawerDragOffset = nil
+                            }
+                        }
+                )
+            }
+        }
+        .transition(.opacity)
+    }
+
     /// The loading spinner stays up either because there is genuinely nothing to
     /// show yet, or because the opening card animation started on that spinner
     /// and swapping the real page in now would land the whole first layout in
@@ -2253,6 +2419,11 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
+            if showTOC || tocDrawerDragOffset != nil {
+                tocDrawerOverlay
+                    .zIndex(60)
+            }
+
             if let toast = bookmarkToast {
                 // A banner at the top, just under the Dynamic Island: the status bar
                 // is hidden while reading, so that band is free. With the chrome up it
@@ -2432,6 +2603,7 @@ struct ReaderView: View {
             if volumeHandler.isEnabled { volumeHandler.startListening() }
             bindAutoRead()
             bindPageBarsProvider()
+            bindLeftEdgeTOCDrawer()
             ttsCoordinator.showsGlobalFloatingPlayer = true
             ttsCoordinator.narrationBookID = bookId
             // The narrator this reader took over at its creation is its own from here; the
@@ -2470,6 +2642,7 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
+            readerNavigator?.unbindLeftEdgeDrawer()
             ttsLog("[TTS][Reader] onDisappear cleanup only ttsPlaying=\(ttsCoordinator.isPlaying)")
             // No pagination cancel here. `onDisappear` also fires when the reader is
             // merely *covered* — a pushed page, a sheet, a full-screen cover — and the
@@ -2936,31 +3109,9 @@ struct ReaderView: View {
                 workDetailDestination(route)
             }
         }
-        .sheet(isPresented: $showTOC) {
-            AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
-                ReaderTOCView(
-                    chapters: chapters.map { chapter in
-                        var display = chapter
-                        display.title = chapter.title.converted(to: settings.textConversion)
-                        display.updateTime = chapter.updateTime?.converted(to: settings.textConversion)
-                        return display
-                    },
-                    bookTitle: book?.title ?? "",
-                    bookID: book?.id,
-                    currentPage: currentPage,
-                    totalPages: renderedPageCount,
-                    tocLayoutMode: .from(writingMode: bookDirection.principalMode),
-                    pageOffsets: tocPageOffsets,
-                    showsPageNumbers: book?.isOnline != true,
-                    currentIndex: currentChapterIndex,
-                    currentChapterID: currentTOCChapterID,
-                    uncachedChapterIndexes: tocUncachedChapterIndexes,
-                    onSelectChapter: { jumpToTOCEntry($0) },
-                    isPresented: $showTOC
-                )
-            }
-            // Each time 目錄 opens, and again if the list changed under it (a refresh landing).
-            .task(id: book?.onlineChapters?.count) { await scanTOCCacheMarks() }
+        .task(id: showTOC) {
+            guard showTOC else { return }
+            await scanTOCCacheMarks()
         }
         .sheet(isPresented: $showBookmarkList) {
             AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
