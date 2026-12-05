@@ -1880,7 +1880,6 @@ struct ReaderView: View {
                     || tocDrawerDragOffset != nil
                     || showSettings
                     || showQuickThemePanel
-                    || showBookInfo
                     || showTTSPanel
                     || showAIAssistantPanel
                     || showBookmarkList
