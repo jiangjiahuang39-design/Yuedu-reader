@@ -1,4 +1,5 @@
 import UIKit
+import YueduCoreText
 
 final class EPUBBookService: @unchecked Sendable {
     static let shared = EPUBBookService()
@@ -9,10 +10,57 @@ final class EPUBBookService: @unchecked Sendable {
         let fileSize: Int?
     }
 
+    @MainActor
+    final class WarmEngineEntry {
+        let bookIdentifier: String
+        let sessionID: ObjectIdentifier
+        let renderSize: CGSize
+        let settings: ReaderRenderSettings
+        let browserEngine: BrowserLayoutPageEngine
+        let coreTextEngine: CoreTextPageEngine
+        let scrollEngine: CoreTextScrollEngine
+        let chapterDocumentStore: ChapterDocumentStore
+        let epubBuilder: EPUBAttributedStringBuilder
+        let browserAdditions: BrowserChapterAdditions
+
+        init(
+            bookIdentifier: String,
+            sessionID: ObjectIdentifier,
+            renderSize: CGSize,
+            settings: ReaderRenderSettings,
+            browserEngine: BrowserLayoutPageEngine,
+            coreTextEngine: CoreTextPageEngine,
+            scrollEngine: CoreTextScrollEngine,
+            chapterDocumentStore: ChapterDocumentStore,
+            epubBuilder: EPUBAttributedStringBuilder,
+            browserAdditions: BrowserChapterAdditions
+        ) {
+            self.bookIdentifier = bookIdentifier
+            self.sessionID = sessionID
+            self.renderSize = renderSize
+            self.settings = settings
+            self.browserEngine = browserEngine
+            self.coreTextEngine = coreTextEngine
+            self.scrollEngine = scrollEngine
+            self.chapterDocumentStore = chapterDocumentStore
+            self.epubBuilder = epubBuilder
+            self.browserAdditions = browserAdditions
+        }
+    }
+
     @MainActor private var cachedSessions: [SessionCacheKey: PublicationSession] = [:]
     @MainActor private var cacheOrder: [SessionCacheKey] = []
     @MainActor private var cachedWritingModes: [ObjectIdentifier: BookWritingModes] = [:]
+    @MainActor private var cachedTOCChapters: [ObjectIdentifier: [BookChapter]] = [:]
+    @MainActor private var cachedStyleResolvers: [ObjectIdentifier: EPUBStyleResolver] = [:]
+    @MainActor private var cachedImageCaches: [ObjectIdentifier: NSCache<NSString, UIImage>] = [:]
+    @MainActor private var cachedCSSInputs: [ObjectIdentifier: (entries: [Int: CSSFrontendInput], order: [Int])] = [:]
+    @MainActor private var warmEngines: [WarmEngineEntry] = []
+
     private let maxCachedSessions = 6
+    private let maxCachedCSSInputsPerBook = 24
+    private let maxWarmEngines = 2
+    private var memoryWarningObserver: NSObjectProtocol?
 
     @MainActor
     func cachedModes(for session: PublicationSession) -> BookWritingModes? {
@@ -24,7 +72,112 @@ final class EPUBBookService: @unchecked Sendable {
         cachedWritingModes[ObjectIdentifier(session)] = modes
     }
 
-    private init() {}
+    @MainActor
+    func cachedTOCChapters(for session: PublicationSession) -> [BookChapter]? {
+        cachedTOCChapters[ObjectIdentifier(session)]
+    }
+
+    @MainActor
+    func storeTOCChapters(_ chapters: [BookChapter], for session: PublicationSession) {
+        cachedTOCChapters[ObjectIdentifier(session)] = chapters
+    }
+
+    @MainActor
+    func styleResolver(
+        for session: PublicationSession,
+        resourceProvider: any BookResourceProvider,
+        fontRegistrationService: any FontRegistrationServicing
+    ) -> EPUBStyleResolver {
+        let id = ObjectIdentifier(session)
+        if let existing = cachedStyleResolvers[id] {
+            return existing
+        }
+        let resolver = EPUBStyleResolver(
+            resourceProvider: resourceProvider,
+            fontRegistrationService: fontRegistrationService
+        )
+        cachedStyleResolvers[id] = resolver
+        return resolver
+    }
+
+    @MainActor
+    func imageCache(for session: PublicationSession) -> NSCache<NSString, UIImage> {
+        let id = ObjectIdentifier(session)
+        if let existing = cachedImageCaches[id] {
+            return existing
+        }
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 24 * 1024 * 1024
+        cachedImageCaches[id] = cache
+        return cache
+    }
+
+    @MainActor
+    func cachedCSSInput(for session: PublicationSession, spine: Int) -> CSSFrontendInput? {
+        cachedCSSInputs[ObjectIdentifier(session)]?.entries[spine]
+    }
+
+    @MainActor
+    func storeCSSInput(_ input: CSSFrontendInput, for session: PublicationSession, spine: Int) {
+        let id = ObjectIdentifier(session)
+        var bucket = cachedCSSInputs[id] ?? (entries: [:], order: [])
+        bucket.entries[spine] = input
+        bucket.order.removeAll { $0 == spine }
+        bucket.order.append(spine)
+        while bucket.order.count > maxCachedCSSInputsPerBook {
+            let evicted = bucket.order.removeFirst()
+            bucket.entries.removeValue(forKey: evicted)
+        }
+        cachedCSSInputs[id] = bucket
+    }
+
+    @MainActor
+    func warmEngine(
+        bookIdentifier: String,
+        session: PublicationSession,
+        renderSize: CGSize,
+        settings: ReaderRenderSettings
+    ) -> WarmEngineEntry? {
+        let sessionID = ObjectIdentifier(session)
+        guard let idx = warmEngines.firstIndex(where: {
+            $0.bookIdentifier == bookIdentifier
+                && $0.sessionID == sessionID
+                && $0.renderSize == renderSize
+                && $0.settings == settings
+        }) else {
+            return nil
+        }
+        let entry = warmEngines.remove(at: idx)
+        warmEngines.append(entry)
+        return entry
+    }
+
+    @MainActor
+    func storeWarmEngine(_ entry: WarmEngineEntry) {
+        warmEngines.removeAll {
+            $0.bookIdentifier == entry.bookIdentifier && $0.sessionID == entry.sessionID
+        }
+        warmEngines.append(entry)
+        while warmEngines.count > maxWarmEngines {
+            warmEngines.removeFirst()
+        }
+    }
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.warmEngines.removeAll()
+                self.cachedCSSInputs.removeAll()
+                self.cachedImageCaches.removeAll()
+            }
+        }
+    }
 
     func localURL(for book: ReadingBook, using store: BookStore) -> URL {
         store.localEPUBURL(for: book)
@@ -91,7 +244,15 @@ final class EPUBBookService: @unchecked Sendable {
         while cacheOrder.count > maxCachedSessions {
             let evicted = cacheOrder.removeFirst()
             if let oldSession = cachedSessions.removeValue(forKey: evicted) {
-                cachedWritingModes.removeValue(forKey: ObjectIdentifier(oldSession))
+                let id = ObjectIdentifier(oldSession)
+                cachedWritingModes.removeValue(forKey: id)
+                cachedTOCChapters.removeValue(forKey: id)
+                cachedImageCaches.removeValue(forKey: id)
+                cachedCSSInputs.removeValue(forKey: id)
+                if let resolver = cachedStyleResolvers.removeValue(forKey: id) {
+                    resolver.cleanupFontFiles()
+                }
+                warmEngines.removeAll { $0.sessionID == id }
             }
         }
     }
