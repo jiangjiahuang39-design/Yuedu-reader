@@ -802,12 +802,15 @@ struct HomeView: View {
                     }
                     #endif
                     .task {
-                        try? await Task.sleep(nanoseconds: 1_200_000_000)
-                        guard let topLocalEPUB = store.books
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        let localEPUBs = store.books
                             .filter({ !$0.isOnline && $0.remoteSource == nil && $0.resolvedPipelineKind == .epub })
                             .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
-                            .first else { return }
-                        await EPUBBookService.shared.prewarmLocalSessionIfNeeded(for: topLocalEPUB, using: store)
+                            .prefix(3)
+                        for book in localEPUBs {
+                            if Task.isCancelled { return }
+                            await EPUBBookService.shared.prewarmLocalSessionIfNeeded(for: book, using: store)
+                        }
                     }
             }
         }
