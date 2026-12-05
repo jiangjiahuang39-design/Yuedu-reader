@@ -11,7 +11,18 @@ final class EPUBBookService: @unchecked Sendable {
 
     @MainActor private var cachedSessions: [SessionCacheKey: PublicationSession] = [:]
     @MainActor private var cacheOrder: [SessionCacheKey] = []
+    @MainActor private var cachedWritingModes: [ObjectIdentifier: BookWritingModes] = [:]
     private let maxCachedSessions = 6
+
+    @MainActor
+    func cachedModes(for session: PublicationSession) -> BookWritingModes? {
+        cachedWritingModes[ObjectIdentifier(session)]
+    }
+
+    @MainActor
+    func storeModes(_ modes: BookWritingModes, for session: PublicationSession) {
+        cachedWritingModes[ObjectIdentifier(session)] = modes
+    }
 
     private init() {}
 
@@ -79,7 +90,9 @@ final class EPUBBookService: @unchecked Sendable {
         touchCacheKey(key)
         while cacheOrder.count > maxCachedSessions {
             let evicted = cacheOrder.removeFirst()
-            cachedSessions.removeValue(forKey: evicted)
+            if let oldSession = cachedSessions.removeValue(forKey: evicted) {
+                cachedWritingModes.removeValue(forKey: ObjectIdentifier(oldSession))
+            }
         }
     }
 }
