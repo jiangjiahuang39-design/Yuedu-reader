@@ -85,32 +85,39 @@ struct ReaderModernBottomControlBar: View {
     /// height — a full-screen bar was off screen after the first frame and the menu still
     /// vanished with a cut (feedback #81).
     var body: some View {
-        GlassGroup {
-            VStack(spacing: DSSpacing.sm) {
-                scrubberRow
-                    .frame(maxWidth: .infinity, minHeight: rowHeight)
-                    .floatingSurface(in: Capsule(), fill: palette.bottomFill)
-                toolRow(showsMore: false)
-                    .frame(maxWidth: .infinity, minHeight: rowHeight)
-                    .floatingSurface(in: Capsule(), fill: palette.bottomFill)
-                    // 更多 sits over the capsule, not in it. The system menu grows out of
-                    // the glass its button is drawn in, so a 更多 inside the capsule took
-                    // the whole capsule into the menu and grew it back from the menu on
-                    // close — wider than the scrubber for a few frames, then snapping
-                    // back (FB-225). Out here the menu grows out of 更多 alone.
-                    .overlay {
-                        toolRow(showsMore: true)
-                    }
-            }
+        VStack(spacing: 0) {
+            scrubberRow
+                .frame(maxWidth: .infinity, minHeight: rowHeight)
+            Rectangle()
+                .fill(palette.bottomIcon.opacity(0.08))
+                .frame(height: 0.5)
+                .padding(.horizontal, DSSpacing.md)
+            toolRow(showsMore: false)
+                .frame(maxWidth: .infinity, minHeight: rowHeight)
+                .overlay {
+                    toolRow(showsMore: true)
+                }
+        }
+        .frame(maxWidth: overlayContentMaxWidth)
+        .padding(.horizontal, DSSpacing.md)
+        .padding(.top, DSSpacing.xs)
+        .padding(.bottom, DSSpacing.xs)
+        .frame(maxWidth: .infinity)
+        .background {
+            palette.bottomFill.opacity(0.94)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(palette.bottomIcon.opacity(0.12))
+                .frame(height: 0.5)
         }
         .overlay(alignment: .top) {
             if chapterSliderDraft != nil {
                 scrubPreview
+                    .offset(y: -DSSpacing.sm)
             }
         }
-        .frame(maxWidth: overlayContentMaxWidth)
-        .padding(.horizontal, DSSpacing.lg)
-        .padding(.bottom, DSSpacing.xs)
         .animation(DSAnimation.fast, value: chapterSliderDraft == nil)
     }
 
