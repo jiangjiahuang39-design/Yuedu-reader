@@ -130,6 +130,8 @@ jobs:
           echo "Build suffix: $BUILD_SUFFIX"
           echo "Compilation condition: PERSONAL_BUILD"
           echo "Symbol stripping: non-global"
+          echo "Swift optimization: -Osize"
+          echo "Swift compilation mode: wholemodule"
 
           xcodebuild build \
             -project "$PROJECT_PATH" \
@@ -145,7 +147,8 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) PERSONAL_BUILD' \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO \
-            SWIFT_COMPILATION_MODE=incremental \
+            SWIFT_COMPILATION_MODE=wholemodule \
+            SWIFT_OPTIMIZATION_LEVEL=-Osize \
             DEPLOYMENT_POSTPROCESSING=YES \
             STRIP_INSTALLED_PRODUCT=YES \
             STRIP_STYLE=non-global \
