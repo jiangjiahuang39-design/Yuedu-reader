@@ -107,11 +107,12 @@ struct ReaderModernBottomControlBar: View {
             palette.bottomFill.opacity(0.94)
                 .ignoresSafeArea(edges: .bottom)
         }
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(palette.bottomIcon.opacity(0.12))
-                .frame(height: 0.5)
-        }
+        .shadow(
+            color: Color.black.opacity(readerTheme == .night ? 0.30 : 0.08),
+            radius: 8,
+            x: 0,
+            y: -3
+        )
         .overlay(alignment: .top) {
             if chapterSliderDraft != nil {
                 scrubPreview
