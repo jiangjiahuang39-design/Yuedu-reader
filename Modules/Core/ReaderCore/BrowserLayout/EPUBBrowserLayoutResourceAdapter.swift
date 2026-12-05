@@ -13,6 +13,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     private let session: PublicationSession
     private let resourceAdapter: ReadiumBookResourceAdapter
     private let styleResolver: EPUBStyleResolver
+    private let imageCache: NSCache<NSString, UIImage>
     private var cssInputCache: [Int: CSSFrontendInput] = [:]
 
     init(
@@ -20,11 +21,14 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         fontRegistrationService: any FontRegistrationServicing = CoreTextFontRegistrationService()
     ) {
         self.session = session
-        self.resourceAdapter = ReadiumBookResourceAdapter(session: session)
-        self.styleResolver = EPUBStyleResolver(
-            resourceProvider: resourceAdapter,
+        let adapter = ReadiumBookResourceAdapter(session: session)
+        self.resourceAdapter = adapter
+        self.styleResolver = EPUBBookService.shared.styleResolver(
+            for: session,
+            resourceProvider: adapter,
             fontRegistrationService: fontRegistrationService
         )
+        self.imageCache = EPUBBookService.shared.imageCache(for: session)
     }
 
     var chapterCount: Int { session.chapters.count }
@@ -85,11 +89,15 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     /// The chapter's input as ingestion last produced it, without reading the chapter again: `nil` until
     /// something has ingested it.
     func ingestedCSSFrontendInput(forChapter index: Int) -> CSSFrontendInput? {
-        cssInputCache[index]
+        cssInputCache[index] ?? EPUBBookService.shared.cachedCSSInput(for: session, spine: index)
     }
 
     func cssFrontendInput(forChapter index: Int, html: String) async -> CSSFrontendInput {
         if let cached = cssInputCache[index], cached.html == html { return cached }
+        if let shared = EPUBBookService.shared.cachedCSSInput(for: session, spine: index), shared.html == html {
+            cssInputCache[index] = shared
+            return shared
+        }
         guard session.chapters.indices.contains(index) else {
             return CSSFrontendInput(html: html, stylesheets: [])
         }
@@ -98,6 +106,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
             resourceProvider: resourceAdapter, styleResolver: styleResolver
         )
         cssInputCache[index] = input
+        EPUBBookService.shared.storeCSSInput(input, for: session, spine: index)
         return input
     }
 
@@ -148,12 +157,18 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
             AppLogger.render("[BrowserLayout] loadImage: unresolvable source spine=\(index) prefix=\(src.prefix(60))")
             return nil
         }
+        let cacheKey = url.absoluteString as NSString
+        if let cached = imageCache.object(forKey: cacheKey) {
+            return cached
+        }
         do {
             let response = try await resourceAdapter.response(for: url)
             guard let image = UIImage(data: response.data) else {
                 AppLogger.render("[BrowserLayout] loadImage: undecodable image spine=\(index) bytes=\(response.data.count) url=\(url.lastPathComponent)")
                 return nil
             }
+            let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+            imageCache.setObject(image, forKey: cacheKey, cost: max(1, cost))
             return image
         } catch {
             AppLogger.render("[BrowserLayout] loadImage: fetch failed spine=\(index) url=\(url.lastPathComponent) error=\(error)")
