@@ -70,6 +70,8 @@ protocol AttributedStringBuilding: Sendable {
     func chapterTitle(at index: Int) -> String
     func chapterSourceHref(at index: Int) -> String?
     func chapterDataSize(at index: Int) async -> Int
+    func cachedChapterByteSizes() -> [Int]?
+    func saveChapterByteSizes(_ sizes: [Int])
     func chapterIndex(for href: String) -> Int?
     func cssResourceHrefs() -> [String]
     func buildChapter(
@@ -99,6 +101,9 @@ protocol AttributedStringBuilding: Sendable {
 }
 
 extension AttributedStringBuilding {
+    func cachedChapterByteSizes() -> [Int]? { nil }
+    func saveChapterByteSizes(_ sizes: [Int]) {}
+
     /// Default for builders with no source text of their own. The caller then sees only the
     /// laid-out chapters, which is the old behaviour — not silently wrong, just narrow.
     func chapterPlainText(at index: Int) async -> String? { nil }
