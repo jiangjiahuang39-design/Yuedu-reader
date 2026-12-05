@@ -317,8 +317,10 @@ private struct ReaderPreparingSurface: View {
                 hasSettledOpeningTransition && ReaderOverlayPresentationPolicy.hidesStatusBar(showsReaderChrome: chromeIsShown, isEditing: false)
             )
             .task {
-                _ = await readerNavigator?.awaitOpeningTransitionEnd()
-                withAnimation(.easeInOut(duration: 0.2)) {
+                if readerNavigator?.isOpeningTransitionActive == true {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                withAnimation(.easeInOut(duration: 0.15)) {
                     hasSettledOpeningTransition = true
                 }
             }
