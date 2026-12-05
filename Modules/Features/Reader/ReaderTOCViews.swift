@@ -270,7 +270,31 @@ struct ReaderTOCDrawerTheme: Equatable {
     let colorScheme: ColorScheme
 }
 
-struct ReaderTOCView: View {
+struct ReaderTOCView: View, Equatable {
+    static func == (lhs: ReaderTOCView, rhs: ReaderTOCView) -> Bool {
+        lhs.chapters.count == rhs.chapters.count
+            && lhs.chapters.first?.id == rhs.chapters.first?.id
+            && lhs.chapters.last?.id == rhs.chapters.last?.id
+            && lhs.chapterCacheKey == rhs.chapterCacheKey
+            && lhs.bookTitle == rhs.bookTitle
+            && lhs.bookID == rhs.bookID
+            && lhs.currentPage == rhs.currentPage
+            && lhs.totalPages == rhs.totalPages
+            && lhs.tocLayoutMode == rhs.tocLayoutMode
+            && lhs.pageOffsets == rhs.pageOffsets
+            && lhs.showsPageNumbers == rhs.showsPageNumbers
+            && lhs.currentIndex == rhs.currentIndex
+            && lhs.currentChapterID == rhs.currentChapterID
+            && lhs.uncachedChapterIndexes == rhs.uncachedChapterIndexes
+            && lhs.lockedChapterIndexes == rhs.lockedChapterIndexes
+            && lhs.closing == rhs.closing
+            && lhs.accessory == rhs.accessory
+            && lhs.showsChapterCount == rhs.showsChapterCount
+            && lhs.drawerTheme == rhs.drawerTheme
+            && lhs.drawerTopInset == rhs.drawerTopInset
+            && lhs.drawerBottomInset == rhs.drawerBottomInset
+            && lhs.isPresented == rhs.isPresented
+    }
     /// How the page is left: the reader's ✓ at the trailing end, or a detail page's ✕ at the
     /// leading end, as each had it.
     enum Closing {
@@ -308,7 +332,10 @@ struct ReaderTOCView: View {
     var accessory = Accessory.none
     /// 「共 415 章」 over the list, where no page count is shown.
     var showsChapterCount = false
+    var chapterCacheKey: String = ""
     var drawerTheme: ReaderTOCDrawerTheme? = nil
+    var drawerTopInset: CGFloat = 0
+    var drawerBottomInset: CGFloat = 0
     var onCloseDrawer: (() -> Void)? = nil
     let onSelectChapter: (BookChapter) -> Void
 
@@ -424,7 +451,7 @@ struct ReaderTOCView: View {
                 .accessibilityLabel(localized("搜索章節"))
             }
             .padding(.horizontal, DSSpacing.md)
-            .padding(.top, DSSpacing.sm)
+            .padding(.top, drawerTopInset > 0 ? drawerTopInset : DSSpacing.sm)
             .padding(.bottom, DSSpacing.sm)
 
             if isDrawerSearchVisible {
@@ -555,6 +582,7 @@ struct ReaderTOCView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .contentMargins(.top, 0, for: .scrollContent)
+            .contentMargins(.bottom, drawerBottomInset, for: .scrollContent)
             .onAppear {
                 guard !isSearching,
                       let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
@@ -563,6 +591,18 @@ struct ReaderTOCView: View {
                 // there each time the sheet comes up. Straight from onAppear, as 有聲書 and
                 // the fixed-page reader's 目錄 do; the 0.1 s wait this replaced had no reason
                 // on record.
+                proxy.scrollTo(row, anchor: .center)
+            }
+            .onChange(of: currentIndex) {
+                guard !isSearching,
+                      let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+                else { return }
+                proxy.scrollTo(row, anchor: .center)
+            }
+            .onChange(of: isPresented) { _, presented in
+                guard presented, !isSearching,
+                      let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+                else { return }
                 proxy.scrollTo(row, anchor: .center)
             }
             // Switching 正序／倒序 moves the current chapter to the other end; follow it.
