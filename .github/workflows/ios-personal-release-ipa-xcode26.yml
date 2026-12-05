@@ -129,6 +129,8 @@ jobs:
           echo "Build number: $BUILD_NUMBER"
           echo "Build suffix: $BUILD_SUFFIX"
           echo "Compilation condition: PERSONAL_BUILD"
+          echo "Symbol stripping: non-global"
+
           xcodebuild build \
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
@@ -144,6 +146,9 @@ jobs:
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) PERSONAL_BUILD' \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             SWIFT_COMPILATION_MODE=incremental \
+            DEPLOYMENT_POSTPROCESSING=YES \
+            STRIP_INSTALLED_PRODUCT=YES \
+            STRIP_STYLE=non-global \
             | tee "$GITHUB_WORKSPACE/output/build.log"
 
       # 9. 检查 Readium 资源访问器（即使编译失败也执行）
