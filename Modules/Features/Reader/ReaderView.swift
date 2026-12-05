@@ -397,6 +397,7 @@ struct ReaderView: View {
     @State var showSourceVariableEditor = false
     @State private var isApplyingCoreTextRestore = false
     @State var isLoadingPipeline = false
+    @State private var hasSettledOpeningTransition = false
     @State var txtIndexReady = false
     @State var showTXTIndexFailure = false
     /// Set when a local EPUB fails to open; cleared when the next load starts.
@@ -1811,7 +1812,8 @@ struct ReaderView: View {
                 .navigationBarBackButtonHidden(true)
                 .toolbar { modernToolbarContent }
                 .toolbar(showBars ? .visible : .hidden, for: .navigationBar)
-                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbarBackground(modernPalette.bottomFill.opacity(0.94), for: .navigationBar)
+                .toolbarBackground(showBars ? .visible : .hidden, for: .navigationBar)
                 .toolbarColorScheme(readerColorScheme, for: .navigationBar)
         }
         // What this reader's capsule cover opens, over this reader: another book's narration
@@ -1853,6 +1855,12 @@ struct ReaderView: View {
             // commit an image upload straight into the transition's render pass.
             await readerNavigator?.awaitOpeningTransitionEnd()
             loadModernCoverImage()
+        }
+        .task {
+            _ = await readerNavigator?.awaitOpeningTransitionEnd()
+            withAnimation(.easeInOut(duration: 0.2)) {
+                hasSettledOpeningTransition = true
+            }
         }
     }
 
@@ -2316,7 +2324,7 @@ struct ReaderView: View {
         }
         .animation(DSAnimation.standard, value: chapters.isEmpty)
         .statusBarHidden(
-            ReaderOverlayPresentationPolicy.hidesStatusBar(
+            hasSettledOpeningTransition && ReaderOverlayPresentationPolicy.hidesStatusBar(
                 showsReaderChrome: showBars,
                 isEditing: false
             )
