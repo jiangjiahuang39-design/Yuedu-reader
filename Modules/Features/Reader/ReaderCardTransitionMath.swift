@@ -165,7 +165,7 @@ enum ReaderCardTransitionMath {
     /// transition: ease-out cubic, a responsive close that settles gently on the shelf.
     static func closingProgress(timeFraction: CGFloat) -> CGFloat {
         let inverse = 1 - clampProgress(timeFraction)
-        return 1 - inverse * inverse
+        return 1 - inverse * inverse * inverse
     }
 
     // MARK: Finish / cancel decision
