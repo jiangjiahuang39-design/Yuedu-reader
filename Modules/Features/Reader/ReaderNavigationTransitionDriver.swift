@@ -90,6 +90,16 @@ final class ReaderNavigationTransitionDriver: NSObject {
     var contentReadyGate: (@MainActor () async -> Void)?
     var onInteractivePopCompleted: () -> Void = {}
     var onPopTransitionCompleted: (Bool) -> Void = { _ in }
+    enum LeftEdgeDrawerGesturePhase {
+        case began
+        case changed(translationX: CGFloat)
+        case ended(translationX: CGFloat, velocityX: CGFloat)
+        case cancelled
+    }
+
+    var onLeftEdgeDrawerGesture: ((LeftEdgeDrawerGesturePhase) -> Void)?
+    var isLeftEdgeDrawerBlocked: () -> Bool = { false }
+
     var onPushTransitionCompleted: (Bool) -> Void = { _ in }
     var onNavigationTransitionSettled: () -> Void = {}
 
@@ -280,6 +290,22 @@ final class ReaderNavigationTransitionDriver: NSObject {
     @objc private func handleEdgePan(_ gesture: NavigationBackEdgePanGestureRecognizer) {
         guard let navigationController else { return }
         let translation = gesture.translation(in: navigationController.view)
+        if let drawerHandler = onLeftEdgeDrawerGesture {
+            switch gesture.state {
+            case .began:
+                drawerHandler(.began)
+            case .changed:
+                drawerHandler(.changed(translationX: translation.x))
+            case .ended:
+                let velocityX = gesture.velocity(in: navigationController.view).x
+                drawerHandler(.ended(translationX: translation.x, velocityX: velocityX))
+            case .cancelled, .failed:
+                drawerHandler(.cancelled)
+            default:
+                break
+            }
+            return
+        }
         let popProgress = ReaderCardTransitionMath.popProgress(
             translationX: translation.x,
             containerWidth: navigationController.view.bounds.width
@@ -847,6 +873,9 @@ extension ReaderNavigationTransitionDriver: UIGestureRecognizerDelegate {
         }
         if !readerIsTopmost() {
             return "a detail page is above the reader"
+        }
+        if onLeftEdgeDrawerGesture != nil, isLeftEdgeDrawerBlocked() {
+            return "drawer or modal already open"
         }
         if isInteractivePopInFlight {
             return "pop already in flight"
