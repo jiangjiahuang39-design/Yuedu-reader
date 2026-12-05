@@ -511,12 +511,23 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
 
         // 1. Background scan of all chapter data sizes (does not block the main open-book flow)
         chapterByteScanTask?.cancel()
+        chapterByteScanTask = nil
         chapterByteSizes = []
         contentUnitMap = nil
-        startupTrace("byteScan launch mode=background")
-        chapterByteScanTask = Task { [weak self] in
-            guard let self else { return }
-            await self.scanChapterByteSizes(for: bookId)
+        if let cached = attributedBuilder.cachedChapterByteSizes(),
+           cached.count == totalChapters,
+           cached.contains(where: { $0 > 0 }) {
+            chapterByteSizes = cached
+            contentUnitMap = ReaderContentUnitMap(chapterUnitCounts: cached)
+            startupTrace("byteScan cacheHit chapters=\(cached.count) totalBytes=\(cached.reduce(0, +))")
+            rebuildPageOffsets()
+            onChapterReady?(nil)
+        } else {
+            startupTrace("byteScan launch mode=background")
+            chapterByteScanTask = Task(priority: .utility) { [weak self] in
+                guard let self else { return }
+                await self.scanChapterByteSizes(for: bookId)
+            }
         }
 
         // 2. Load chapter 0. Restore targets are supplied by ReaderNavigator/ReaderView;
@@ -553,37 +564,48 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         }
     }
 
+    nonisolated private static func scanByteSizesInBackground(
+        builder: any AttributedStringBuilding,
+        totalChapters: Int
+    ) async -> [Int]? {
+        var sizes = [Int](repeating: 0, count: totalChapters)
+        for i in 0..<totalChapters {
+            if Task.isCancelled { return nil }
+            sizes[i] = await builder.chapterDataSize(at: i)
+        }
+        return Task.isCancelled ? nil : sizes
+    }
+
     private func scanChapterByteSizes(for bookId: String) async {
-        startupTrace("byteScan begin bookId=\(bookId) chapters=\(chapterCount) mode=builder")
+        let totalChapters = attributedBuilder.chapterCount
+        startupTrace("byteScan begin bookId=\(bookId) chapters=\(totalChapters) mode=builder")
 
         // Lazy path: online books skip the full O(N) scan.
         // Sizes are filled incrementally via notifyChapterDataChanged.
         if attributedBuilder.prefersLazyByteScan {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isTornDown else { return }
             guard currentBookId == bookId else { return }
-            chapterByteSizes = [Int](repeating: 0, count: attributedBuilder.chapterCount)
+            chapterByteSizes = [Int](repeating: 0, count: totalChapters)
             contentUnitMap = nil
-            startupTrace("byteScan lazy chapters=\(attributedBuilder.chapterCount)")
+            startupTrace("byteScan lazy chapters=\(totalChapters)")
             rebuildPageOffsets()
             onChapterReady?(nil)
             return
         }
 
-        var sizes = [Int](repeating: 0, count: attributedBuilder.chapterCount)
-        for i in 0..<attributedBuilder.chapterCount {
-            if Task.isCancelled { return }
-            sizes[i] = await attributedBuilder.chapterDataSize(at: i)
-            if i == 0 || i == attributedBuilder.chapterCount - 1 || i % 200 == 0 {
-                startupTrace("byteScan progress=\(i + 1)/\(attributedBuilder.chapterCount)")
-            }
-        }
+        let builder = attributedBuilder
+        guard let sizes = await Self.scanByteSizesInBackground(
+            builder: builder,
+            totalChapters: totalChapters
+        ) else { return }
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isTornDown else { return }
         guard currentBookId == bookId else { return }
         chapterByteSizes = sizes
         contentUnitMap = ReaderContentUnitMap(chapterUnitCounts: sizes)
         let totalBytes = sizes.reduce(0, +)
         startupTrace("byteScan done chapters=\(sizes.count) totalBytes=\(totalBytes)")
+        builder.saveChapterByteSizes(sizes)
         rebuildPageOffsets()
         onChapterReady?(nil)
     }
@@ -811,7 +833,11 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
             "⟐ layoutGeneration \(layoutGeneration) → \(layoutGeneration + 1) cause=\(cause.rawValue) discardingPreloads",
             level: .notice
         )
-        if cause == .readerTeardown { isTornDown = true }
+        if cause == .readerTeardown {
+            isTornDown = true
+            chapterByteScanTask?.cancel()
+            chapterByteScanTask = nil
+        }
         cancelPendingWorkInternal()
     }
 
