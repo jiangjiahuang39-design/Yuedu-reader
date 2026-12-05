@@ -514,7 +514,8 @@ final class EPUBPageRenderer: ObservableObject {
         bookIdentifier: String,
         renderSize: CGSize,
         settings: ReaderRenderSettings,
-        continuousScrolling: Bool = false
+        continuousScrolling: Bool = false,
+        initialSpineIndex: Int = 0
     ) {
         layoutMode = session.layoutMode
         pageProgressionDirection = session.pageProgressionDirection
@@ -581,6 +582,7 @@ final class EPUBPageRenderer: ObservableObject {
         let browserEngine = BrowserLayoutPageEngine(
             resource: additions, delegate: newEngine, settings: settings, mode: .browserAuto
         )
+        browserEngine.initialSpineIndex = initialSpineIndex
         additions.settings = { [weak browserEngine] in browserEngine?.renderSettings }
         browserEngine.writingModes = resolved?.modes
         scrollEngine?.writingModes = resolved?.modes
