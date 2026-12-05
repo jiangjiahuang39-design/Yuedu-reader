@@ -93,6 +93,14 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         return (try? await session.chapterDataSize(at: index)) ?? 0
     }
 
+    func cachedChapterByteSizes() -> [Int]? {
+        resourceProvider.cachedChapterByteSizes()
+    }
+
+    func saveChapterByteSizes(_ sizes: [Int]) {
+        resourceProvider.saveChapterByteSizes(sizes)
+    }
+
     func chapterPlainText(at index: Int) async -> String? { await localChapterText(at: index).text }
 
     func localChapterText(at index: Int, applyingReplaceRules: Bool) async -> AILocalChapterText {
