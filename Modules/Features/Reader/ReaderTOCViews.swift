@@ -395,7 +395,7 @@ struct ReaderTOCView: View {
                 Spacer(minLength: DSSpacing.xs)
 
                 Button {
-                    withAnimation(DSAnimation.quick) {
+                    withAnimation(DSAnimation.fast) {
                         orderBinding.wrappedValue = order == .ascending ? .descending : .ascending
                     }
                 } label: {
@@ -408,7 +408,7 @@ struct ReaderTOCView: View {
                 .accessibilityLabel(localized("切換正序倒序"))
 
                 Button {
-                    withAnimation(DSAnimation.quick) {
+                    withAnimation(DSAnimation.fast) {
                         isDrawerSearchVisible.toggle()
                         if !isDrawerSearchVisible {
                             searchText = ""
