@@ -215,12 +215,14 @@ extension ReaderView {
 
         attachTranslationSource()
         bindBrowserChapterPictures()
+        let initialSpineIndex = max(0, savedCoreTextRestoreTarget?.chapterIndex ?? currentChapterIndex)
         epubRenderer.load(
             publicationSession: session,
             bookIdentifier: book.remoteEPUBRenderIdentifier ?? session.sourceURL.standardizedFileURL.path,
             renderSize: session.layoutMode == .prePaginated ? readerViewportSize : currentReaderRenderSize,
             settings: settings,
-            continuousScrolling: effectiveScrollMode
+            continuousScrolling: effectiveScrollMode,
+            initialSpineIndex: initialSpineIndex
         )
         updateFixedLayoutOrientationPreference()
 
