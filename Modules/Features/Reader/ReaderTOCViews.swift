@@ -270,7 +270,7 @@ struct ReaderTOCDrawerTheme: Equatable {
     let colorScheme: ColorScheme
 }
 
-struct ReaderTOCView: View, Equatable {
+struct ReaderTOCView: View, @MainActor Equatable {
     static func == (lhs: ReaderTOCView, rhs: ReaderTOCView) -> Bool {
         lhs.chapters.count == rhs.chapters.count
             && lhs.chapters.first?.id == rhs.chapters.first?.id
