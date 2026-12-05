@@ -546,7 +546,24 @@ final class PublicationSession: Sendable {
     /// it. Reads `container.xml` and the OPF without constructing a Readium publication; the stylesheets
     /// only when the OPF declares no page progression, and parses the leading documents only when those
     /// declare a writing mode. Same rules as the reader's (`BookWritingModes`).
+    private static let directionCacheDefaultsKey = "yd_epub_direction_rtl_cache_v1"
+
+    private static func directionCacheSignature(for sourceURL: URL) -> String? {
+        let standardized = sourceURL.standardizedFileURL
+        guard let values = try? standardized.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+            return nil
+        }
+        let mtime = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let size = values.fileSize ?? 0
+        return "\(standardized.path)|\(Int64(mtime))|\(size)"
+    }
+
     static func inspectDirectionIsRTL(sourceURL: URL) async -> Bool {
+        if let sig = directionCacheSignature(for: sourceURL),
+           let cached = UserDefaults.standard.dictionary(forKey: directionCacheDefaultsKey) as? [String: Bool],
+           let hit = cached[sig] {
+            return hit
+        }
         do {
             let package = try await retrievePackage(sourceURL: sourceURL, httpClient: DefaultHTTPClient())
             let resources = package.resources
@@ -569,7 +586,14 @@ final class PublicationSession: Sendable {
                 facts: facts, spineIndex: { provider.chapterIndex(for: $0) },
                 styleInput: { try await provider.cssFrontendInput(forChapter: $0) }
             )
-            return modes.direction.isRTL
+            let isRTL = modes.direction.isRTL
+            if let sig = directionCacheSignature(for: sourceURL) {
+                var cached = (UserDefaults.standard.dictionary(forKey: directionCacheDefaultsKey) as? [String: Bool]) ?? [:]
+                if cached.count > 128 { cached.removeAll(keepingCapacity: true) }
+                cached[sig] = isRTL
+                UserDefaults.standard.set(cached, forKey: directionCacheDefaultsKey)
+            }
+            return isRTL
         } catch {
             AppLogger.render("EPUB direction inspection failed", error: error)
             // This preflight only chooses an animation. If the file cannot be
