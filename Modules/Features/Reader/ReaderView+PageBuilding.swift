@@ -188,7 +188,13 @@ extension ReaderView {
 
         // Prefer EPUB toc.ncx / nav.xhtml entries. Only fall back to spine when TOC is missing.
         if !session.tocEntries.isEmpty {
-            chapters = ReaderTOCChapterMapper.chapters(from: session.tocEntries, session: session)
+            if let cached = EPUBBookService.shared.cachedTOCChapters(for: session) {
+                chapters = cached
+            } else {
+                let mapped = ReaderTOCChapterMapper.chapters(from: session.tocEntries, session: session)
+                EPUBBookService.shared.storeTOCChapters(mapped, for: session)
+                chapters = mapped
+            }
         } else {
             // Fallback: spine-only
             chapters = session.chapters.map { chapter in
