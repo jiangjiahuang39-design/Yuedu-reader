@@ -1810,11 +1810,7 @@ struct ReaderView: View {
         ReaderNavigationContainer {
             buildBody()
                 .navigationBarBackButtonHidden(true)
-                .toolbar { modernToolbarContent }
-                .toolbar(showBars ? .visible : .hidden, for: .navigationBar)
-                .toolbarBackground(modernPalette.bottomFill.opacity(0.94), for: .navigationBar)
-                .toolbarBackground(showBars ? .visible : .hidden, for: .navigationBar)
-                .toolbarColorScheme(readerColorScheme, for: .navigationBar)
+                .toolbar(.hidden, for: .navigationBar)
         }
         // What this reader's capsule cover opens, over this reader: another book's narration
         // reopens that book, whose reader takes the narration over (`ReaderView.init`); an
@@ -2163,6 +2159,18 @@ struct ReaderView: View {
             // The bar comes and goes inside a bottom-aligned stack that stays, so the view that
             // moves is only the bar's height (see `ReaderModernBottomControlBar.body`) and the
             // menu slides away instead of vanishing with a cut (feedback #81).
+            VStack(spacing: 0) {
+                if showBars {
+                    modernTopBar
+                        .transition(
+                            accessibilityReduceMotion
+                                ? .opacity
+                                : .move(edge: .top).combined(with: .opacity)
+                        )
+                }
+                Spacer(minLength: 0)
+            }
+            .zIndex(11)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 if showBars {
