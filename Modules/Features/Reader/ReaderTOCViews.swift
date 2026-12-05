@@ -262,6 +262,14 @@ enum ReaderTOCFilter {
 /// rows are spaced and set as that list's were, which the maintainer liked; what each place
 /// says differently is a parameter: the bar's title and how it closes, the line over the list,
 /// what ends a row.
+struct ReaderTOCDrawerTheme: Equatable {
+    let background: Color
+    let primaryText: Color
+    let secondaryText: Color
+    let accent: Color
+    let colorScheme: ColorScheme
+}
+
 struct ReaderTOCView: View {
     /// How the page is left: the reader's ✓ at the trailing end, or a detail page's ✕ at the
     /// leading end, as each had it.
@@ -300,11 +308,14 @@ struct ReaderTOCView: View {
     var accessory = Accessory.none
     /// 「共 415 章」 over the list, where no page count is shown.
     var showsChapterCount = false
+    var drawerTheme: ReaderTOCDrawerTheme? = nil
+    var onCloseDrawer: (() -> Void)? = nil
     let onSelectChapter: (BookChapter) -> Void
 
     @Binding var isPresented: Bool
 
     @State private var searchText = ""
+    @State private var isDrawerSearchVisible = false
     @State private var chosenOrder: ChapterListOrder?
 
     private var orderBinding: Binding<ChapterListOrder> {
@@ -320,7 +331,10 @@ struct ReaderTOCView: View {
     var body: some View {
         // Once per body: everything below reads this list, never the filter itself.
         let shown = ReaderTOCFilter.shown(chapters, order: order, query: searchText)
-        NavigationStack {
+        if let drawerTheme {
+            drawerBody(shown: shown, theme: drawerTheme)
+        } else {
+            NavigationStack {
             content(shown)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(bookTitle)
@@ -360,7 +374,96 @@ struct ReaderTOCView: View {
                 )
                 .background(PageBackgroundView(scope: .settings).ignoresSafeArea())
                 .pageBackgroundToolbar(for: .settings)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func drawerBody(shown: [BookChapter], theme: ReaderTOCDrawerTheme) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DSSpacing.sm) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(bookTitle.isEmpty ? localized("目錄") : bookTitle)
+                        .font(DSFont.headline)
+                        .foregroundStyle(theme.primaryText)
+                        .lineLimit(1)
+                    Text(String(format: localized("共 %d 章"), chapters.count))
+                        .font(DSFont.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+
+                Spacer(minLength: DSSpacing.xs)
+
+                Button {
+                    withAnimation(DSAnimation.quick) {
+                        orderBinding.wrappedValue = order == .ascending ? .descending : .ascending
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(theme.primaryText)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(localized("切換正序倒序"))
+
+                Button {
+                    withAnimation(DSAnimation.quick) {
+                        isDrawerSearchVisible.toggle()
+                        if !isDrawerSearchVisible {
+                            searchText = ""
+                        }
+                    }
+                } label: {
+                    Image(systemName: isDrawerSearchVisible ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(theme.primaryText)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(localized("搜索章節"))
+            }
+            .padding(.horizontal, DSSpacing.md)
+            .padding(.top, DSSpacing.sm)
+            .padding(.bottom, DSSpacing.sm)
+
+            if isDrawerSearchVisible {
+                HStack(spacing: DSSpacing.xs) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14))
+                        .foregroundStyle(theme.secondaryText)
+                    TextField(localized("搜索章節"), text: $searchText)
+                        .font(DSFont.subheadline)
+                        .foregroundStyle(theme.primaryText)
+                        .tint(theme.accent)
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(theme.secondaryText)
+                        }
+                    }
+                }
+                .padding(.horizontal, DSSpacing.sm)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                        .fill(theme.primaryText.opacity(0.08))
+                )
+                .padding(.horizontal, DSSpacing.md)
+                .padding(.bottom, DSSpacing.sm)
+            }
+
+            Rectangle()
+                .fill(theme.primaryText.opacity(0.10))
+                .frame(height: 0.5)
+
+            content(shown)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .environment(\.colorScheme, theme.colorScheme)
     }
 
     @ViewBuilder
@@ -403,7 +506,7 @@ struct ReaderTOCView: View {
     private var pageCountText: some View {
         Text(String(format: localized("第 %d 頁（共 %d 頁）"), currentPage + 1, totalPages))
             .font(DSFont.fixed(size: 14))
-            .foregroundStyle(DSColor.textPrimary)
+            .foregroundStyle(drawerTheme?.secondaryText ?? DSColor.textPrimary)
             .frame(maxWidth: .infinity, alignment: .center)
     }
 
@@ -476,9 +579,16 @@ struct ReaderTOCView: View {
     private func chapterRow(_ chapter: BookChapter) -> some View {
         let isLocked = lockedChapterIndexes.contains(chapter.index)
         let isUncached = uncachedChapterIndexes.contains(chapter.index)
+        let current = isCurrent(chapter)
+        let primaryColor = drawerTheme.map { current ? $0.accent : $0.primaryText } ?? DSColor.textPrimary
+        let secondaryColor = drawerTheme?.secondaryText ?? DSColor.textSecondary
         return Button {
             onSelectChapter(chapter)
-            isPresented = false
+            if let onCloseDrawer {
+                onCloseDrawer()
+            } else {
+                isPresented = false
+            }
         } label: {
             HStack(spacing: DSSpacing.md) {
                 if chapter.level > 0 {
@@ -489,14 +599,15 @@ struct ReaderTOCView: View {
                 VStack(alignment: .leading, spacing: DSSpacing.xs) {
                     Text(chapter.title)
                         .font(chapter.level == 0 ? DSFont.body : DSFont.subheadline)
-                        .foregroundStyle(DSColor.textPrimary)
+                        .fontWeight(drawerTheme != nil && current ? .semibold : .regular)
+                        .foregroundStyle(primaryColor)
                         .lineLimit(2)
 
                     // The source's 更新時間, verbatim; a row without one takes no extra line.
                     if let updateTime = chapter.updateTime {
                         Text(updateTime)
                             .font(DSFont.caption)
-                            .foregroundStyle(DSColor.textSecondary)
+                            .foregroundStyle(secondaryColor)
                             .lineLimit(1)
                     }
                 }
@@ -518,7 +629,13 @@ struct ReaderTOCView: View {
                     Text("\(pageNumber(for: chapter))")
                         .font(DSFont.body)
                         .monospacedDigit()
-                        .foregroundStyle(DSColor.textSecondary)
+                        .foregroundStyle(secondaryColor)
+                }
+
+                if drawerTheme != nil && current {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(drawerTheme?.accent ?? DSColor.accent)
                 }
 
                 switch accessory {
@@ -545,9 +662,14 @@ struct ReaderTOCView: View {
         .listRowBackground(
             // Where reading stands: a quiet ground behind the row, inside the list's margins.
             RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
-                .fill(isCurrent(chapter) ? DSColor.textPrimary.opacity(DSLayout.tocCurrentRowOpacity) : Color.clear)
+                .fill(
+                    isCurrent(chapter)
+                        ? (drawerTheme?.accent.opacity(0.14) ?? DSColor.textPrimary.opacity(DSLayout.tocCurrentRowOpacity))
+                        : Color.clear
+                )
                 .padding(.horizontal, DSSpacing.sm)
         )
+        .listRowSeparatorTint(drawerTheme.map { $0.primaryText.opacity(0.10) })
         .id(chapter.index)
     }
 
