@@ -426,10 +426,16 @@ final class EPUBPageRenderer: ObservableObject {
     @discardableResult
     func resolveWritingModes(for session: PublicationSession) async -> BookWritingModes {
         if let writingModes, writingModes.session === session { return writingModes.modes }
-        let start = SourcePerfTrace.now
         let resource = EPUBBrowserLayoutResourceAdapter(session: session)
+        if let cached = await EPUBBookService.shared.cachedModes(for: session) {
+            writingModes = (session, cached, resource)
+            bookDirection = cached.direction
+            return cached
+        }
+        let start = SourcePerfTrace.now
         let modes = await BookWritingModes.resolve(session: session, resource: resource)
         SourcePerfTrace.record("reader.open.writingModes", "rtl=\(modes.direction.isRTL)", since: start, thresholdMs: 0)
+        await EPUBBookService.shared.storeModes(modes, for: session)
         writingModes = (session, modes, resource)
         bookDirection = modes.direction
         return modes
