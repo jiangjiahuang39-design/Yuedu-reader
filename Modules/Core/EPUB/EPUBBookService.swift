@@ -40,6 +40,19 @@ final class EPUBBookService: @unchecked Sendable {
         return session
     }
 
+    @MainActor
+    func prewarmLocalSessionIfNeeded(for book: ReadingBook, using store: BookStore) async {
+        guard !book.isOnline,
+              book.remoteSource == nil,
+              book.resolvedPipelineKind == .epub else { return }
+        let url = localURL(for: book, using: store)
+        let key = cacheKey(for: url)
+        guard cachedSessions[key] == nil else { return }
+        if let session = try? await PublicationSession.open(sourceURL: url) {
+            storeSession(session, for: key)
+        }
+    }
+
     func extractCoverImage(from sourceURL: URL) async -> UIImage? {
         await PublicationSession.extractCoverImage(sourceURL: sourceURL)
     }
