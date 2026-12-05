@@ -462,7 +462,10 @@ final class PublicationSession: Sendable {
     let pronunciationLexicons: [PLSLexicon]
     let mediaOverlaysByChapter: [Int: EPUBMediaOverlay]
     /// Pre-scanned chapter byte sizes loaded from SpinesCache. nil = not yet available.
-    let cachedChapterByteSizes: [Int]?
+    private let cachedChapterByteSizesLock: OSAllocatedUnfairLock<[Int]?>
+    var cachedChapterByteSizes: [Int]? {
+        cachedChapterByteSizesLock.withLock { $0 }
+    }
     private let obfuscationIdentifier: String?
     private let encryptionAlgorithmsByHref: [String: String]
     private let manifestResourceHrefs: Set<String>
@@ -521,7 +524,7 @@ final class PublicationSession: Sendable {
         )
         self.pronunciationLexicons = pronunciationLexicons
         self.mediaOverlaysByChapter = mediaOverlaysByChapter
-        self.cachedChapterByteSizes = cachedChapterByteSizes
+        self.cachedChapterByteSizesLock = OSAllocatedUnfairLock(initialState: cachedChapterByteSizes)
         self.obfuscationIdentifier = obfuscationIdentifier
         self.encryptionAlgorithmsByHref = encryptionAlgorithmsByHref
         self.cacheURL = cacheURL
@@ -530,11 +533,15 @@ final class PublicationSession: Sendable {
 
     /// Update the on-disk SpinesCache with scanned chapter byte sizes.
     func saveChapterByteSizes(_ sizes: [Int]) {
-        guard let data = try? Data(contentsOf: cacheURL),
-              var cache = try? JSONDecoder().decode(SpinesCache.self, from: data) else { return }
-        cache.chapterByteSizes = sizes
-        if let encoded = try? JSONEncoder().encode(cache) {
-            try? encoded.write(to: cacheURL)
+        cachedChapterByteSizesLock.withLock { $0 = sizes }
+        let url = cacheURL
+        Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: url),
+                  var cache = try? JSONDecoder().decode(SpinesCache.self, from: data) else { return }
+            cache.chapterByteSizes = sizes
+            if let encoded = try? JSONEncoder().encode(cache) {
+                try? encoded.write(to: url, options: .atomic)
+            }
         }
     }
 
