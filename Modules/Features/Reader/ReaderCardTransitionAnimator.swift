@@ -180,11 +180,22 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.backgroundColor = DSUIColor.background
 
+        var navBarSnapshot: UIView?
+        if operation == .push,
+           let navBar = fromController.navigationController?.navigationBar,
+           !navBar.isHidden,
+           let snapshot = navBar.snapshotView(afterScreenUpdates: false) {
+            snapshot.frame = container.convert(navBar.bounds, from: navBar)
+            snapshot.isUserInteractionEnabled = false
+            container.insertSubview(snapshot, aboveSubview: fromView)
+            navBarSnapshot = snapshot
+        }
+
         let stage = makeBookStage(
             initialFrame: operation == .push ? closedFrame : fullFrame
         )
 
-        // Bottom to top: shelf view, backdrop, drop shadow, live reader
+        // Bottom to top: shelf view (+ navBarSnapshot), backdrop, drop shadow, live reader
         // (transform-scaled between card and full screen), and the un-clipped
         // cover assembly sweeping above everything.
         container.insertSubview(backdrop, belowSubview: liveReaderView)
@@ -219,6 +230,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         runtimeState = RuntimeState(
             stage: stage,
             backdrop: backdrop,
+            navBarSnapshot: navBarSnapshot,
             progressProbe: progressProbe,
             liveReaderView: operation == .push ? toView : fromView,
             fromView: fromView,
@@ -494,6 +506,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     private struct RuntimeState {
         let stage: BookStage
         let backdrop: UIView
+        let navBarSnapshot: UIView?
         let progressProbe: UIView
         let liveReaderView: UIView
         let fromView: UIView
@@ -607,6 +620,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         state.stage.shadowView.removeFromSuperview()
         state.stage.coverContainer.removeFromSuperview()
         state.backdrop.removeFromSuperview()
+        state.navBarSnapshot?.removeFromSuperview()
         state.progressProbe.removeFromSuperview()
 
         if let transitionCompleted {
@@ -779,7 +793,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
                 readerCornerRadius: 0,
                 readerMasksToBounds: false,
                 readerAlpha: p,
-                backdropAlpha: p,
+                backdropAlpha: 0,
                 shadowViewAlpha: 0,
                 shadowFrame: visual.frame,
                 shadowOpacity: 0,
@@ -871,7 +885,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
             readerCornerRadius: readerCornerRadius,
             readerMasksToBounds: cardCornerRadius > 0,
             readerAlpha: 1,
-            backdropAlpha: ReaderCardTransitionMath.phase(p, in: 0.04...0.72),
+            backdropAlpha: 0,
             shadowViewAlpha: 1,
             shadowFrame: visual.frame,
             shadowOpacity: Float(visual.shadowOpacity),
