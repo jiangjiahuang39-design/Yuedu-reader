@@ -533,6 +533,44 @@ final class EPUBPageRenderer: ObservableObject {
 
         let effectiveSize = renderSize.width > 0 ? renderSize : lastViewportSize
 
+        if session.layoutMode != .prePaginated,
+           effectiveSize.width > 0,
+           let warm = EPUBBookService.shared.warmEngine(
+               bookIdentifier: bookIdentifier,
+               session: session,
+               renderSize: effectiveSize,
+               settings: settings
+           ) {
+            self.onlineBuilder = nil
+            warm.chapterDocumentStore.translationSource = translationSource
+            warm.chapterDocumentStore.decorationSource = decorationSource
+            self.chapterDocumentStore = warm.chapterDocumentStore
+            self.epubBuilder = warm.epubBuilder
+            self.contentBuilder = warm.epubBuilder
+            warm.browserAdditions.source = decorationSource
+            self.browserAdditions = warm.browserAdditions
+            warm.scrollEngine.writingModes = resolved?.modes
+            self.scrollEngine = warm.scrollEngine
+            warm.browserEngine.onBrowserChapterPictures = onBrowserChapterPictures
+            warm.browserEngine.usesViewportScrolling = continuousScrolling && !settings.writingMode.isVertical
+            self.engine = warm.browserEngine
+            if let pageBarsProvider, let provider = warm.browserEngine as? PageBarsProviding {
+                provider.pageBarsProvider = pageBarsProvider
+                provider.refreshPageBars()
+            }
+            let targetSpine = (0..<session.chapters.count).contains(initialSpineIndex) ? initialSpineIndex : 0
+            if warm.browserEngine.chapterPagination(forSpine: targetSpine, charOffset: 0) != nil {
+                self.isCoreTextReady = true
+            } else {
+                self.isCoreTextReady = false
+                Task {
+                    _ = await warm.browserEngine.preloadChapter(at: targetSpine)
+                    self.isCoreTextReady = true
+                }
+            }
+            return
+        }
+
         guard session.layoutMode != .prePaginated else {
             let fixedEngine = FixedLayoutPageEngine(session: session, renderSize: effectiveSize)
             self.engine = fixedEngine
@@ -593,8 +631,21 @@ final class EPUBPageRenderer: ObservableObject {
         isCoreTextReady = false
 
         if effectiveSize.width > 0 {
+            let warmEntry = EPUBBookService.WarmEngineEntry(
+                bookIdentifier: bookIdentifier,
+                sessionID: ObjectIdentifier(session),
+                renderSize: effectiveSize,
+                settings: settings,
+                browserEngine: browserEngine,
+                coreTextEngine: newEngine,
+                scrollEngine: self.scrollEngine!,
+                chapterDocumentStore: chapterDocumentStore,
+                epubBuilder: builder,
+                browserAdditions: additions
+            )
             Task {
                 await self.engine?.start(renderSize: effectiveSize, bookId: bookIdentifier)
+                EPUBBookService.shared.storeWarmEngine(warmEntry)
                 self.isCoreTextReady = true
             }
         } else {
