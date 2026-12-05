@@ -1,7 +1,17 @@
 import UIKit
 
-final class EPUBBookService: Sendable {
+final class EPUBBookService: @unchecked Sendable {
     static let shared = EPUBBookService()
+
+    private struct SessionCacheKey: Hashable {
+        let path: String
+        let modified: Date?
+        let fileSize: Int?
+    }
+
+    @MainActor private var cachedSessions: [SessionCacheKey: PublicationSession] = [:]
+    @MainActor private var cacheOrder: [SessionCacheKey] = []
+    private let maxCachedSessions = 6
 
     private init() {}
 
@@ -20,10 +30,43 @@ final class EPUBBookService: Sendable {
             return session
         }
         let url = localURL(for: book, using: store)
-        return try await PublicationSession.open(sourceURL: url)
+        let key = cacheKey(for: url)
+        if let cached = cachedSessions[key] {
+            touchCacheKey(key)
+            return cached
+        }
+        let session = try await PublicationSession.open(sourceURL: url)
+        storeSession(session, for: key)
+        return session
     }
 
     func extractCoverImage(from sourceURL: URL) async -> UIImage? {
         await PublicationSession.extractCoverImage(sourceURL: sourceURL)
+    }
+
+    private func cacheKey(for url: URL) -> SessionCacheKey {
+        let standardized = url.standardizedFileURL
+        let values = try? standardized.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        return SessionCacheKey(
+            path: standardized.path,
+            modified: values?.contentModificationDate,
+            fileSize: values?.fileSize
+        )
+    }
+
+    @MainActor
+    private func touchCacheKey(_ key: SessionCacheKey) {
+        cacheOrder.removeAll { $0 == key }
+        cacheOrder.append(key)
+    }
+
+    @MainActor
+    private func storeSession(_ session: PublicationSession, for key: SessionCacheKey) {
+        cachedSessions[key] = session
+        touchCacheKey(key)
+        while cacheOrder.count > maxCachedSessions {
+            let evicted = cacheOrder.removeFirst()
+            cachedSessions.removeValue(forKey: evicted)
+        }
     }
 }
