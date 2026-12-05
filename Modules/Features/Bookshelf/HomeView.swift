@@ -801,6 +801,14 @@ struct HomeView: View {
                         handleDebugOpenBookIfNeeded()
                     }
                     #endif
+                    .task {
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        guard let topLocalEPUB = store.books
+                            .filter({ !$0.isOnline && $0.remoteSource == nil && $0.resolvedPipelineKind == .epub })
+                            .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
+                            .first else { return }
+                        await EPUBBookService.shared.prewarmLocalSessionIfNeeded(for: topLocalEPUB, using: store)
+                    }
             }
         }
         // The iPad shell and videos retain their original modal presentation, and so does an
