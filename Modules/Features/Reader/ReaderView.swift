@@ -120,6 +120,7 @@ struct ReaderView: View {
     @State var showReaderTranslation = false
     @State var showTOC = false
     @State var tocDrawerDragOffset: CGFloat? = nil
+    @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
     /// then, and for a book that is not online.
     @State var tocUncachedChapters: Set<Int>?
@@ -1863,6 +1864,51 @@ struct ReaderView: View {
         }
     }
 
+    private var tocChapterCacheKey: String {
+        "\(chapters.count)-\(chapters.first?.id.uuidString ?? "")-\(chapters.last?.id.uuidString ?? "")-\(settings.textConversion)"
+    }
+
+    private func refreshCachedTOCDisplayChapters() async {
+        let sourceChapters = chapters
+        let conversion = settings.textConversion
+        guard !sourceChapters.isEmpty else {
+            cachedTOCDisplayChapters = []
+            return
+        }
+        let converted: [BookChapter]
+        if sourceChapters.count > 200 {
+            converted = await Task.detached(priority: .userInitiated) {
+                sourceChapters.map { chapter in
+                    var display = chapter
+                    display.title = chapter.title.converted(to: conversion)
+                    display.updateTime = chapter.updateTime?.converted(to: conversion)
+                    return display
+                }
+            }.value
+        } else {
+            converted = sourceChapters.map { chapter in
+                var display = chapter
+                display.title = chapter.title.converted(to: conversion)
+                display.updateTime = chapter.updateTime?.converted(to: conversion)
+                return display
+            }
+        }
+        guard !Task.isCancelled else { return }
+        cachedTOCDisplayChapters = converted
+    }
+
+    private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
+        min(containerWidth * 0.73, 336)
+    }
+
+    private var tocDrawerSafeAreaInsets: UIEdgeInsets {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets ?? .zero
+    }
+
     private var tocDrawerTheme: ReaderTOCDrawerTheme {
         ReaderTOCDrawerTheme(
             background: modernPalette.bottomFill.opacity(0.96),
@@ -1887,7 +1933,7 @@ struct ReaderView: View {
             },
             onGesture: { [self] phase in
                 let width = max(readerViewportSize.width, UIScreen.main.bounds.width)
-                let drawerWidth = min(width * 0.78, 360)
+                let drawerWidth = readerTOCDrawerWidth(for: width)
                 switch phase {
                 case .began:
                     if showBars {
@@ -1898,12 +1944,12 @@ struct ReaderView: View {
                     tocDrawerDragOffset = max(0, min(drawerWidth, translationX))
                 case .ended(let translationX, let velocityX):
                     let shouldOpen = translationX > drawerWidth * 0.32 || velocityX > 380
-                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
+                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88)) {
                         showTOC = shouldOpen
                         tocDrawerDragOffset = nil
                     }
                 case .cancelled:
-                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
                         showTOC = false
                         tocDrawerDragOffset = nil
                     }
@@ -1919,7 +1965,7 @@ struct ReaderView: View {
     }
 
     private func closeTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+        withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
             showTOC = false
             tocDrawerDragOffset = nil
         }
@@ -1927,7 +1973,11 @@ struct ReaderView: View {
 
     private var tocDrawerOverlay: some View {
         GeometryReader { proxy in
-            let drawerWidth = min(proxy.size.width * 0.78, 360)
+            let drawerWidth = readerTOCDrawerWidth(for: proxy.size.width)
+            let safeInsets = tocDrawerSafeAreaInsets
+            let topInset = max(12, safeInsets.top - 4)
+            let bottomInset = safeInsets.bottom
+            let isDrawerInteractive = showTOC || tocDrawerDragOffset != nil
             let progress: CGFloat = {
                 if let drag = tocDrawerDragOffset {
                     if showTOC {
@@ -1943,19 +1993,14 @@ struct ReaderView: View {
             ZStack(alignment: .leading) {
                 Color.black
                     .opacity(0.32 * progress)
-                    .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {
                         closeTOCDrawer()
                     }
+                    .allowsHitTesting(showTOC)
 
                 ReaderTOCView(
-                    chapters: chapters.map { chapter in
-                        var display = chapter
-                        display.title = chapter.title.converted(to: settings.textConversion)
-                        display.updateTime = chapter.updateTime?.converted(to: settings.textConversion)
-                        return display
-                    },
+                    chapters: cachedTOCDisplayChapters.isEmpty ? chapters : cachedTOCDisplayChapters,
                     bookTitle: book?.title ?? "",
                     bookID: book?.id,
                     currentPage: currentPage,
@@ -1966,42 +2011,39 @@ struct ReaderView: View {
                     currentIndex: currentChapterIndex,
                     currentChapterID: currentTOCChapterID,
                     uncachedChapterIndexes: tocUncachedChapterIndexes,
+                    chapterCacheKey: tocChapterCacheKey,
                     drawerTheme: tocDrawerTheme,
+                    drawerTopInset: topInset,
+                    drawerBottomInset: bottomInset,
                     onCloseDrawer: { closeTOCDrawer() },
                     onSelectChapter: { jumpToTOCEntry($0) },
                     isPresented: $showTOC
                 )
-                .frame(width: drawerWidth)
-                .frame(maxHeight: .infinity)
-                .background {
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 20,
-                        topTrailingRadius: 20,
-                        style: .continuous
-                    )
-                    .fill(tocDrawerTheme.background)
-                    .ignoresSafeArea()
-                    .shadow(
-                        color: Color.black.opacity(readerTheme == .night ? 0.36 : 0.14),
-                        radius: 14,
-                        x: 4,
-                        y: 0
-                    )
-                }
+                .equatable()
+                .frame(width: drawerWidth, height: proxy.size.height)
+                .background(tocDrawerTheme.background)
                 .clipShape(
                     UnevenRoundedRectangle(
                         topLeadingRadius: 0,
                         bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 20,
-                        topTrailingRadius: 20,
+                        bottomTrailingRadius: 18,
+                        topTrailingRadius: 18,
                         style: .continuous
                     )
                 )
+                .shadow(
+                    color: Color.black.opacity(
+                        progress > 0.002
+                            ? (readerTheme == .night ? 0.42 : 0.20) * Double(min(1, progress * 3))
+                            : 0
+                    ),
+                    radius: 14,
+                    x: 5,
+                    y: 0
+                )
                 .offset(x: xOffset)
                 .gesture(
-                    DragGesture(minimumDistance: 12)
+                    DragGesture(minimumDistance: 10)
                         .onChanged { value in
                             guard showTOC,
                                   value.translation.width < 0,
@@ -2014,7 +2056,7 @@ struct ReaderView: View {
                             let dx = value.translation.width
                             let predicted = value.predictedEndTranslation.width
                             let shouldClose = dx < -drawerWidth * 0.28 || predicted < -drawerWidth * 0.5
-                            withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9)) {
+                            withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
                                 if shouldClose {
                                     showTOC = false
                                 }
@@ -2023,8 +2065,11 @@ struct ReaderView: View {
                         }
                 )
             }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            .allowsHitTesting(isDrawerInteractive)
+            .accessibilityHidden(!showTOC)
         }
-        .transition(.opacity)
+        .ignoresSafeArea()
     }
 
     /// The loading spinner stays up either because there is genuinely nothing to
@@ -2418,7 +2463,7 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
-            if showTOC || tocDrawerDragOffset != nil {
+            if !chapters.isEmpty {
                 tocDrawerOverlay
                     .zIndex(60)
             }
@@ -3107,6 +3152,9 @@ struct ReaderView: View {
             if let route = workDetailSnapshot {
                 workDetailDestination(route)
             }
+        }
+        .task(id: tocChapterCacheKey) {
+            await refreshCachedTOCDisplayChapters()
         }
         .task(id: showTOC) {
             guard showTOC else { return }
