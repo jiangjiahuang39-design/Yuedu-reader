@@ -29,6 +29,14 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
     /// in the theme's text colour.
     var settings: () -> ReaderRenderSettings? = { nil }
     private var pictures: [Int: [String: Picture]] = [:]
+    // Bounded per-adapter diagnostics: no log/set growth for an entire long book.
+    private var preflightLogKeys: Set<String> = []
+
+    private func recordPreflight(spine: Int, action: String) {
+        let key = "\(spine):\(action)"
+        guard preflightLogKeys.count < 12, preflightLogKeys.insert(key).inserted else { return }
+        AppLogger.render("reader.comments.preflight v=1 spine=\(spine) action=\(action)", level: .notice)
+    }
 
     init(base: any BrowserLayoutResourceProviding, source: (any ReaderChapterDecorationSource)?) {
         self.base = base
@@ -54,11 +62,27 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
 
     func chapterHTML(at index: Int) async throws -> String {
         let html = try await base.chapterHTML(at: index)
-        guard let source else { return html }
+        guard let source else {
+            pictures[index] = nil
+            recordPreflight(spine: index, action: "skipNoSource")
+            return html
+        }
         let title = base.chapterTitle(at: index)
-        guard let added = Self.inject(into: html, spine: index, placements: { paragraphs in
-            source.placements(forSpine: index, title: title, paragraphs: paragraphs)
-        }) else {
+        let available = SourcePerfTrace.span("reader.comments.preflight", thresholdMs: 20, measuresCPU: true) {
+            source.hasAvailableDecorations(forSpine: index, title: title)
+        }
+        guard available else {
+            pictures[index] = nil
+            recordPreflight(spine: index, action: "skipUnavailable")
+            return html
+        }
+        recordPreflight(spine: index, action: "parse")
+        let added = SourcePerfTrace.span("reader.comments.inject", thresholdMs: 20, measuresCPU: true) {
+            Self.inject(into: html, spine: index, placements: { paragraphs in
+                source.placements(forSpine: index, title: title, paragraphs: paragraphs)
+            })
+        }
+        guard let added else {
             pictures[index] = nil
             return html
         }
