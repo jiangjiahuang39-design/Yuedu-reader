@@ -1898,6 +1898,13 @@ struct ReaderView: View {
         cachedTOCDisplayChapters = converted
     }
 
+    /// Share one settle curve for buttons and both drag directions.
+    private var tocDrawerAnimation: Animation? {
+        accessibilityReduceMotion
+            ? nil
+            : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)
+    }
+
     private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
         min(containerWidth * 0.77, 350)
     }
@@ -1933,7 +1940,9 @@ struct ReaderView: View {
                     || showChangeSourceSheet
             },
             onGesture: { [self] phase in
-                let width = max(readerViewportSize.width, UIScreen.main.bounds.width)
+                let width = readerViewportSize.width > 0
+                    ? readerViewportSize.width
+                    : UIScreen.main.bounds.width
                 let drawerWidth = readerTOCDrawerWidth(for: width)
                 switch phase {
                 case .began:
@@ -1945,12 +1954,12 @@ struct ReaderView: View {
                     tocDrawerDragOffset = max(0, min(drawerWidth, translationX))
                 case .ended(let translationX, let velocityX):
                     let shouldOpen = translationX > drawerWidth * 0.28 || velocityX > 365
-                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)) {
+                    withAnimation(tocDrawerAnimation) {
                         showTOC = shouldOpen
                         tocDrawerDragOffset = nil
                     }
                 case .cancelled:
-                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
+                    withAnimation(tocDrawerAnimation) {
                         showTOC = false
                         tocDrawerDragOffset = nil
                     }
@@ -1960,14 +1969,14 @@ struct ReaderView: View {
     }
 
     func openTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.40)) {
+        withAnimation(tocDrawerAnimation) {
             showTOC = true
         }
     }
 
     private func closeTOCDrawer() {
         tocCloseDragAxis = nil
-        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.55, 0.0, 0.85, 0.35, duration: 0.34)) {
+        withAnimation(tocDrawerAnimation) {
             showTOC = false
             tocDrawerDragOffset = nil
         }
@@ -2022,6 +2031,9 @@ struct ReaderView: View {
                     isPresented: .constant(true)
                 )
                 .equatable()
+                // Keep row updates/scroll positioning out of the drawer settle
+                // transaction. The outer offset and scrim still animate.
+                .transaction { $0.animation = nil }
                 .frame(width: drawerWidth, height: proxy.size.height)
                 .clipShape(
                     UnevenRoundedRectangle(
@@ -2083,7 +2095,7 @@ struct ReaderView: View {
                         let dx = value.translation.width
                         let velocity = value.predictedEndTranslation.width - dx
                         let shouldClose = dx < -drawerWidth * 0.28 || velocity < -120 || value.predictedEndTranslation.width < -drawerWidth * 0.5
-                        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)) {
+                        withAnimation(tocDrawerAnimation) {
                             if shouldClose {
                                 showTOC = false
                             }
