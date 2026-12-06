@@ -2312,6 +2312,7 @@ struct ReaderView: View {
                     autoReadRevealPage: autoReadRevealPage,
                     autoReadRevealHandle: autoReadRevealHandle,
                     onPageChanged: { newPage, visiblePosition in
+                        epubRenderer.recordOpeningPageShown(newPage, visible: visiblePosition, engine: ctEngine)
                         scheduleCoreTextPageChanged(newPage, engine: ctEngine, visiblePosition: visiblePosition)
                     },
                     onTapZone: handleTouchAction,
