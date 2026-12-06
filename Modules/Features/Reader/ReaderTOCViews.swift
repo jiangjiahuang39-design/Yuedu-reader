@@ -508,10 +508,7 @@ struct ReaderTOCView: View, @MainActor Equatable {
             noMatchesView
         } else {
             VStack(spacing: 0) {
-                if totalPages > 0, !isSearching {
-                    pageCountText
-                        .padding(.vertical, DSSpacing.sm)
-                }
+
 
                 VerticalTOCView(
                     chapters: shown,
@@ -560,20 +557,14 @@ struct ReaderTOCView: View, @MainActor Equatable {
     private func tocList(_ shown: [BookChapter]) -> some View {
         return ScrollViewReader { proxy in
             List {
-                if totalPages > 0, !isSearching {
-                    pageCountText
-                        .padding(.vertical, DSSpacing.sm)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                }
+
 
                 Section {
                     ForEach(shown) { chapter in
                         chapterRow(chapter)
                     }
                 } header: {
-                    if showsChapterCount, totalPages <= 0, !isSearching {
+                    if showsChapterCount, !isSearching {
                         Text(String(format: localized("共 %d 章"), chapters.count))
                     }
                 }
@@ -665,12 +656,7 @@ struct ReaderTOCView: View, @MainActor Equatable {
                     TOCUncachedMark()
                 }
 
-                if showsPageNumbers {
-                    Text("\(pageNumber(for: chapter))")
-                        .font(DSFont.body)
-                        .monospacedDigit()
-                        .foregroundStyle(secondaryColor)
-                }
+
 
                 if drawerTheme != nil && current {
                     Image(systemName: "checkmark")
