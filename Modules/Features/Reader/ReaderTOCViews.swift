@@ -363,7 +363,6 @@ struct ReaderTOCView: View, @MainActor Equatable {
     var drawerTheme: ReaderTOCDrawerTheme? = nil
     var drawerTopInset: CGFloat = 0
     var drawerBottomInset: CGFloat = 0
-    var onCloseDrawer: (() -> Void)? = nil
     let onSelectChapter: (BookChapter) -> Void
 
     @Binding var isPresented: Bool
@@ -545,10 +544,7 @@ struct ReaderTOCView: View, @MainActor Equatable {
                     showsPageNumbers: showsPageNumbers,
                     uncachedChapterIndexes: uncachedChapterIndexes,
                     order: order,
-                    onSelectChapter: { chapter in
-                        onSelectChapter(chapter)
-                        isPresented = false
-                    }
+                    onSelectChapter: selectChapter
                 )
             }
         }
@@ -632,6 +628,12 @@ struct ReaderTOCView: View, @MainActor Equatable {
         }
     }
 
+    private func selectChapter(_ chapter: BookChapter) {
+        onSelectChapter(chapter)
+        // Drawer dismissal and navigation are sequenced by its owner.
+        if drawerTheme == nil { isPresented = false }
+    }
+
     /// One row, set as a detail page's 目錄 was (maintainer, 2026-11-12): the title in body
     /// text, a hairline between rows. Spaced as a List spaces its rows (2026-11-18).
     private func chapterRow(_ chapter: BookChapter) -> some View {
@@ -641,15 +643,7 @@ struct ReaderTOCView: View, @MainActor Equatable {
         let primaryColor = drawerTheme.map { current ? $0.accent : $0.primaryText } ?? DSColor.textPrimary
         let secondaryColor = drawerTheme?.secondaryText ?? DSColor.textSecondary
         return Button {
-            if let onCloseDrawer {
-                onCloseDrawer()
-                DispatchQueue.main.async {
-                    onSelectChapter(chapter)
-                }
-            } else {
-                onSelectChapter(chapter)
-                isPresented = false
-            }
+            selectChapter(chapter)
         } label: {
             HStack(spacing: 6) {
                 if chapter.level > 0 {
