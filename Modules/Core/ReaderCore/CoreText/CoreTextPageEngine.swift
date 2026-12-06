@@ -342,6 +342,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
     var writingModes: BookWritingModes?
 
     private var currentBookId: String?
+    private var deferredByteScanBookID: String?
     private var chapterByteScanTask: Task<Void, Never>?
     private var startupBeganUptime: TimeInterval?
     private var didLogProgressFallback = false
@@ -493,7 +494,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
     /// first chapter's admission and lays it out with whichever engine that picks,
     /// asking this one through `preloadChapter(at:)` only on a fallback. Building
     /// chapter 0 here as well laid it out twice on every open of a browser book.
-    func start(renderSize: CGSize, bookId: String, preloadingFirstChapter: Bool) async {
+    func start(renderSize: CGSize, bookId: String, preloadingFirstChapter: Bool, deferUncachedByteScan: Bool = false) async {
         startupBeganUptime = ProcessInfo.processInfo.systemUptime
         self.renderSize = renderSize
         updateBuilderRenderSize(renderSize)
@@ -512,6 +513,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         // 1. Background scan of all chapter data sizes (does not block the main open-book flow)
         chapterByteScanTask?.cancel()
         chapterByteScanTask = nil
+        deferredByteScanBookID = nil
         chapterByteSizes = []
         contentUnitMap = nil
         if let cached = attributedBuilder.cachedChapterByteSizes(),
@@ -522,12 +524,11 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
             startupTrace("byteScan cacheHit chapters=\(cached.count) totalBytes=\(cached.reduce(0, +))")
             rebuildPageOffsets()
             onChapterReady?(nil)
+        } else if deferUncachedByteScan && !attributedBuilder.prefersLazyByteScan {
+            deferredByteScanBookID = bookId
+            startupTrace("byteScan deferred until opening target")
         } else {
-            startupTrace("byteScan launch mode=background")
-            chapterByteScanTask = Task(priority: .utility) { [weak self] in
-                guard let self else { return }
-                await self.scanChapterByteSizes(for: bookId)
-            }
+            launchByteScan(for: bookId)
         }
 
         // 2. Load chapter 0. Restore targets are supplied by ReaderNavigator/ReaderView;
@@ -561,6 +562,21 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         // Installs happen on the main actor between awaits; poll at frame pace.
         while _layouts[spineIndex] == nil, preloadTasks[spineIndex] != nil {
             try? await Task.sleep(nanoseconds: 16_000_000)
+        }
+    }
+
+    func resumeOpeningByteScan(reason: String) {
+        guard let bookID = deferredByteScanBookID else { return }
+        deferredByteScanBookID = nil
+        guard !isTornDown, currentBookId == bookID else { return }
+        startupTrace("byteScan resumed reason=\(reason)")
+        launchByteScan(for: bookID)
+    }
+
+    private func launchByteScan(for bookID: String) {
+        chapterByteScanTask = Task(priority: .utility) { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            await self.scanChapterByteSizes(for: bookID)
         }
     }
 
@@ -835,6 +851,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         )
         if cause == .readerTeardown {
             isTornDown = true
+            deferredByteScanBookID = nil
             chapterByteScanTask?.cancel()
             chapterByteScanTask = nil
         }
