@@ -49,6 +49,7 @@ final class EPUBBookService: @unchecked Sendable {
     }
 
     @MainActor private var cachedSessions: [SessionCacheKey: PublicationSession] = [:]
+    @MainActor private var openingSessions: [SessionCacheKey: Task<PublicationSession, Error>] = [:]
     @MainActor private var cacheOrder: [SessionCacheKey] = []
     @MainActor private var cachedWritingModes: [ObjectIdentifier: BookWritingModes] = [:]
     @MainActor private var cachedTOCChapters: [ObjectIdentifier: [BookChapter]] = [:]
@@ -143,8 +144,8 @@ final class EPUBBookService: @unchecked Sendable {
         guard let idx = warmEngines.firstIndex(where: {
             $0.bookIdentifier == bookIdentifier
                 && $0.sessionID == sessionID
-                && $0.renderSize == renderSize
-                && $0.settings == settings
+                && $0.browserEngine.renderSize == renderSize
+                && $0.browserEngine.renderSettings == settings
         }) else {
             return nil
         }
@@ -193,15 +194,25 @@ final class EPUBBookService: @unchecked Sendable {
             }
             return session
         }
-        let url = localURL(for: book, using: store)
+        return try await openLocalSession(at: localURL(for: book, using: store))
+    }
+
+    @MainActor
+    private func openLocalSession(at url: URL) async throws -> PublicationSession {
         let key = cacheKey(for: url)
         if let cached = cachedSessions[key] {
             touchCacheKey(key)
             return cached
         }
-        let session = try await PublicationSession.open(sourceURL: url)
-        storeSession(session, for: key)
-        return session
+        if let opening = openingSessions[key] { return try await opening.value }
+        let opening = Task { @MainActor in
+            defer { openingSessions.removeValue(forKey: key) }
+            let session = try await PublicationSession.open(sourceURL: url)
+            storeSession(session, for: key)
+            return session
+        }
+        openingSessions[key] = opening
+        return try await opening.value
     }
 
     @MainActor
@@ -209,12 +220,7 @@ final class EPUBBookService: @unchecked Sendable {
         guard !book.isOnline,
               book.remoteSource == nil,
               book.resolvedPipelineKind == .epub else { return }
-        let url = localURL(for: book, using: store)
-        let key = cacheKey(for: url)
-        guard cachedSessions[key] == nil else { return }
-        if let session = try? await PublicationSession.open(sourceURL: url) {
-            storeSession(session, for: key)
-        }
+        _ = try? await openLocalSession(at: localURL(for: book, using: store))
     }
 
     func extractCoverImage(from sourceURL: URL) async -> UIImage? {
