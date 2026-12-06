@@ -1945,12 +1945,12 @@ struct ReaderView: View {
                     tocDrawerDragOffset = max(0, min(drawerWidth, translationX))
                 case .ended(let translationX, let velocityX):
                     let shouldOpen = translationX > drawerWidth * 0.28 || velocityX > 365
-                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
+                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)) {
                         showTOC = shouldOpen
                         tocDrawerDragOffset = nil
                     }
                 case .cancelled:
-                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.24)) {
+                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
                         showTOC = false
                         tocDrawerDragOffset = nil
                     }
@@ -1960,14 +1960,14 @@ struct ReaderView: View {
     }
 
     func openTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
+        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.25, 0.1, 0.25, 1.0, duration: 0.35)) {
             showTOC = true
         }
     }
 
     private func closeTOCDrawer() {
         tocCloseDragAxis = nil
-        withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.28)) {
+        withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.34)) {
             showTOC = false
             tocDrawerDragOffset = nil
         }
@@ -2023,7 +2023,6 @@ struct ReaderView: View {
                 )
                 .equatable()
                 .frame(width: drawerWidth, height: proxy.size.height)
-                .background(tocDrawerTheme.background)
                 .clipShape(
                     UnevenRoundedRectangle(
                         topLeadingRadius: 0,
@@ -2033,16 +2032,26 @@ struct ReaderView: View {
                         style: .continuous
                     )
                 )
-                .shadow(
-                    color: Color.black.opacity(
-                        progress > 0.002
-                            ? (readerTheme == .night ? 0.42 : 0.20) * Double(min(1, progress * 3))
-                            : 0
-                    ),
-                    radius: 14,
-                    x: 5,
-                    y: 0
-                )
+                .background {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 18,
+                        topTrailingRadius: 18,
+                        style: .continuous
+                    )
+                    .fill(tocDrawerTheme.background)
+                    .shadow(
+                        color: Color.black.opacity(
+                            progress > 0.002
+                                ? (readerTheme == .night ? 0.42 : 0.20) * Double(min(1, progress * 3))
+                                : 0
+                        ),
+                        radius: 14,
+                        x: 5,
+                        y: 0
+                    )
+                }
                 .offset(x: xOffset)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
@@ -2074,7 +2083,7 @@ struct ReaderView: View {
                         let dx = value.translation.width
                         let velocity = value.predictedEndTranslation.width - dx
                         let shouldClose = dx < -drawerWidth * 0.28 || velocity < -120 || value.predictedEndTranslation.width < -drawerWidth * 0.5
-                        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
+                        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)) {
                             if shouldClose {
                                 showTOC = false
                             }
@@ -2359,7 +2368,7 @@ struct ReaderView: View {
                         accent: autoReadChrome.accent,
                         onOpenTOC: {
                             withAnimation(DSAnimation.standard) { showAutoReadPanel = false }
-                            showTOC = true
+                            openTOCDrawer()
                         },
                         onOpenReadingMenu: {
                             withAnimation(DSAnimation.standard) { showAutoReadPanel = false }
@@ -3174,6 +3183,8 @@ struct ReaderView: View {
         }
         .task(id: showTOC) {
             guard showTOC else { return }
+            try? await Task.sleep(for: .milliseconds(380))
+            guard !Task.isCancelled, showTOC else { return }
             await scanTOCCacheMarks()
         }
         .sheet(isPresented: $showBookmarkList) {
@@ -3544,7 +3555,7 @@ struct ReaderView: View {
         case .toggleBookmark:
             toggleCurrentPageBookmark()
         case .tableOfContents:
-            showTOC = true
+            openTOCDrawer()
         case .changeSource:
             // Wherever the toolbar offers 換源 (feedback #80).
             guard canChangeModernSource else { return }
