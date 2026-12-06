@@ -37,10 +37,20 @@ struct ReaderCommentPlacements: Equatable, Sendable {
 /// is where it was whether the comments have arrived, are off, or change.
 @MainActor
 protocol ReaderChapterDecorationSource: AnyObject {
+    /// Cheap preflight before parsing HTML into paragraphs. False means there
+    /// are no placements available now. Implementations may start an async load
+    /// here and use their existing update notification when data arrives.
+    func hasAvailableDecorations(forSpine spineIndex: Int, title: String) -> Bool
+
     /// The chapter's comments on `paragraphs` — the chapter's paragraphs' text, in order, its
     /// title among them or not — or nil when it has none yet. A source that does not have a
     /// chapter's asks for them and says so later (the reader then lays the chapter out again).
     func placements(forSpine spineIndex: Int, title: String, paragraphs: [String]) -> ReaderCommentPlacements?
+}
+
+extension ReaderChapterDecorationSource {
+    // Preserve behavior for sources that need paragraphs to decide availability.
+    func hasAvailableDecorations(forSpine spineIndex: Int, title: String) -> Bool { true }
 }
 
 /// Draws the pieces a `ReaderChapterDecorationSource` adds, through the chapter renderer a
