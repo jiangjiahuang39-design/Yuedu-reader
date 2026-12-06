@@ -520,7 +520,9 @@ final class EPUBPageRenderer: ObservableObject {
         renderSize: CGSize,
         settings: ReaderRenderSettings,
         continuousScrolling: Bool = false,
-        initialSpineIndex: Int = 0
+        initialSpineIndex: Int = 0,
+        initialCharOffset: Int = 0,
+        initialTranslationOffset: Int? = nil
     ) {
         layoutMode = session.layoutMode
         pageProgressionDirection = session.pageProgressionDirection
@@ -649,7 +651,20 @@ final class EPUBPageRenderer: ObservableObject {
             )
             Task {
                 let start = SourcePerfTrace.now
+                guard renderer.engine === browserEngine else { return }
+                if !continuousScrolling {
+                    browserEngine.initialPageTarget = CoreTextReadingPosition(
+                        spineIndex: initialSpineIndex, charOffset: max(0, initialCharOffset),
+                        translationOffset: initialTranslationOffset)
+                    browserEngine.onInitialPageAvailable = { [weak renderer, weak browserEngine] in
+                        guard let renderer, let browserEngine, renderer.engine === browserEngine else { return }
+                        SourcePerfTrace.record("reader.open.targetPageReady", "spine=\(initialSpineIndex)", since: start, thresholdMs: 0)
+                        renderer.isCoreTextReady = true
+                    }
+                }
                 await browserEngine.start(renderSize: size, bookId: bookIdentifier)
+                browserEngine.onInitialPageAvailable = nil
+                browserEngine.initialPageTarget = nil
                 SourcePerfTrace.record("reader.open.engineStart", "spine=\(initialSpineIndex)", since: start, thresholdMs: 0)
                 guard renderer.engine === browserEngine else { return }
                 EPUBBookService.shared.storeWarmEngine(warmEntry)
