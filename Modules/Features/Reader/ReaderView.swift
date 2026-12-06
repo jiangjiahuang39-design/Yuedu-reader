@@ -120,6 +120,7 @@ struct ReaderView: View {
     @State var showReaderTranslation = false
     @State var showTOC = false
     @State var tocDrawerDragOffset: CGFloat? = nil
+    @State private var tocCloseDragAxis: Axis? = nil
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
     /// then, and for a book that is not online.
@@ -1898,7 +1899,7 @@ struct ReaderView: View {
     }
 
     private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
-        min(containerWidth * 0.73, 336)
+        min(containerWidth * 0.77, 350)
     }
 
     private var tocDrawerSafeAreaInsets: UIEdgeInsets {
@@ -1944,12 +1945,12 @@ struct ReaderView: View {
                     tocDrawerDragOffset = max(0, min(drawerWidth, translationX))
                 case .ended(let translationX, let velocityX):
                     let shouldOpen = translationX > drawerWidth * 0.28 || velocityX > 365
-                    withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
+                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
                         showTOC = shouldOpen
                         tocDrawerDragOffset = nil
                     }
                 case .cancelled:
-                    withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
+                    withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.24)) {
                         showTOC = false
                         tocDrawerDragOffset = nil
                     }
@@ -1959,13 +1960,14 @@ struct ReaderView: View {
     }
 
     func openTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
+        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
             showTOC = true
         }
     }
 
     private func closeTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
+        tocCloseDragAxis = nil
+        withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.28)) {
             showTOC = false
             tocDrawerDragOffset = nil
         }
@@ -2045,20 +2047,34 @@ struct ReaderView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 10)
+                DragGesture(minimumDistance: 4)
                     .onChanged { value in
-                        guard showTOC,
-                              value.translation.width < 0,
-                              abs(value.translation.width) > abs(value.translation.height)
-                        else { return }
-                        tocDrawerDragOffset = max(-drawerWidth, value.translation.width)
+                        guard showTOC else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if tocCloseDragAxis == nil {
+                            guard max(abs(dx), abs(dy)) >= 10 else { return }
+                            if dx < 0, abs(dx) > abs(dy) * 1.6 {
+                                tocCloseDragAxis = .horizontal
+                            } else {
+                                tocCloseDragAxis = .vertical
+                                return
+                            }
+                        }
+                        guard tocCloseDragAxis == .horizontal else { return }
+                        tocDrawerDragOffset = max(-drawerWidth, min(0, dx))
                     }
                     .onEnded { value in
-                        guard showTOC else { return }
+                        let wasHorizontal = (tocCloseDragAxis == .horizontal)
+                        tocCloseDragAxis = nil
+                        guard showTOC, wasHorizontal else {
+                            tocDrawerDragOffset = nil
+                            return
+                        }
                         let dx = value.translation.width
                         let velocity = value.predictedEndTranslation.width - dx
                         let shouldClose = dx < -drawerWidth * 0.28 || velocity < -120 || value.predictedEndTranslation.width < -drawerWidth * 0.5
-                        withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
+                        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.26)) {
                             if shouldClose {
                                 showTOC = false
                             }
