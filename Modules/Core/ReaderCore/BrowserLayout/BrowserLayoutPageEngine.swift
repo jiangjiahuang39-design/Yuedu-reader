@@ -1628,6 +1628,14 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
     }
 
     func renderSnapshot(forPage globalPage: Int) -> UIImage? {
+        // Synchronous scope only: never leave a main-thread activity open across await.
+        let synchronousPerfStart = SourcePerfTrace.cpuStart()
+        MainThreadActivity.push("reader.browser.snapshot")
+        defer {
+            MainThreadActivity.pop()
+            SourcePerfTrace.record("reader.browser.snapshot", since: synchronousPerfStart, thresholdMs: 20)
+        }
+
         let (spine, local) = localPosition(for: globalPage)
         switch choices[spine] ?? .browser {
         case .browser:
