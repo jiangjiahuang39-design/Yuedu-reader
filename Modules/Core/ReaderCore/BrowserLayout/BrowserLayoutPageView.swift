@@ -312,6 +312,14 @@ final class BrowserLayoutPageView: UIView, UIGestureRecognizerDelegate, @preconc
     }
 
     override func draw(_ rect: CGRect) {
+        // Synchronous scope only: never leave a main-thread activity open across await.
+        let synchronousPerfStart = SourcePerfTrace.cpuStart()
+        MainThreadActivity.push("reader.browser.draw")
+        defer {
+            MainThreadActivity.pop()
+            SourcePerfTrace.record("reader.browser.draw", since: synchronousPerfStart, thresholdMs: 20)
+        }
+
         guard let context = UIGraphicsGetCurrentContext() else { return }
         // Measures tile command generation only; Core Animation can rasterize
         // the recorded commands later. Compare this span with Hitches' app
