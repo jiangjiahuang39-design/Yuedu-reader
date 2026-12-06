@@ -588,10 +588,13 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         if usesViewportScrolling { rebuildOffsets(); return }
         // The delegate starts without building chapter 0: admission below decides
         // its engine, and only a fallback asks the delegate to lay it out.
-        await delegate.start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: false)
+        await delegate.start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: false,
+                             deferUncachedByteScan: initialPageTarget != nil)
         delegateStarted = true
         let targetSpine = (0..<resource.chapterCount).contains(initialSpineIndex) ? initialSpineIndex : 0
         await preloadChapter(at: targetSpine)
+        // Covers fallback pages and hosts which never deliver a matching visible callback.
+        delegate.resumeOpeningByteScan(reason: "targetPreloadFinished")
         #if DEBUG
         // Diagnostics hook: `-warmup-chapters <N>` preloads chapters 0..<N at
         // launch so a run covers gallery/album chapters without manual page
@@ -605,6 +608,10 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             }
         }
         #endif
+    }
+
+    func openingTargetWasShown() {
+        delegate.resumeOpeningByteScan(reason: "visiblePageCallback")
     }
 
     /// Reports cancellation/supersession separately from a chapter that cannot
