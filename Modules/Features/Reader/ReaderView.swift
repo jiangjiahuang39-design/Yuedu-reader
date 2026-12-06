@@ -1960,14 +1960,14 @@ struct ReaderView: View {
     }
 
     func openTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.25, 0.1, 0.25, 1.0, duration: 0.35)) {
+        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.40)) {
             showTOC = true
         }
     }
 
     private func closeTOCDrawer() {
         tocCloseDragAxis = nil
-        withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.34)) {
+        withAnimation(accessibilityReduceMotion ? nil : .timingCurve(0.55, 0.0, 0.85, 0.35, duration: 0.34)) {
             showTOC = false
             tocDrawerDragOffset = nil
         }
