@@ -521,12 +521,12 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
            cached.contains(where: { $0 > 0 }) {
             chapterByteSizes = cached
             contentUnitMap = ReaderContentUnitMap(chapterUnitCounts: cached)
-            startupTrace("byteScan cacheHit chapters=\(cached.count) totalBytes=\(cached.reduce(0, +))")
+            AppLogger.render("byteScan cacheHit chapters=\(cached.count) totalBytes=\(cached.reduce(0, +))", level: .notice)
             rebuildPageOffsets()
             onChapterReady?(nil)
         } else if deferUncachedByteScan && !attributedBuilder.prefersLazyByteScan {
             deferredByteScanBookID = bookId
-            startupTrace("byteScan deferred until opening target")
+            AppLogger.render("byteScan deferred until opening target", level: .notice)
         } else {
             launchByteScan(for: bookId)
         }
@@ -569,7 +569,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         guard let bookID = deferredByteScanBookID else { return }
         deferredByteScanBookID = nil
         guard !isTornDown, currentBookId == bookID else { return }
-        startupTrace("byteScan resumed reason=\(reason)")
+        AppLogger.render("byteScan resumed reason=\(reason)", level: .notice)
         launchByteScan(for: bookID)
     }
 
@@ -594,7 +594,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
 
     private func scanChapterByteSizes(for bookId: String) async {
         let totalChapters = attributedBuilder.chapterCount
-        startupTrace("byteScan begin bookId=\(bookId) chapters=\(totalChapters) mode=builder")
+        AppLogger.render("byteScan begin bookId=\(bookId) chapters=\(totalChapters) mode=builder", level: .notice)
 
         // Lazy path: online books skip the full O(N) scan.
         // Sizes are filled incrementally via notifyChapterDataChanged.
@@ -620,7 +620,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         chapterByteSizes = sizes
         contentUnitMap = ReaderContentUnitMap(chapterUnitCounts: sizes)
         let totalBytes = sizes.reduce(0, +)
-        startupTrace("byteScan done chapters=\(sizes.count) totalBytes=\(totalBytes)")
+        AppLogger.render("byteScan done chapters=\(sizes.count) totalBytes=\(totalBytes)", level: .notice)
         builder.saveChapterByteSizes(sizes)
         rebuildPageOffsets()
         onChapterReady?(nil)
