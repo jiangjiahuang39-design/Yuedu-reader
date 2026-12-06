@@ -12,6 +12,92 @@ private enum ReaderSettingsDeferredPresentationRoute {
     case paywall(PremiumFeature)
 }
 
+// The reader owns the reference without subscribing to each drag sample.
+private final class ReaderDrawerMotion: ObservableObject {
+    @Published var offset: CGFloat?
+    var closeAxis: Axis?
+}
+
+private struct ReaderDrawerSurface<Panel: View>: View {
+    @ObservedObject var motion: ReaderDrawerMotion
+    let showTOC: Bool
+    let selectionPending: Bool
+    let drawerWidth: CGFloat
+    let size: CGSize
+    let fill: Color
+    let night: Bool
+    let close: () -> Void
+    let panel: Panel
+
+    var body: some View {
+        let isDrawerInteractive = showTOC || motion.offset != nil
+        let progress: CGFloat = {
+            if let drag = motion.offset {
+                if showTOC {
+                    return max(0, min(1, 1 + drag / drawerWidth))
+                } else {
+                    return max(0, min(1, drag / drawerWidth))
+                }
+            }
+            return showTOC ? 1 : 0
+        }()
+        let xOffset = -drawerWidth * (1 - progress)
+
+        ZStack(alignment: .leading) {
+            Color.black
+                .opacity(0.32 * progress)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    close()
+                }
+                .allowsHitTesting(showTOC)
+
+            panel
+                .frame(width: drawerWidth, height: size.height)
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 18,
+                        topTrailingRadius: 18,
+                        style: .continuous
+                    )
+                )
+                .background {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 18,
+                        topTrailingRadius: 18,
+                        style: .continuous
+                    )
+                    .fill(fill)
+                    .shadow(
+                        color: Color.black.opacity(
+                            progress > 0.002
+                                ? (night ? 0.42 : 0.20) * Double(min(1, progress * 3))
+                                : 0
+                        ),
+                        radius: 14,
+                        x: 5,
+                        y: 0
+                    )
+                }
+                // Resolve the list and its backing shape as one moving panel.
+                .geometryGroup()
+                .offset(x: xOffset)
+        }
+        .frame(width: size.width, height: size.height, alignment: .leading)
+        .overlay {
+            if selectionPending {
+                Color.clear.contentShape(Rectangle()).onTapGesture { }
+            }
+        }
+        .allowsHitTesting(isDrawerInteractive || selectionPending)
+        .accessibilityHidden(!showTOC)
+    }
+}
+
 // MARK: - Main Reader View
 struct ReaderView: View {
     let bookId: UUID
@@ -119,9 +205,8 @@ struct ReaderView: View {
     @State var readerTranslationSelection = ""
     @State var showReaderTranslation = false
     @State var showTOC = false
-    @State var tocDrawerDragOffset: CGFloat? = nil
+    @State private var drawerMotion = ReaderDrawerMotion()
     @State private var pendingTOCSelection: UUID?
-    @State private var tocCloseDragAxis: Axis? = nil
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
     /// then, and for a book that is not online.
@@ -836,21 +921,6 @@ struct ReaderView: View {
 
         let charOffset = tocAnchorOffset(for: chapter, engine: engine) ?? 0
         return CoreTextReadingPosition(spineIndex: spineIndex, charOffset: charOffset)
-    }
-
-    private var tocPageOffsets: [UUID: Int] {
-        guard let engine = epubRenderer.engine, usesCoreTextEPUB else { return [:] }
-        var offsets: [UUID: Int] = [:]
-        for chapter in chapters {
-            // Resolve the entry's anchor to a char offset so sub-sections of one spine map to
-            // distinct pages; fall back to the spine start when the anchor isn't laid out yet.
-            let position = tocPosition(for: chapter, engine: engine)
-            offsets[chapter.id] = engine.pageIndex(
-                forSpine: position.spineIndex,
-                charOffset: position.charOffset
-            )
-        }
-        return offsets
     }
 
     private var localEPUBBookIdentifier: String? {
@@ -1903,7 +1973,7 @@ struct ReaderView: View {
     private var tocDrawerAnimation: Animation? {
         accessibilityReduceMotion
             ? nil
-            : .spring(response: 0.45, dampingFraction: 0.95, blendDuration: 0)
+            : .spring(response: 0.42, dampingFraction: 0.94, blendDuration: 0)
     }
 
     private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
@@ -1932,7 +2002,7 @@ struct ReaderView: View {
         readerNavigator?.bindLeftEdgeDrawer(
             isBlocked: { [self] in
                 showTOC
-                    || tocDrawerDragOffset != nil
+                    || drawerMotion.offset != nil
                     || pendingTOCSelection != nil
                     || showSettings
                     || showQuickThemePanel
@@ -1951,19 +2021,19 @@ struct ReaderView: View {
                     if showBars {
                         setReaderChromeVisible(false)
                     }
-                    tocDrawerDragOffset = 0
+                    drawerMotion.offset = 0
                 case .changed(let translationX):
-                    tocDrawerDragOffset = max(0, min(drawerWidth, translationX))
+                    drawerMotion.offset = max(0, min(drawerWidth, translationX))
                 case .ended(let translationX, let velocityX):
                     let shouldOpen = translationX > drawerWidth * 0.28 || velocityX > 365
                     withAnimation(tocDrawerAnimation) {
                         showTOC = shouldOpen
-                        tocDrawerDragOffset = nil
+                        drawerMotion.offset = nil
                     }
                 case .cancelled:
                     withAnimation(tocDrawerAnimation) {
                         showTOC = false
-                        tocDrawerDragOffset = nil
+                        drawerMotion.offset = nil
                     }
                 }
             }
@@ -1978,10 +2048,10 @@ struct ReaderView: View {
     }
 
     private func closeTOCDrawer() {
-        tocCloseDragAxis = nil
+        drawerMotion.closeAxis = nil
         withAnimation(tocDrawerAnimation) {
             showTOC = false
-            tocDrawerDragOffset = nil
+            drawerMotion.offset = nil
         }
     }
 
@@ -1989,12 +2059,12 @@ struct ReaderView: View {
         guard showTOC, pendingTOCSelection == nil else { return }
         let token = UUID()
         pendingTOCSelection = token
-        tocCloseDragAxis = nil
+        drawerMotion.closeAxis = nil
         // A navigation can replace the list's data. Wait for the *visual* end
         // of the spring, not the next run loop or a guessed delay.
         withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
             showTOC = false
-            tocDrawerDragOffset = nil
+            drawerMotion.offset = nil
         } completion: {
             guard pendingTOCSelection == token else { return }
             pendingTOCSelection = nil
@@ -2009,36 +2079,20 @@ struct ReaderView: View {
             let safeInsets = tocDrawerSafeAreaInsets
             let topInset = max(12, safeInsets.top - 4)
             let bottomInset = safeInsets.bottom
-            let isDrawerInteractive = showTOC || tocDrawerDragOffset != nil
-            let progress: CGFloat = {
-                if let drag = tocDrawerDragOffset {
-                    if showTOC {
-                        return max(0, min(1, 1 + drag / drawerWidth))
-                    } else {
-                        return max(0, min(1, drag / drawerWidth))
-                    }
-                }
-                return showTOC ? 1 : 0
-            }()
-            let xOffset = -drawerWidth * (1 - progress)
-
-            ZStack(alignment: .leading) {
-                Color.black
-                    .opacity(0.32 * progress)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        closeTOCDrawer()
-                    }
-                    .allowsHitTesting(showTOC)
-
-                ReaderTOCView(
+            ReaderDrawerSurface(
+                motion: drawerMotion, showTOC: showTOC,
+                selectionPending: pendingTOCSelection != nil,
+                drawerWidth: drawerWidth, size: proxy.size,
+                fill: tocDrawerTheme.background, night: readerTheme == .night,
+                close: { closeTOCDrawer() },
+                panel: ReaderTOCView(
                     chapters: cachedTOCDisplayChapters.isEmpty ? chapters : cachedTOCDisplayChapters,
                     bookTitle: book?.title ?? "",
                     bookID: book?.id,
                     currentPage: currentPage,
                     totalPages: 0,
                     tocLayoutMode: .from(writingMode: bookDirection.principalMode),
-                    pageOffsets: tocPageOffsets,
+                    pageOffsets: [:], // This drawer never displays page numbers.
                     showsPageNumbers: false,
                     currentIndex: currentChapterIndex,
                     currentChapterID: currentTOCChapterID,
@@ -2051,64 +2105,30 @@ struct ReaderView: View {
                     isPresented: .constant(true)
                 )
                 .equatable()
-                .frame(width: drawerWidth, height: proxy.size.height)
-                .clipShape(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 18,
-                        topTrailingRadius: 18,
-                        style: .continuous
-                    )
-                )
-                .background {
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 18,
-                        topTrailingRadius: 18,
-                        style: .continuous
-                    )
-                    .fill(tocDrawerTheme.background)
-                    .shadow(
-                        color: Color.black.opacity(
-                            progress > 0.002
-                                ? (readerTheme == .night ? 0.42 : 0.20) * Double(min(1, progress * 3))
-                                : 0
-                        ),
-                        radius: 14,
-                        x: 5,
-                        y: 0
-                    )
-                }
-                // Resolve the list and its backing shape as one moving panel.
-                .geometryGroup()
-                .offset(x: xOffset)
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 4)
                     .onChanged { value in
                         guard showTOC else { return }
                         let dx = value.translation.width
                         let dy = value.translation.height
-                        if tocCloseDragAxis == nil {
+                        if drawerMotion.closeAxis == nil {
                             guard max(abs(dx), abs(dy)) >= 10 else { return }
                             if dx < 0, abs(dx) > abs(dy) * 1.6 {
-                                tocCloseDragAxis = .horizontal
+                                drawerMotion.closeAxis = .horizontal
                             } else {
-                                tocCloseDragAxis = .vertical
+                                drawerMotion.closeAxis = .vertical
                                 return
                             }
                         }
-                        guard tocCloseDragAxis == .horizontal else { return }
-                        tocDrawerDragOffset = max(-drawerWidth, min(0, dx))
+                        guard drawerMotion.closeAxis == .horizontal else { return }
+                        drawerMotion.offset = max(-drawerWidth, min(0, dx))
                     }
                     .onEnded { value in
-                        let wasHorizontal = (tocCloseDragAxis == .horizontal)
-                        tocCloseDragAxis = nil
+                        let wasHorizontal = (drawerMotion.closeAxis == .horizontal)
+                        drawerMotion.closeAxis = nil
                         guard showTOC, wasHorizontal else {
-                            tocDrawerDragOffset = nil
+                            drawerMotion.offset = nil
                             return
                         }
                         let dx = value.translation.width
@@ -2118,17 +2138,10 @@ struct ReaderView: View {
                             if shouldClose {
                                 showTOC = false
                             }
-                            tocDrawerDragOffset = nil
+                            drawerMotion.offset = nil
                         }
                     }
             )
-            .overlay {
-                if pendingTOCSelection != nil {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { }
-                }
-            }
-            .allowsHitTesting(isDrawerInteractive || pendingTOCSelection != nil)
-            .accessibilityHidden(!showTOC)
         }
         .ignoresSafeArea()
     }
