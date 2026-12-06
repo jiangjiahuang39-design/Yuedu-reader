@@ -1943,13 +1943,13 @@ struct ReaderView: View {
                 case .changed(let translationX):
                     tocDrawerDragOffset = max(0, min(drawerWidth, translationX))
                 case .ended(let translationX, let velocityX):
-                    let shouldOpen = translationX > drawerWidth * 0.32 || velocityX > 380
-                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88)) {
+                    let shouldOpen = translationX > drawerWidth * 0.28 || velocityX > 365
+                    withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
                         showTOC = shouldOpen
                         tocDrawerDragOffset = nil
                     }
                 case .cancelled:
-                    withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
+                    withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
                         showTOC = false
                         tocDrawerDragOffset = nil
                     }
@@ -1959,13 +1959,13 @@ struct ReaderView: View {
     }
 
     func openTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88)) {
+        withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
             showTOC = true
         }
     }
 
     private func closeTOCDrawer() {
-        withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
+        withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
             showTOC = false
             tocDrawerDragOffset = nil
         }
@@ -2004,10 +2004,10 @@ struct ReaderView: View {
                     bookTitle: book?.title ?? "",
                     bookID: book?.id,
                     currentPage: currentPage,
-                    totalPages: renderedPageCount,
+                    totalPages: 0,
                     tocLayoutMode: .from(writingMode: bookDirection.principalMode),
                     pageOffsets: tocPageOffsets,
-                    showsPageNumbers: book?.isOnline != true,
+                    showsPageNumbers: false,
                     currentIndex: currentChapterIndex,
                     currentChapterID: currentTOCChapterID,
                     uncachedChapterIndexes: tocUncachedChapterIndexes,
@@ -2017,7 +2017,7 @@ struct ReaderView: View {
                     drawerBottomInset: bottomInset,
                     onCloseDrawer: { closeTOCDrawer() },
                     onSelectChapter: { jumpToTOCEntry($0) },
-                    isPresented: $showTOC
+                    isPresented: .constant(true)
                 )
                 .equatable()
                 .frame(width: drawerWidth, height: proxy.size.height)
@@ -2042,30 +2042,30 @@ struct ReaderView: View {
                     y: 0
                 )
                 .offset(x: xOffset)
-                .gesture(
-                    DragGesture(minimumDistance: 10)
-                        .onChanged { value in
-                            guard showTOC,
-                                  value.translation.width < 0,
-                                  abs(value.translation.width) > abs(value.translation.height)
-                            else { return }
-                            tocDrawerDragOffset = max(-drawerWidth, value.translation.width)
-                        }
-                        .onEnded { value in
-                            guard showTOC else { return }
-                            let dx = value.translation.width
-                            let predicted = value.predictedEndTranslation.width
-                            let shouldClose = dx < -drawerWidth * 0.28 || predicted < -drawerWidth * 0.5
-                            withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
-                                if shouldClose {
-                                    showTOC = false
-                                }
-                                tocDrawerDragOffset = nil
-                            }
-                        }
-                )
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)
+                    .onChanged { value in
+                        guard showTOC,
+                              value.translation.width < 0,
+                              abs(value.translation.width) > abs(value.translation.height)
+                        else { return }
+                        tocDrawerDragOffset = max(-drawerWidth, value.translation.width)
+                    }
+                    .onEnded { value in
+                        guard showTOC else { return }
+                        let dx = value.translation.width
+                        let velocity = value.predictedEndTranslation.width - dx
+                        let shouldClose = dx < -drawerWidth * 0.28 || velocity < -120 || value.predictedEndTranslation.width < -drawerWidth * 0.5
+                        withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.20)) {
+                            if shouldClose {
+                                showTOC = false
+                            }
+                            tocDrawerDragOffset = nil
+                        }
+                    }
+            )
             .allowsHitTesting(isDrawerInteractive)
             .accessibilityHidden(!showTOC)
         }
