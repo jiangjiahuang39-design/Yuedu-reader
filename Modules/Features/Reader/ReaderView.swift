@@ -1973,7 +1973,7 @@ struct ReaderView: View {
     private var tocDrawerAnimation: Animation? {
         accessibilityReduceMotion
             ? nil
-            : .spring(response: 0.42, dampingFraction: 0.94, blendDuration: 0)
+            : .spring(response: 0.35, dampingFraction: 0.94, blendDuration: 0)
     }
 
     private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
