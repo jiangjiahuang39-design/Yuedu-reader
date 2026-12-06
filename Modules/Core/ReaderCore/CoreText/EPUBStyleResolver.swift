@@ -91,6 +91,8 @@ final class EPUBStyleResolver {
             return cached
         }
 
+        let start = SourcePerfTrace.now
+        defer { SourcePerfTrace.record("reader.css.process", "chars=\(cssText.utf16.count)", since: start, thresholdMs: 20) }
         var diagnostics: [String] = []
         let withImports = await inlineLocalImports(
             from: cssText, cssHref: cssHref, chapterHref: chapterHref, visited: [cssHref],
@@ -492,45 +494,55 @@ final class EPUBStyleResolver {
         return result
     }
 
+    private static let faceBlock = try! NSRegularExpression(
+        pattern: #"@font-face\s*\{.*?\}"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
+    private static let faceFamily = try! NSRegularExpression(
+        pattern: #"font-family\s*:\s*['"]?([^;'"}]+)['"]?"#, options: [.caseInsensitive])
+    // End at a descriptor boundary, not a semicolon inside a quoted string or url(...).
+    private static let faceSource = try! NSRegularExpression(
+        pattern: #"(?:^|[;{])\s*src\s*:\s*((?:[^;}'"(]|\([^)]*\)|'[^']*'|"[^"]*")+)"#,
+        options: [.caseInsensitive])
+    private static let faceURL = try! NSRegularExpression(
+        pattern: #"\burl\(\s*(?:"([^"]+)"|'([^']+)'|([^'"()]+?))\s*\)"#, options: [.caseInsensitive])
+    private static let cssComments = try! NSRegularExpression(pattern: #"/\*.*?\*/"#, options: [.dotMatchesLineSeparators])
+
     private func extractFontFaces(
         from cssText: String, cssHref: String, chapterHref: String
     ) -> [FontFaceDefinition] {
-        guard
-            let blockRegex = try? NSRegularExpression(
-                pattern: #"@font-face\s*\{.*?\}"#,
-                options: [.caseInsensitive, .dotMatchesLineSeparators]
-            ),
-            let familyRegex = try? NSRegularExpression(
-                pattern: #"font-family\s*:\s*['"]?([^;'"}]+)['"]?"#,
-                options: [.caseInsensitive]
-            ),
-            let srcRegex = try? NSRegularExpression(
-                pattern: #"src\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)"#,
-                options: [.caseInsensitive]
-            )
-        else {
-            return []
+        var skipped = 0
+        defer {
+            if skipped > 0 {
+                AppLogger.parse("[EPUBStyleResolver] skipped \(skipped) font faces without a family or publication URL")
+            }
         }
-
         let nsCSS = cssText as NSString
-        return blockRegex.matches(
+        return Self.faceBlock.matches(
             in: cssText, range: NSRange(location: 0, length: nsCSS.length)
         ).compactMap { match in
-            let block = nsCSS.substring(with: match.range)
+            let rawBlock = nsCSS.substring(with: match.range)
+            let block = Self.cssComments.stringByReplacingMatches(in: rawBlock, range: NSRange(rawBlock.startIndex..., in: rawBlock), withTemplate: " ")
             let nsBlock = block as NSString
             guard
-                let familyMatch = familyRegex.firstMatch(
+                let familyMatch = Self.faceFamily.firstMatch(
                     in: block, range: NSRange(location: 0, length: nsBlock.length)
                 ),
-                let srcMatch = srcRegex.firstMatch(
+                let srcMatch = Self.faceSource.firstMatch(
                     in: block, range: NSRange(location: 0, length: nsBlock.length)
                 )
             else {
-                AppLogger.parse("[EPUBStyleResolver] unable to parse @font-face block: \(block)")
+                skipped += 1
                 return nil
             }
             let alias = Self.normalizeFontName(nsBlock.substring(with: familyMatch.range(at: 1)))
-            let rawURL = nsBlock.substring(with: srcMatch.range(at: 1))
+            // local(...) is not a publication resource. Accept the first book URL,
+            // never translate file:, res:, network or data: alternatives into ZIP paths.
+            let candidates = Self.faceURL.matches(in: block, range: srcMatch.range(at: 1))
+            guard let rawURL = candidates.lazy.compactMap({ candidate -> String? in
+                guard let group = (1...3).first(where: { candidate.range(at: $0).location != NSNotFound }) else { return nil }
+                let href = nsBlock.substring(with: candidate.range(at: group)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !href.isEmpty, !href.hasPrefix("//"), URLComponents(string: href)?.scheme == nil else { return nil }
+                return href
+            }).first else { skipped += 1; return nil }
             let resolvedHref = Self.resolveCSSHref(rawURL, cssHref: cssHref, chapterHref: chapterHref)
             let resolvedURL = resourceProvider.resourceURL(for: resolvedHref).absoluteString
             let weight = Self.fontDescriptorValue(in: block, property: "font-weight").map(Self.cssFontWeightValue) ?? 400
