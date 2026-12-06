@@ -12,10 +12,23 @@ final class EPUBPageRenderer: ObservableObject {
 
     private(set) var engine: (any PageRenderingProvider)? {
         didSet {
+            pendingPageShownTrace = nil
             pendingEPUBStart = nil
             pendingStartBookId = nil
             bindPageBarsToEngine()
         }
+    }
+
+    // Consumed by the paged host, not by a layout completion or an estimated page.
+    private var pendingPageShownTrace: (target: CoreTextReadingPosition, start: TimeInterval, ready: TimeInterval)?
+
+    func recordOpeningPageShown(_ page: Int, visible: CoreTextReadingPosition?, engine host: any PageRenderingProvider) {
+        guard let trace = pendingPageShownTrace, engine === host,
+              let visible, visible.spineIndex == trace.target.spineIndex,
+              let targetPage = host.pageIndex(for: trace.target), targetPage == page else { return }
+        pendingPageShownTrace = nil
+        let gap = Int(((SourcePerfTrace.now - trace.ready) * 1000).rounded())
+        SourcePerfTrace.record("reader.open.targetPageShown", "signal=visiblePageCallback spine=\(visible.spineIndex) targetOffset=\(trace.target.charOffset) page=\(page) readyToShownMs=\(gap)", since: trace.start, thresholdMs: 0)
     }
 
     /// The reader owns this before an asynchronous EPUB open creates its engine.
@@ -658,6 +671,9 @@ final class EPUBPageRenderer: ObservableObject {
                         translationOffset: initialTranslationOffset)
                     browserEngine.onInitialPageAvailable = { [weak renderer, weak browserEngine] in
                         guard let renderer, let browserEngine, renderer.engine === browserEngine else { return }
+                        if let target = browserEngine.initialPageTarget {
+                            renderer.pendingPageShownTrace = (target, start, SourcePerfTrace.now)
+                        }
                         SourcePerfTrace.record("reader.open.targetPageReady", "spine=\(initialSpineIndex)", since: start, thresholdMs: 0)
                         renderer.isCoreTextReady = true
                     }
