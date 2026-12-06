@@ -57,6 +57,14 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
+        // Synchronous scope only: never leave a main-thread activity open across await.
+        let synchronousPerfStart = SourcePerfTrace.cpuStart()
+        MainThreadActivity.push("reader.host.make")
+        defer {
+            MainThreadActivity.pop()
+            SourcePerfTrace.record("reader.host.make", since: synchronousPerfStart, thresholdMs: 20)
+        }
+
         let adapterDescriptor = context.coordinator.pagingAdapter
         let options: [UIPageViewController.OptionsKey: Any] = [
             .spineLocation: adapterDescriptor.spineLocation(isRTL: isRTL).rawValue
@@ -217,6 +225,14 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIPageViewController, context: Context) {
+        // Synchronous scope only: never leave a main-thread activity open across await.
+        let synchronousPerfStart = SourcePerfTrace.cpuStart()
+        MainThreadActivity.push("reader.host.update")
+        defer {
+            MainThreadActivity.pop()
+            SourcePerfTrace.record("reader.host.update", since: synchronousPerfStart, thresholdMs: 20)
+        }
+
         let updateTrace = context.coordinator.pageTurnTrace.beginUpdatePass()
         defer { context.coordinator.pageTurnTrace.endUpdatePass(updateTrace) }
         context.coordinator.currentEngine = engine
