@@ -111,6 +111,14 @@ final class ReaderChapterCommentDecorator: ReaderChapterDecorationSource {
 
     // MARK: - ReaderChapterDecorationSource
 
+    func hasAvailableDecorations(forSpine spineIndex: Int, title: String) -> Bool {
+        guard Self.isEnabled else { return false }
+        // data() starts at most one request and reuses ready/negative results.
+        // A nonempty async result still sends updates, causing a fresh render.
+        guard let data = data(forSpine: spineIndex, title: title) else { return false }
+        return !data.isEmpty
+    }
+
     func placements(forSpine spineIndex: Int, title: String, paragraphs: [String]) -> ReaderCommentPlacements? {
         guard let data = data(forSpine: spineIndex, title: title) else { return nil }
         let body = ChapterParagraphMatch.body(of: paragraphs, title: title)
