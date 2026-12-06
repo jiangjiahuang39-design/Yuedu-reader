@@ -1010,10 +1010,12 @@ final class PublicationSession: Sendable {
             throw PublicationSessionError.chapterOutOfRange(index)
         }
         let descriptor = chapters[index]
+        let start = ProcessInfo.processInfo.systemUptime
         guard let resource = resource(for: descriptor.href) else {
             throw PublicationSessionError.resourceReadFailed(descriptor.href)
         }
 
+        let readStart = ProcessInfo.processInfo.systemUptime
         let data: Data
         switch await resource.read() {
         case .success(let value):
@@ -1022,8 +1024,17 @@ final class PublicationSession: Sendable {
             throw PublicationSessionError.resourceReadFailed(descriptor.href)
         }
 
-        let mediaType = link(for: descriptor.href)?.mediaType
-        if let encoding = mediaType?.encoding,
+        let linkStart = ProcessInfo.processInfo.systemUptime
+        let declaredEncoding = link(for: descriptor.href)?.mediaType?.encoding
+        let decodeStart = ProcessInfo.processInfo.systemUptime
+        defer {
+            let end = ProcessInfo.processInfo.systemUptime
+            if end - start >= 0.020 {
+                func ms(_ seconds: TimeInterval) -> Int { Int((seconds * 1000).rounded()) }
+                AppLogger.parse("reader.chapter.htmlStages spine=\(index) bytes=\(data.count) lookupMs=\(ms(readStart - start)) readMs=\(ms(linkStart - readStart)) encodingLookupMs=\(ms(decodeStart - linkStart)) decodeMs=\(ms(end - decodeStart)) totalMs=\(ms(end - start))")
+            }
+        }
+        if let encoding = declaredEncoding,
            let html = String(data: data, encoding: encoding)
         {
             return html
