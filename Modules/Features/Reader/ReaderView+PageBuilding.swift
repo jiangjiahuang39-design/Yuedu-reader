@@ -240,7 +240,9 @@ extension ReaderView {
     func loadLocalEPUB(_ book: ReadingBook) {
         Task {
             do {
+                let sessionStart = SourcePerfTrace.now
                 let session = try await EPUBBookService.shared.openSession(for: book, using: store, remoteLibrary: dependencies.remoteLibrary)
+                SourcePerfTrace.record("reader.open.session", "local=\(book.remoteSource == nil)", since: sessionStart, thresholdMs: 0)
                 // Which way the book reads, before anything is laid out for it: the settings below,
                 // the picture migration and the page view are all made in its direction.
                 if book.opensWithDeclaredEPUBFlow {
