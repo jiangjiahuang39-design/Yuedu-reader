@@ -2191,6 +2191,14 @@ struct ReaderView: View {
     }
 
     private func buildBody() -> AnyView {
+        // Synchronous scope only: never leave a main-thread activity open across await.
+        let synchronousPerfStart = SourcePerfTrace.cpuStart()
+        MainThreadActivity.push("reader.body.build")
+        defer {
+            MainThreadActivity.pop()
+            SourcePerfTrace.record("reader.body.build", since: synchronousPerfStart, thresholdMs: 20)
+        }
+
         // Only the page number is needed here, so the full bar snapshot — reading
         // pace, remaining-time estimate, clock — is no longer built on every body
         // pass. `ReaderPageBarsLayer` builds it, once, for the bars that show it.
