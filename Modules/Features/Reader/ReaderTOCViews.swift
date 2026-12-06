@@ -270,6 +270,33 @@ struct ReaderTOCDrawerTheme: Equatable {
     let colorScheme: ColorScheme
 }
 
+private struct SingleLineScrollableTitle: View {
+    let text: String
+    let font: Font
+    let weight: Font.Weight
+    let color: Color
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(text)
+                .font(font)
+                .fontWeight(weight)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text)
+                    .font(font)
+                    .fontWeight(weight)
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
 struct ReaderTOCView: View, @MainActor Equatable {
     static func == (lhs: ReaderTOCView, rhs: ReaderTOCView) -> Bool {
         lhs.chapters.count == rhs.chapters.count
@@ -614,25 +641,29 @@ struct ReaderTOCView: View, @MainActor Equatable {
         let primaryColor = drawerTheme.map { current ? $0.accent : $0.primaryText } ?? DSColor.textPrimary
         let secondaryColor = drawerTheme?.secondaryText ?? DSColor.textSecondary
         return Button {
-            onSelectChapter(chapter)
             if let onCloseDrawer {
                 onCloseDrawer()
+                DispatchQueue.main.async {
+                    onSelectChapter(chapter)
+                }
             } else {
+                onSelectChapter(chapter)
                 isPresented = false
             }
         } label: {
-            HStack(spacing: DSSpacing.md) {
+            HStack(spacing: 6) {
                 if chapter.level > 0 {
                     Color.clear
-                        .frame(width: CGFloat(chapter.level) * DSSpacing.lg - DSSpacing.md)
+                        .frame(width: max(0, CGFloat(chapter.level) * DSSpacing.lg - 6))
                 }
 
                 VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                    Text(chapter.title)
-                        .font(chapter.level == 0 ? DSFont.body : DSFont.subheadline)
-                        .fontWeight(drawerTheme != nil && current ? .semibold : .regular)
-                        .foregroundStyle(primaryColor)
-                        .lineLimit(2)
+                    SingleLineScrollableTitle(
+                        text: chapter.title,
+                        font: chapter.level == 0 ? DSFont.body : DSFont.subheadline,
+                        weight: drawerTheme != nil && current ? .semibold : .regular,
+                        color: primaryColor
+                    )
 
                     // The source's 更新時間, verbatim; a row without one takes no extra line.
                     if let updateTime = chapter.updateTime {
@@ -643,7 +674,7 @@ struct ReaderTOCView: View, @MainActor Equatable {
                     }
                 }
 
-                Spacer(minLength: DSSpacing.sm)
+                Spacer(minLength: 4)
 
                 if isLocked {
                     Image(systemName: "lock.fill")
@@ -656,11 +687,9 @@ struct ReaderTOCView: View, @MainActor Equatable {
                     TOCUncachedMark()
                 }
 
-
-
                 if drawerTheme != nil && current {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(drawerTheme?.accent ?? DSColor.accent)
                 }
 
