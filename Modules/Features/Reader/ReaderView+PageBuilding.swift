@@ -228,7 +228,9 @@ extension ReaderView {
             renderSize: session.layoutMode == .prePaginated ? readerViewportSize : currentReaderRenderSize,
             settings: settings,
             continuousScrolling: effectiveScrollMode,
-            initialSpineIndex: initialSpineIndex
+            initialSpineIndex: initialSpineIndex,
+            initialCharOffset: savedCoreTextRestoreTarget?.charOffset ?? 0,
+            initialTranslationOffset: savedCoreTextRestoreTarget?.translationOffset
         )
         updateFixedLayoutOrientationPreference()
 
