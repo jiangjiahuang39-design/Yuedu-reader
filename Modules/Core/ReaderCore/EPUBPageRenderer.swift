@@ -29,6 +29,7 @@ final class EPUBPageRenderer: ObservableObject {
         pendingPageShownTrace = nil
         let gap = Int(((SourcePerfTrace.now - trace.ready) * 1000).rounded())
         SourcePerfTrace.record("reader.open.targetPageShown", "signal=visiblePageCallback spine=\(visible.spineIndex) targetOffset=\(trace.target.charOffset) page=\(page) readyToShownMs=\(gap)", since: trace.start, thresholdMs: 0)
+        (host as? BrowserLayoutPageEngine)?.openingTargetWasShown()
     }
 
     /// The reader owns this before an asynchronous EPUB open creates its engine.
