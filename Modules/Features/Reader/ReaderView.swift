@@ -1284,7 +1284,8 @@ struct ReaderView: View {
             return
         }
         let newChapter = settledPosition.spineIndex
-        let chapterChanged = newChapter != currentChapterIndex
+        let previousChapter = currentChapterIndex
+        let chapterChanged = newChapter != previousChapter
 
         currentChapterIndex = newChapter
         moveReaderSession(
@@ -1349,22 +1350,22 @@ struct ReaderView: View {
             // The gate is open (returns instantly) for every later page turn.
             if let engine = epubRenderer.engine, usesCoreTextEPUB {
                 let navigator = readerNavigator
-                for neighbor in [newChapter - 1, newChapter + 1]
-                where spineChapters.indices.contains(neighbor) && isChapterContentAvailable(at: neighbor) {
-                    Task { @MainActor in
-                        let waitStart = ProcessInfo.processInfo.systemUptime
-                        let waited = await navigator?.awaitOpeningTransitionEnd() ?? false
-                        // Threshold 0 so this line appears even when the gate
-                        // was already open: absent output would otherwise be
-                        // ambiguous between "never reached here" and "did not
-                        // need to wait", which are very different diagnoses.
-                        SourcePerfTrace.record(
-                            "reader.open.deferredPreload",
-                            "spine=\(neighbor) waited=\(waited)",
-                            since: waitStart,
-                            thresholdMs: 0
-                        )
-                        await engine.preloadChapter(at: neighbor)
+                let direction = newChapter >= previousChapter ? 1 : -1
+                let neighbors = [newChapter + direction, newChapter - direction].filter {
+                    spineChapters.indices.contains($0) && isChapterContentAvailable(at: $0)
+                }
+                Task { @MainActor in
+                    let waitStart = SourcePerfTrace.now
+                    let waited = await navigator?.awaitOpeningTransitionEnd() ?? false
+                    SourcePerfTrace.record("reader.open.deferredPreload", "spine=\(newChapter) waited=\(waited)",
+                                           since: waitStart, thresholdMs: 0)
+                    // Do not queue two competing layouts. Recheck after each await:
+                    // the reader may have jumped several chapters or closed by then.
+                    for neighbor in neighbors {
+                        guard readerIsOnScreen, currentChapterIndex == newChapter,
+                              epubRenderer.engine === engine else { return }
+                        guard engine.chapterPagination(forSpine: neighbor, charOffset: 0) == nil else { continue }
+                        _ = await engine.preloadChapter(at: neighbor)
                     }
                 }
             }
@@ -1973,7 +1974,7 @@ struct ReaderView: View {
     private var tocDrawerAnimation: Animation? {
         accessibilityReduceMotion
             ? nil
-            : .spring(response: 0.35, dampingFraction: 0.94, blendDuration: 0)
+            : .spring(response: 0.42, dampingFraction: 0.94, blendDuration: 0)
     }
 
     private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
