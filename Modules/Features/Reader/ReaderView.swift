@@ -120,6 +120,7 @@ struct ReaderView: View {
     @State var showReaderTranslation = false
     @State var showTOC = false
     @State var tocDrawerDragOffset: CGFloat? = nil
+    @State private var pendingTOCSelection: UUID?
     @State private var tocCloseDragAxis: Axis? = nil
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
@@ -1902,7 +1903,7 @@ struct ReaderView: View {
     private var tocDrawerAnimation: Animation? {
         accessibilityReduceMotion
             ? nil
-            : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)
+            : .spring(response: 0.34, dampingFraction: 0.89, blendDuration: 0)
     }
 
     private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
@@ -1932,6 +1933,7 @@ struct ReaderView: View {
             isBlocked: { [self] in
                 showTOC
                     || tocDrawerDragOffset != nil
+                    || pendingTOCSelection != nil
                     || showSettings
                     || showQuickThemePanel
                     || showTTSPanel
@@ -1969,6 +1971,7 @@ struct ReaderView: View {
     }
 
     func openTOCDrawer() {
+        guard pendingTOCSelection == nil else { return }
         withAnimation(tocDrawerAnimation) {
             showTOC = true
         }
@@ -1979,6 +1982,24 @@ struct ReaderView: View {
         withAnimation(tocDrawerAnimation) {
             showTOC = false
             tocDrawerDragOffset = nil
+        }
+    }
+
+    private func selectTOCDrawerChapter(_ chapter: BookChapter) {
+        guard showTOC, pendingTOCSelection == nil else { return }
+        let token = UUID()
+        pendingTOCSelection = token
+        tocCloseDragAxis = nil
+        // A navigation can replace the list's data. Wait for the *visual* end
+        // of the spring, not the next run loop or a guessed delay.
+        withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
+            showTOC = false
+            tocDrawerDragOffset = nil
+        } completion: {
+            guard pendingTOCSelection == token else { return }
+            pendingTOCSelection = nil
+            guard readerIsOnScreen else { return }
+            jumpToTOCEntry(chapter)
         }
     }
 
@@ -2026,14 +2047,10 @@ struct ReaderView: View {
                     drawerTheme: tocDrawerTheme,
                     drawerTopInset: topInset,
                     drawerBottomInset: bottomInset,
-                    onCloseDrawer: { closeTOCDrawer() },
-                    onSelectChapter: { jumpToTOCEntry($0) },
+                    onSelectChapter: { selectTOCDrawerChapter($0) },
                     isPresented: .constant(true)
                 )
                 .equatable()
-                // Keep row updates/scroll positioning out of the drawer settle
-                // transaction. The outer offset and scrim still animate.
-                .transaction { $0.animation = nil }
                 .frame(width: drawerWidth, height: proxy.size.height)
                 .clipShape(
                     UnevenRoundedRectangle(
@@ -2064,6 +2081,8 @@ struct ReaderView: View {
                         y: 0
                     )
                 }
+                // Resolve the list and its backing shape as one moving panel.
+                .geometryGroup()
                 .offset(x: xOffset)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
@@ -2103,7 +2122,12 @@ struct ReaderView: View {
                         }
                     }
             )
-            .allowsHitTesting(isDrawerInteractive)
+            .overlay {
+                if pendingTOCSelection != nil {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { }
+                }
+            }
+            .allowsHitTesting(isDrawerInteractive || pendingTOCSelection != nil)
             .accessibilityHidden(!showTOC)
         }
         .ignoresSafeArea()
@@ -2723,6 +2747,7 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
+            pendingTOCSelection = nil
             readerNavigator?.unbindLeftEdgeDrawer()
             ttsLog("[TTS][Reader] onDisappear cleanup only ttsPlaying=\(ttsCoordinator.isPlaying)")
             // No pagination cancel here. `onDisappear` also fires when the reader is
