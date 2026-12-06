@@ -578,6 +578,9 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
     /// Spine index to preload during `start()` so the reader opens directly onto the
     /// restored chapter instead of laying out spine 0 first.
     var initialSpineIndex: Int = 0
+    // One-shot opening notification, separate from the page host's onChapterReady.
+    var initialPageTarget: CoreTextReadingPosition?
+    var onInitialPageAvailable: (() -> Void)?
 
     func start(renderSize: CGSize, bookId: String) async {
         self.renderSize = renderSize
@@ -959,6 +962,25 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             rebuildOffsets()
             reportPictures(spineIndex, sourceText: layout.sourceText, pictures: layout.pictureOffsets)
             onChapterReady?(spineIndex)
+
+            // Do not hold the reader's opening gate until finish() has paginated
+            // the entire chapter. For a mid-chapter restore publish only after
+            // the exact source position has a real page. Translated offsets keep
+            // the complete-layout path: source coverage alone is not sufficient.
+            if let target = initialPageTarget, target.spineIndex == spineIndex,
+               target.translationOffset == nil, onInitialPageAvailable != nil {
+                if target.charOffset > 0, pageIndex(for: target) == nil {
+                    await extendLayout(spineIndex: spineIndex, toSourceOffset: target.charOffset)
+                }
+                guard isCurrentWork(generation) else { return }
+                if pageIndex(for: target) != nil {
+                    let notify = onInitialPageAvailable
+                    onInitialPageAvailable = nil
+                    notify?()
+                    await Task.yield()
+                    guard isCurrentWork(generation) else { return }
+                }
+            }
 
             // REMAINING PAGES: generated after the first-page publish. The
             // caller already rendered page 1 via onChapterReady; preload
