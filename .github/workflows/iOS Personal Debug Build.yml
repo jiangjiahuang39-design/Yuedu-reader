@@ -1,3 +1,4 @@
+
 name: iOS Personal Debug Build
 
 on:
@@ -52,7 +53,7 @@ jobs:
 
       - name: Build iOS App
         run: |
-          set -o pipefail
+          set -euo pipefail
 
           xcodebuild build \
             -project "$PROJECT_PATH" \
@@ -65,10 +66,20 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+            SWIFT_COMPILATION_MODE=incremental \
+            SWIFT_OPTIMIZATION_LEVEL=-Onone \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            GCC_GENERATE_DEBUGGING_SYMBOLS=YES \
+            DEPLOYMENT_POSTPROCESSING=YES \
+            STRIP_INSTALLED_PRODUCT=YES \
+            STRIP_STYLE=non-global \
             | tee "$GITHUB_WORKSPACE/output/build.log"
 
       - name: Locate application
         run: |
+          set -euo pipefail
+
           APP_PATH=$(find "$DERIVED_DATA/Build/Products" \
             -maxdepth 2 \
             -name "*.app" \
@@ -85,6 +96,8 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
+          set -euo pipefail
+
           BUILD_NO="${{ github.run_number }}"
           mkdir -p "$GITHUB_WORKSPACE/output/Payload"
           cp -R "$APP_PATH" "$GITHUB_WORKSPACE/output/Payload/"
