@@ -648,7 +648,9 @@ final class EPUBPageRenderer: ObservableObject {
                 browserAdditions: additions
             )
             Task {
+                let start = SourcePerfTrace.now
                 await browserEngine.start(renderSize: size, bookId: bookIdentifier)
+                SourcePerfTrace.record("reader.open.engineStart", "spine=\(initialSpineIndex)", since: start, thresholdMs: 0)
                 guard renderer.engine === browserEngine else { return }
                 EPUBBookService.shared.storeWarmEngine(warmEntry)
                 renderer.isCoreTextReady = true
