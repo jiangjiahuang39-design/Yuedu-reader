@@ -175,15 +175,15 @@ private struct VerticalTOCView: View {
 
     /// Right to left: the columns run the other way from `chapters`, which is already in the
     /// reader's 正序／倒序.
-    private var reversedChapters: [BookChapter] {
-        Array(chapters.reversed())
+    private var reversedChapters: ReversedCollection<[BookChapter]> {
+        chapters.reversed()
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: VerticalTOCLayout.columnSpacing) {
-                    ForEach(Array(reversedChapters.enumerated()), id: \.element.id) { _, chapter in
+                LazyHStack(alignment: .top, spacing: VerticalTOCLayout.columnSpacing) {
+                    ForEach(reversedChapters) { chapter in
                         let pageNumber: Int = {
                             if let offset = pageOffsets[chapter.id] {
                                 return offset + 1
