@@ -49,7 +49,12 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     }
 
     func chapterHTML(at index: Int) async throws -> String {
-        try await session.chapterHTML(at: index)
+        // Direction probing and layout consume the same publication chapter.
+        // Ingestion already retained its source; do not read it from the ZIP again.
+        if let input = ingestedCSSFrontendInput(forChapter: index) { return input.html }
+        let start = SourcePerfTrace.now
+        defer { SourcePerfTrace.record("reader.chapter.html", "spine=\(index)", since: start, thresholdMs: 20) }
+        return try await session.chapterHTML(at: index)
     }
 
     func resolveMediaAttachment(forChapter index: Int, media: EPUBMediaAttachment) -> EPUBMediaAttachment {
