@@ -20,6 +20,84 @@ struct TXTReaderPreparation: Sendable {
 /// Owns the TXT first-open pipeline so the reader view only coordinates two
 /// presentation phases: a bounded preview, then the canonical full index.
 enum TXTReaderPreparationService {
+    private actor PrewarmStore {
+        struct Entry {
+            let bookId: UUID
+            let url: URL
+            let task: Task<TXTReaderPreparation, Error>
+        }
+
+        private var current: Entry?
+
+        func prewarm(url: URL, bookId: UUID, bookTitle: String, ruleSet: TXTTocRuleSet) {
+            if let current, current.bookId == bookId, current.url == url {
+                return
+            }
+            let task = Task.detached(priority: .userInitiated) {
+                try TXTReaderPreparationService.prepare(
+                    url: url,
+                    bookId: bookId,
+                    bookTitle: bookTitle,
+                    ruleSet: ruleSet
+                )
+            }
+            current = Entry(bookId: bookId, url: url, task: task)
+        }
+
+        func takeOrPrepare(
+            url: URL,
+            bookId: UUID,
+            bookTitle: String,
+            ruleSet: TXTTocRuleSet
+        ) async throws -> TXTReaderPreparation {
+            if let current, current.bookId == bookId, current.url == url {
+                self.current = nil
+                return try await current.task.value
+            }
+            self.current = nil
+            return try await Task.detached(priority: .userInitiated) {
+                try TXTReaderPreparationService.prepare(
+                    url: url,
+                    bookId: bookId,
+                    bookTitle: bookTitle,
+                    ruleSet: ruleSet
+                )
+            }.value
+        }
+    }
+
+    private static let prewarmStore = PrewarmStore()
+
+    nonisolated static func prewarm(
+        url: URL,
+        bookId: UUID,
+        bookTitle: String,
+        ruleSet: TXTTocRuleSet = TXTTocRuleStore.currentRuleSet()
+    ) {
+        Task {
+            await prewarmStore.prewarm(
+                url: url,
+                bookId: bookId,
+                bookTitle: bookTitle,
+                ruleSet: ruleSet
+            )
+        }
+    }
+
+    static func prepareOrTakePrewarmed(
+        url: URL,
+        bookId: UUID,
+        bookTitle: String,
+        ruleSet: TXTTocRuleSet = TXTTocRuleStore.currentRuleSet()
+    ) async throws -> TXTReaderPreparation {
+        try await prewarmStore.takeOrPrepare(
+            url: url,
+            bookId: bookId,
+            bookTitle: bookTitle,
+            ruleSet: ruleSet
+        )
+    }
+
     static func prepare(
         url: URL,
         bookId: UUID,
