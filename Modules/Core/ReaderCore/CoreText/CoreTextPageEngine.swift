@@ -486,6 +486,9 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         attributedBuilder.chapterIndex(for: href)
     }
 
+    /// Spine index to prioritize during `start()` when opening directly at a restored chapter.
+    var initialSpineIndex: Int = 0
+
     func start(renderSize: CGSize, bookId: String) async {
         await start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: true)
     }
@@ -539,7 +542,8 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
             return
         }
         var priority = Set<Int>()
-        priority.insert(0) // Cover/TOC is always needed
+        let targetSpine = (0..<totalChapters).contains(initialSpineIndex) ? initialSpineIndex : 0
+        priority.insert(targetSpine)
         startupTrace("preload priority=\(priority.sorted())")
 
         await withTaskGroup(of: Void.self) { group in
