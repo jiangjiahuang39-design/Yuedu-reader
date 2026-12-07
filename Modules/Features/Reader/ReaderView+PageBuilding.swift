@@ -240,21 +240,29 @@ extension ReaderView {
     }
 
     func loadLocalEPUB(_ book: ReadingBook) {
-        Task {
+        let store = self.store
+        let remoteLibrary = dependencies.remoteLibrary
+        let renderer = epubRenderer
+        let bookID = book.id
+        let opensWithDeclaredEPUBFlow = book.opensWithDeclaredEPUBFlow
+        Task.detached(priority: .userInitiated) {
             do {
                 let sessionStart = SourcePerfTrace.now
-                let session = try await EPUBBookService.shared.openSession(for: book, using: store, remoteLibrary: dependencies.remoteLibrary)
+                let session = try await EPUBBookService.shared.openSession(for: book, using: store, remoteLibrary: remoteLibrary)
                 SourcePerfTrace.record("reader.open.session", "local=\(book.remoteSource == nil)", since: sessionStart, thresholdMs: 0)
                 // Which way the book reads, before anything is laid out for it: the settings below,
                 // the picture migration and the page view are all made in its direction.
-                if book.opensWithDeclaredEPUBFlow {
-                    await self.epubRenderer.resolveWritingModes(for: session)
+                if opensWithDeclaredEPUBFlow {
+                    await renderer.resolveWritingModes(for: session)
                 }
-                await self.moveSavedPositionForPictures(book: book, session: session)
                 await MainActor.run {
-                    guard self.book?.id == book.id else { return }
-                    let settings = self.readerRenderSettings(for: self.activeReaderDisplayMode)
-                    self.applyPublicationSession(session, book: book, settings: settings)
+                    guard self.book?.id == bookID else { return }
+                    Task {
+                        await self.moveSavedPositionForPictures(book: book, session: session)
+                        guard self.book?.id == bookID else { return }
+                        let settings = self.readerRenderSettings(for: self.activeReaderDisplayMode)
+                        self.applyPublicationSession(session, book: book, settings: settings)
+                    }
                 }
             } catch is CancellationError {
                 // A remote book's preparation ends this way when its reader closes
