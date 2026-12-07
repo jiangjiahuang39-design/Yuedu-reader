@@ -500,9 +500,15 @@ struct HomeView: View {
         }
         if book.opensWithDeclaredEPUBFlow {
             let url = store.localEPUBURL(for: book)
+            if let cachedIsRTL = EPUBOpeningDirectionCache.cachedIsRTL(for: url) {
+                let direction = ReaderBookOpeningDirection.resolve(isRTL: cachedIsRTL)
+                AppLogger.info("⟐ resolveOpeningDirection EPUB cacheHit url=\(url.lastPathComponent) isRTL=\(cachedIsRTL) direction=\(direction)")
+                return direction
+            }
             AppLogger.info("⟐ resolveOpeningDirection EPUB url=\(url.lastPathComponent) starting inspect")
             let t0 = CACurrentMediaTime()
             let isRTL = await PublicationSession.inspectDirectionIsRTL(sourceURL: url)
+            EPUBOpeningDirectionCache.store(isRTL: isRTL, for: url)
             let direction = ReaderBookOpeningDirection.resolve(isRTL: isRTL)
             let elapsed = (CACurrentMediaTime() - t0) * 1000
             AppLogger.info("⟐ resolveOpeningDirection EPUB done elapsedMs=\(Int(elapsed)) isRTL=\(isRTL) direction=\(direction)")
@@ -2019,6 +2025,50 @@ struct EmptyLibraryView: View {
 
 // MARK: - Book Row (Apple Books Style)
 @MainActor
+private enum EPUBOpeningDirectionCache {
+    private static let defaultsKey = "epub_opening_direction_cache_v1"
+
+    private struct Entry: Codable {
+        let fileSize: Int
+        let modifiedTime: TimeInterval
+        let isRTL: Bool
+    }
+
+    static func cachedIsRTL(for url: URL) -> Bool? {
+        guard let sig = signature(for: url),
+              let dict = loadMap(),
+              let entry = dict[url.standardizedFileURL.path],
+              entry.fileSize == sig.fileSize,
+              abs(entry.modifiedTime - sig.modifiedTime) < 0.001
+        else { return nil }
+        return entry.isRTL
+    }
+
+    static func store(isRTL: Bool, for url: URL) {
+        guard let sig = signature(for: url) else { return }
+        var dict = loadMap() ?? [:]
+        dict[url.standardizedFileURL.path] = Entry(
+            fileSize: sig.fileSize,
+            modifiedTime: sig.modifiedTime,
+            isRTL: isRTL
+        )
+        if let data = try? JSONEncoder().encode(dict) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    private static func signature(for url: URL) -> (fileSize: Int, modifiedTime: TimeInterval)? {
+        let values = try? url.standardizedFileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        guard let size = values?.fileSize, let mtime = values?.contentModificationDate else { return nil }
+        return (size, mtime.timeIntervalSince1970)
+    }
+
+    private static func loadMap() -> [String: Entry]? {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey) else { return nil }
+        return try? JSONDecoder().decode([String: Entry].self, from: data)
+    }
+}
+
 private enum LocalBookChapterSummaryCache {
     struct Summary: Codable, Equatable {
         let count: Int
