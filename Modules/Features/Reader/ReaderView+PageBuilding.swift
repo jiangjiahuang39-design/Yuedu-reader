@@ -533,13 +533,11 @@ extension ReaderView {
 
             Task { @MainActor in
                 do {
-                    let preparation = try await Task.detached(priority: .userInitiated) {
-                        try TXTReaderPreparationService.prepare(
-                            url: txtURL,
-                            bookId: targetBookID,
-                            bookTitle: bookTitle
-                        )
-                    }.value
+                    let preparation = try await TXTReaderPreparationService.prepareOrTakePrewarmed(
+                        url: txtURL,
+                        bookId: targetBookID,
+                        bookTitle: bookTitle
+                    )
 
                     guard self.book?.id == targetBook.id else {
                         self.isLoadingPipeline = false
