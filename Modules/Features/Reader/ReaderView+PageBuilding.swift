@@ -631,11 +631,13 @@ extension ReaderView {
     ) {
         applyDocument(document)
         attachTranslationSource()
+        let initialSpineIndex = max(0, savedCoreTextRestoreTarget?.chapterIndex ?? currentChapterIndex)
         epubRenderer.loadTXT(
             attributedBuilder: builder,
             bookIdentifier: book.id.uuidString,
             renderSize: currentReaderRenderSize,
-            settings: settings
+            settings: settings,
+            initialSpineIndex: initialSpineIndex
         )
 
         if document.tableOfContents.isEmpty {
