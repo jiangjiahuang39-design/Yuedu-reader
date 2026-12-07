@@ -84,7 +84,7 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         session.chapterIndex(for: href)
     }
 
-    func chapterDataSize(at index: Int) async -> Int {
+    nonisolated func chapterDataSize(at index: Int) async -> Int {
         // Prefer pre-scanned byte sizes from SpinesCache (fast path)
         if let cached = resourceProvider.cachedChapterByteSizes(),
            cached.indices.contains(index) {
@@ -93,11 +93,11 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         return (try? await session.chapterDataSize(at: index)) ?? 0
     }
 
-    func cachedChapterByteSizes() -> [Int]? {
+    nonisolated func cachedChapterByteSizes() -> [Int]? {
         resourceProvider.cachedChapterByteSizes()
     }
 
-    func saveChapterByteSizes(_ sizes: [Int]) {
+    nonisolated func saveChapterByteSizes(_ sizes: [Int]) {
         resourceProvider.saveChapterByteSizes(sizes)
     }
 
