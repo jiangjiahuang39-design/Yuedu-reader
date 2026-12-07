@@ -219,7 +219,6 @@ struct ReaderView: View {
     @State private var pendingTOCSelection: UUID?
     @State private var isTOCDrawerWarmed = false
     @State private var isClosingTOCDrawer = false
-    @State private var tocJumpFadingOut = false
     @State private var tocJumpWaitingForContent = false
     @State private var tocJumpSequenceTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
@@ -2083,11 +2082,11 @@ struct ReaderView: View {
         drawerMotion.closeAxis = nil
         tocJumpSequenceTask?.cancel()
 
-        // t = 0ms: 立即开始异步预加载目标章节，不等待抽屉动画结束
+        // t = 0ms: 点击目录页后立即开始预读新章
         preloadTOCChapterTarget(chapter)
 
         tocJumpSequenceTask = Task { @MainActor in
-            // t = 50ms: 保留短暂点击反馈后，启动目录抽屉滑出动画
+            // 50ms 后目录页开始收回
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled, pendingTOCSelection == token, readerIsOnScreen else {
                 if pendingTOCSelection == token { pendingTOCSelection = nil }
@@ -2095,45 +2094,32 @@ struct ReaderView: View {
             }
 
             isClosingTOCDrawer = true
-            withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
-                showTOC = false
-                drawerMotion.offset = nil
-            } completion: {
-                isClosingTOCDrawer = false
-                if pendingTOCSelection == token {
-                    pendingTOCSelection = nil
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
+                    showTOC = false
+                    drawerMotion.offset = nil
+                } completion: {
+                    continuation.resume()
                 }
             }
-
-            // 再等待 ~100ms（共 ~150ms），待抽屉滑出大半后淡出当前阅读页
-            try? await Task.sleep(for: .milliseconds(100))
+            isClosingTOCDrawer = false
+            if pendingTOCSelection == token {
+                pendingTOCSelection = nil
+            }
             guard !Task.isCancelled, readerIsOnScreen else { return }
 
-            withAnimation(.easeOut(duration: 0.14)) {
-                tocJumpFadingOut = true
-            }
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled, readerIsOnScreen else {
-                tocJumpFadingOut = false
-                tocJumpWaitingForContent = false
-                return
-            }
-
+            // 目录页全部收回后，再加载新章节内容；若尚未就绪则显示等待动画
             if !isTOCChapterTargetReady(chapter) {
                 tocJumpWaitingForContent = true
                 await awaitTOCChapterTargetReady(chapter)
                 guard !Task.isCancelled, readerIsOnScreen else {
-                    tocJumpFadingOut = false
                     tocJumpWaitingForContent = false
                     return
                 }
+                tocJumpWaitingForContent = false
             }
 
             jumpToTOCEntry(chapter)
-            tocJumpWaitingForContent = false
-            withAnimation(.easeIn(duration: 0.16)) {
-                tocJumpFadingOut = false
-            }
         }
     }
 
@@ -2647,15 +2633,12 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
-            if tocJumpFadingOut {
+            if tocJumpWaitingForContent {
                 ZStack {
                     readerSurfaceBackground
-                    if tocJumpWaitingForContent {
-                        ProgressView(localized("載入中…"))
-                    }
+                    ProgressView(localized("載入中…"))
                 }
                 .ignoresSafeArea()
-                .transition(.opacity)
                 .zIndex(55)
             }
 
