@@ -67,7 +67,8 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// warm first-page work is 34–67ms, so 100ms clears the common case with
     /// room to spare while keeping the tap responsive. Can be deleted only if
     /// every reader path is made to signal on both success and failure exits.
-    private static let readerContentReadyCeiling: Duration = .milliseconds(220)
+    private static let readerContentReadyCeiling: Duration = .milliseconds(60)
+    private static let openingCoverRevealWindow: TimeInterval = 0.24
     private var readerContentReadyCeilingTask: Task<Void, Never>?
 
     /// True when the ceiling fired, i.e. the animation started while the reader
@@ -77,6 +78,24 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// render pass — the exact hitch this whole change removes. A book that
     /// made the deadline never sets it, so fast opens are never held back.
     private(set) var openingStartedWithoutContent = false
+    private var openingAnimationStartedAt: TimeInterval?
+
+    /// Remaining seconds before the opening cover exposes the inner reading page (~240ms
+    /// after animation start). Zero once exposed or when not in a deferred-content open.
+    var remainingOpeningCoverRevealDelay: TimeInterval {
+        guard isOpeningTransitionActive, openingStartedWithoutContent, let startedAt = openingAnimationStartedAt else {
+            return 0
+        }
+        return max(0, Self.openingCoverRevealWindow - (ProcessInfo.processInfo.systemUptime - startedAt))
+    }
+
+    /// True only after the opening cover has flipped far enough (~240ms) to expose
+    /// the inner reading page. Before that, swapping in real content stays hidden
+    /// behind the cover and avoids both a visible flash and a full-transition hold.
+    var isOpeningInnerPageExposed: Bool {
+        guard isOpeningTransitionActive, openingStartedWithoutContent else { return false }
+        return remainingOpeningCoverRevealDelay <= 0
+    }
 
     /// Start timestamp of the in-flight opening transition, for the `⏱
     /// reader.open.transition` span. A measured duration far above the nominal
@@ -220,6 +239,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
         // turning; the previous book's readiness says nothing about this one.
         isReaderContentReady = false
         openingStartedWithoutContent = false
+        openingAnimationStartedAt = nil
         pendingPushRetryTask?.cancel()
         pendingPushRetryTask = nil
         pendingOpenCompletion = onTransitionCompleted
@@ -322,6 +342,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
             guard !Task.isCancelled, let self, !self.isReaderContentReady else { return }
             AppLogger.info("⟐ reader-nav content-ready ceiling fired; starting animation on the loading chrome")
             self.openingStartedWithoutContent = true
+            self.openingAnimationStartedAt = ProcessInfo.processInfo.systemUptime
             self.signalReaderContentReady()
         }
     }
@@ -391,6 +412,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
             openingTransitionStart = nil
         }
         isOpeningTransitionActive = false
+        openingAnimationStartedAt = nil
 
         guard !openingTransitionWaiters.isEmpty else { return }
         let waiters = openingTransitionWaiters
