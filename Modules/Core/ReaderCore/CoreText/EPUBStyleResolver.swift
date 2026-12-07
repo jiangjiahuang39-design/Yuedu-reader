@@ -8,13 +8,20 @@ import ReadiumShared
 @MainActor
 final class EPUBStyleResolver {
 
-    private struct FontFaceDefinition: Sendable {
+    struct FontFaceDefinition: Sendable {
         let alias: String
         let weight: Int
         let italic: Bool
         let resolvedURL: String
         /// False when the face's `unicode-range` holds marks only: see `RegisteredFontFace.isPrimaryCandidate`.
         var coversText = true
+    }
+
+    struct OffMainStylesheetOutcome: Sendable {
+        let cacheKey: String
+        let result: ProcessedStylesheet
+        let fontFaces: [FontFaceDefinition]
+        let skippedFontFaces: Int
     }
 
     struct RegisteredFontFace {
@@ -50,7 +57,7 @@ final class EPUBStyleResolver {
     private var registeredFontAssets: [String: FontRegistrationResult] = [:]
     private var pendingFontFaces: [String: [FontFaceDefinition]] = [:]
     private var failedFontResourceURLs: Set<String> = []
-    struct ProcessedStylesheet {
+    struct ProcessedStylesheet: Sendable {
         let text: String
         let diagnostics: [String]
     }
@@ -93,27 +100,32 @@ final class EPUBStyleResolver {
 
         let start = SourcePerfTrace.now
         defer { SourcePerfTrace.record("reader.css.process", "chars=\(cssText.utf16.count)", since: start, thresholdMs: 20) }
-        var diagnostics: [String] = []
-        let withImports = await inlineLocalImports(
-            from: cssText, cssHref: cssHref, chapterHref: chapterHref, visited: [cssHref],
-            diagnostics: &diagnostics
-        )
         let resourceProvider = self.resourceProvider
-        let transformed = await Task.detached(priority: .userInitiated) {
-            Self.transformStylesheet(
-                withImports,
+        let outcome = await Task.detached(priority: .userInitiated) {
+            await Self.processStylesheetOffMain(
+                cssText,
                 cssHref: cssHref,
                 chapterHref: chapterHref,
+                cacheIdentity: cacheIdentity,
                 resourceProvider: resourceProvider
             )
         }.value
-        if transformed.skippedFontFaces > 0 {
-            AppLogger.parse("[EPUBStyleResolver] skipped \(transformed.skippedFontFaces) font faces without a family or publication URL")
+        commitProcessedStylesheet(outcome)
+        return outcome.result
+    }
+
+    func cachedProcessedStylesheet(forCacheKey cacheKey: String) -> ProcessedStylesheet? {
+        processedStylesheetCache[cacheKey]
+    }
+
+    func commitProcessedStylesheet(_ outcome: OffMainStylesheetOutcome) {
+        if outcome.skippedFontFaces > 0 {
+            AppLogger.parse("[EPUBStyleResolver] skipped \(outcome.skippedFontFaces) font faces without a family or publication URL")
         }
-        if !transformed.fontFaces.isEmpty {
-            AppLogger.parse("[EPUBStyleResolver] discovered font faces: \(transformed.fontFaces.map { $0.alias })")
+        if !outcome.fontFaces.isEmpty {
+            AppLogger.parse("[EPUBStyleResolver] discovered font faces: \(outcome.fontFaces.map { $0.alias })")
         }
-        for fontFace in transformed.fontFaces {
+        for fontFace in outcome.fontFaces {
             let definitions = pendingFontFaces[fontFace.alias] ?? []
             if !definitions.contains(where: {
                 $0.weight == fontFace.weight
@@ -123,10 +135,40 @@ final class EPUBStyleResolver {
                 pendingFontFaces[fontFace.alias, default: []].append(fontFace)
             }
         }
+        processedStylesheetCache[outcome.cacheKey] = outcome.result
+    }
 
+    nonisolated static func processStylesheetOffMain(
+        _ cssText: String,
+        cssHref: String,
+        chapterHref: String,
+        cacheIdentity: String? = nil,
+        resourceProvider: any BookResourceProvider
+    ) async -> OffMainStylesheetOutcome {
+        let cacheKey = cacheIdentity.map { "authored:\($0)" }
+            ?? (cssHref.isEmpty ? "inline:\(chapterHref)" : cssHref)
+        var diagnostics: [String] = []
+        let withImports = await inlineLocalImports(
+            from: cssText,
+            cssHref: cssHref,
+            chapterHref: chapterHref,
+            visited: [cssHref],
+            resourceProvider: resourceProvider,
+            diagnostics: &diagnostics
+        )
+        let transformed = transformStylesheet(
+            withImports,
+            cssHref: cssHref,
+            chapterHref: chapterHref,
+            resourceProvider: resourceProvider
+        )
         let result = ProcessedStylesheet(text: transformed.processed, diagnostics: diagnostics)
-        processedStylesheetCache[cacheKey] = result
-        return result
+        return OffMainStylesheetOutcome(
+            cacheKey: cacheKey,
+            result: result,
+            fontFaces: transformed.fontFaces,
+            skippedFontFaces: transformed.skippedFontFaces
+        )
     }
 
     /// Browser-style lazy font loading: stylesheet parsing only records `@font-face` descriptors.
@@ -429,8 +471,12 @@ final class EPUBStyleResolver {
 
     // MARK: - Private CSS Helpers
 
-    private func inlineLocalImports(
-        from cssText: String, cssHref: String, chapterHref: String, visited: Set<String>,
+    private nonisolated static func inlineLocalImports(
+        from cssText: String,
+        cssHref: String,
+        chapterHref: String,
+        visited: Set<String>,
+        resourceProvider: any BookResourceProvider,
         diagnostics: inout [String]
     ) async -> String {
         guard let regex = try? NSRegularExpression(
@@ -471,8 +517,12 @@ final class EPUBStyleResolver {
             }
 
             let inlined = await inlineLocalImports(
-                from: imported, cssHref: resolved, chapterHref: chapterHref,
-                visited: visited.union([resolved]), diagnostics: &diagnostics
+                from: imported,
+                cssHref: resolved,
+                chapterHref: chapterHref,
+                visited: visited.union([resolved]),
+                resourceProvider: resourceProvider,
+                diagnostics: &diagnostics
             )
             result = (result as NSString).replacingCharacters(in: match.range, with: inlined)
         }
