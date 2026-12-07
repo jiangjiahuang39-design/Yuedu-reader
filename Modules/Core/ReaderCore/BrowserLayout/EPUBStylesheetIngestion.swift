@@ -89,7 +89,8 @@ enum EPUBStylesheetIngestion {
             for (ordinal, node) in nodes.enumerated() where node.tagName() == "style" {
                 let raw = try node.html()
                 guard !raw.isEmpty else { continue }
-                let processed = await processOffMain(raw, cssHref: "").text
+                let label = "\(chapterHref)#style[\(ordinal)]"
+                let processed = await processOffMain(raw, cssHref: "", cacheIdentity: label).text
                 appendCompatibility(processed, source: .inline(nodeOrdinal: ordinal))
             }
             // Per-collection memo avoids reading a linked resource twice for
