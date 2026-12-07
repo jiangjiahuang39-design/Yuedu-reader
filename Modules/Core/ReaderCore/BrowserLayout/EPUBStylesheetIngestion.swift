@@ -10,11 +10,13 @@ enum EPUBStylesheetIngestion {
         html: String, chapterHref: String,
         resourceProvider: any BookResourceProvider, styleResolver: EPUBStyleResolver
     ) async -> CSSFrontendInput {
+        let coordinator = styleResolver.offMainCoordinator
         let collected = await Task.detached(priority: .userInitiated) {
             await collectOffMain(
                 html: html,
                 chapterHref: chapterHref,
-                resourceProvider: resourceProvider
+                resourceProvider: resourceProvider,
+                coordinator: coordinator
             )
         }.value
         for outcome in collected.outcomes {
@@ -28,7 +30,8 @@ enum EPUBStylesheetIngestion {
     private nonisolated static func collectOffMain(
         html: String,
         chapterHref: String,
-        resourceProvider: any BookResourceProvider
+        resourceProvider: any BookResourceProvider,
+        coordinator: EPUBStyleResolver.StylesheetOffMainCoordinator
     ) async -> (input: CSSFrontendInput, outcomes: [EPUBStyleResolver.OffMainStylesheetOutcome]) {
         var sheets: [AuthorStylesheet] = []
         var diagnostics: [CSSFrontendDiagnostic] = []
@@ -44,7 +47,7 @@ enum EPUBStylesheetIngestion {
             if let existing = outcomeByCacheKey[key] {
                 return existing.result
             }
-            let outcome = await EPUBStyleResolver.processStylesheetOffMain(
+            let outcome = await coordinator.process(
                 cssText,
                 cssHref: cssHref,
                 chapterHref: chapterHref,
