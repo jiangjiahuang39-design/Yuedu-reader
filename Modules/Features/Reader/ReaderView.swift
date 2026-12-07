@@ -22,6 +22,8 @@ private struct ReaderDrawerSurface<Panel: View>: View {
     @ObservedObject var motion: ReaderDrawerMotion
     let showTOC: Bool
     let selectionPending: Bool
+    let isClosing: Bool
+    let isWarmed: Bool
     let drawerWidth: CGFloat
     let size: CGSize
     let fill: Color
@@ -43,17 +45,20 @@ private struct ReaderDrawerSurface<Panel: View>: View {
         }()
         let xOffset = -drawerWidth * (1 - progress)
 
-        let shouldMountPanel = showTOC || motion.offset != nil || selectionPending
+        let isVisuallyActive = isDrawerInteractive || selectionPending || isClosing || progress > 0.001
+        let shouldMountPanel = isWarmed || isVisuallyActive
 
         ZStack(alignment: .leading) {
             if shouldMountPanel {
-                Color.black
-                    .opacity(0.32 * progress)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        close()
-                    }
-                    .allowsHitTesting(showTOC)
+                if progress > 0.001 || showTOC {
+                    Color.black
+                        .opacity(0.32 * progress)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            close()
+                        }
+                        .allowsHitTesting(showTOC)
+                }
 
                 panel
                     .frame(width: drawerWidth, height: size.height)
@@ -89,6 +94,7 @@ private struct ReaderDrawerSurface<Panel: View>: View {
                 // Resolve the list and its backing shape as one moving panel.
                     .geometryGroup()
                     .offset(x: xOffset)
+                    .opacity(isVisuallyActive ? 1 : 0)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .leading)
@@ -211,6 +217,11 @@ struct ReaderView: View {
     @State var showTOC = false
     @State private var drawerMotion = ReaderDrawerMotion()
     @State private var pendingTOCSelection: UUID?
+    @State private var isTOCDrawerWarmed = false
+    @State private var isClosingTOCDrawer = false
+    @State private var tocJumpFadingOut = false
+    @State private var tocJumpWaitingForContent = false
+    @State private var tocJumpSequenceTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
     /// then, and for a book that is not online.
@@ -2056,9 +2067,12 @@ struct ReaderView: View {
 
     private func closeTOCDrawer() {
         drawerMotion.closeAxis = nil
-        withAnimation(tocDrawerAnimation) {
+        isClosingTOCDrawer = true
+        withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
             showTOC = false
             drawerMotion.offset = nil
+        } completion: {
+            isClosingTOCDrawer = false
         }
     }
 
@@ -2067,16 +2081,59 @@ struct ReaderView: View {
         let token = UUID()
         pendingTOCSelection = token
         drawerMotion.closeAxis = nil
-        // A navigation can replace the list's data. Wait for the *visual* end
-        // of the spring, not the next run loop or a guessed delay.
-        withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
-            showTOC = false
-            drawerMotion.offset = nil
-        } completion: {
-            guard pendingTOCSelection == token else { return }
-            pendingTOCSelection = nil
-            guard readerIsOnScreen else { return }
+        tocJumpSequenceTask?.cancel()
+
+        // t = 0ms: 立即开始异步预加载目标章节，不等待抽屉动画结束
+        preloadTOCChapterTarget(chapter)
+
+        tocJumpSequenceTask = Task { @MainActor in
+            // t = 50ms: 保留短暂点击反馈后，启动目录抽屉滑出动画
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled, pendingTOCSelection == token, readerIsOnScreen else {
+                if pendingTOCSelection == token { pendingTOCSelection = nil }
+                return
+            }
+
+            isClosingTOCDrawer = true
+            withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
+                showTOC = false
+                drawerMotion.offset = nil
+            } completion: {
+                isClosingTOCDrawer = false
+                if pendingTOCSelection == token {
+                    pendingTOCSelection = nil
+                }
+            }
+
+            // 再等待 ~100ms（共 ~150ms），待抽屉滑出大半后淡出当前阅读页
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, readerIsOnScreen else { return }
+
+            withAnimation(.easeOut(duration: 0.14)) {
+                tocJumpFadingOut = true
+            }
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled, readerIsOnScreen else {
+                tocJumpFadingOut = false
+                tocJumpWaitingForContent = false
+                return
+            }
+
+            if !isTOCChapterTargetReady(chapter) {
+                tocJumpWaitingForContent = true
+                await awaitTOCChapterTargetReady(chapter)
+                guard !Task.isCancelled, readerIsOnScreen else {
+                    tocJumpFadingOut = false
+                    tocJumpWaitingForContent = false
+                    return
+                }
+            }
+
             jumpToTOCEntry(chapter)
+            tocJumpWaitingForContent = false
+            withAnimation(.easeIn(duration: 0.16)) {
+                tocJumpFadingOut = false
+            }
         }
     }
 
@@ -2089,6 +2146,8 @@ struct ReaderView: View {
             ReaderDrawerSurface(
                 motion: drawerMotion, showTOC: showTOC,
                 selectionPending: pendingTOCSelection != nil,
+                isClosing: isClosingTOCDrawer,
+                isWarmed: isTOCDrawerWarmed,
                 drawerWidth: drawerWidth, size: proxy.size,
                 fill: tocDrawerTheme.background, night: readerTheme == .night,
                 close: { closeTOCDrawer() },
@@ -2141,11 +2200,18 @@ struct ReaderView: View {
                         let dx = value.translation.width
                         let velocity = value.predictedEndTranslation.width - dx
                         let shouldClose = dx < -drawerWidth * 0.28 || velocity < -120 || value.predictedEndTranslation.width < -drawerWidth * 0.5
-                        withAnimation(tocDrawerAnimation) {
-                            if shouldClose {
+                        if shouldClose {
+                            isClosingTOCDrawer = true
+                            withAnimation(tocDrawerAnimation, completionCriteria: .removed) {
                                 showTOC = false
+                                drawerMotion.offset = nil
+                            } completion: {
+                                isClosingTOCDrawer = false
                             }
-                            drawerMotion.offset = nil
+                        } else {
+                            withAnimation(tocDrawerAnimation) {
+                                drawerMotion.offset = nil
+                            }
                         }
                     }
             )
@@ -2581,6 +2647,18 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
+            if tocJumpFadingOut {
+                ZStack {
+                    readerSurfaceBackground
+                    if tocJumpWaitingForContent {
+                        ProgressView(localized("載入中…"))
+                    }
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+                .zIndex(55)
+            }
+
             if !chapters.isEmpty {
                 tocDrawerOverlay
                     .zIndex(60)
@@ -2730,6 +2808,23 @@ struct ReaderView: View {
                 offlineDownloadManager: dependencies.offlineDownloadManager
             )
             installReadingSetupForBook()
+            if !isTOCDrawerWarmed {
+                let warmBookID = bookId
+                Task { @MainActor in
+                    if let navigator = readerNavigator, navigator.isOpeningTransitionActive {
+                        await navigator.awaitOpeningTransitionEnd()
+                    } else {
+                        try? await Task.sleep(for: .milliseconds(650))
+                    }
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled,
+                          readerIsOnScreen,
+                          bookId == warmBookID,
+                          !isTOCDrawerWarmed
+                    else { return }
+                    isTOCDrawerWarmed = true
+                }
+            }
             readerConfig.syncFromGlobalSettings()
             alignReaderModeWithDevice()
             syncActiveThemePreset()
