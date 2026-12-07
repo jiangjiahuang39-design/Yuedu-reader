@@ -54,7 +54,10 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         if let input = ingestedCSSFrontendInput(forChapter: index) { return input.html }
         let start = SourcePerfTrace.now
         defer { SourcePerfTrace.record("reader.chapter.html", "spine=\(index)", since: start, thresholdMs: 20) }
-        return try await session.chapterHTML(at: index)
+        let session = self.session
+        return try await Task.detached(priority: .userInitiated) {
+            try await session.chapterHTML(at: index)
+        }.value
     }
 
     func resolveMediaAttachment(forChapter index: Int, media: EPUBMediaAttachment) -> EPUBMediaAttachment {
