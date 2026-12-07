@@ -450,9 +450,16 @@ final class EPUBPageRenderer: ObservableObject {
             bookDirection = cached.direction
             return cached
         }
+        if let diskCached = BookWritingModes.loadCached(session: session, resource: resource) {
+            await EPUBBookService.shared.storeModes(diskCached, for: session)
+            writingModes = (session, diskCached, resource)
+            bookDirection = diskCached.direction
+            return diskCached
+        }
         let start = SourcePerfTrace.now
         let modes = await BookWritingModes.resolve(session: session, resource: resource)
         SourcePerfTrace.record("reader.open.writingModes", "rtl=\(modes.direction.isRTL)", since: start, thresholdMs: 0)
+        modes.storeToDiskCache(for: session.sourceURL)
         await EPUBBookService.shared.storeModes(modes, for: session)
         writingModes = (session, modes, resource)
         bookDirection = modes.direction
