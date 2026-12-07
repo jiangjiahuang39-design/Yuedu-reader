@@ -2606,12 +2606,18 @@ struct ReaderView: View {
             }
         )
         .onPreferenceChange(ReaderSafeAreaTopKey.self) {
-            readerSafeAreaTop = max($0, windowSafeTop)
+            let resolved = max($0, windowSafeTop)
+            if resolved > 0 || readerWindow.window != nil {
+                readerSafeAreaTop = resolved
+            }
         }
         .onPreferenceChange(ReaderSafeAreaBottomKey.self) {
             // An event handler is the correct place to consult UIKit; the getter
             // the bars call must not.
-            readerSafeAreaBottom = max($0, windowSafeBottom)
+            let resolved = max($0, windowSafeBottom)
+            if resolved > 0 || readerWindow.window != nil {
+                readerSafeAreaBottom = resolved
+            }
         }
         // Everything the bars show, in one Equatable value: the clock ticking, the
         // battery moving, a theme or style edit, the safe area settling. Any of
@@ -2720,7 +2726,11 @@ struct ReaderView: View {
             // nothing would correct it: the footer sat on the home indicator (since the move
             // to the reader's own window for iPhone Duo). Fold the window's inset in once known.
             readerWindow.withWindow { window in
-                readerSafeAreaBottom = max(readerSafeAreaBottom, window.safeAreaInsets.bottom)
+                if window.safeAreaInsets.bottom > 0 {
+                    readerSafeAreaBottom = max(readerSafeAreaBottom, window.safeAreaInsets.bottom)
+                } else if readerSafeAreaBottom == 34 {
+                    readerSafeAreaBottom = 0
+                }
             }
             volumeHandler.onPageTurn = { dir in
                 switch dir {
