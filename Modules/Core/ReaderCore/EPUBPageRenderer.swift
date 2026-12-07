@@ -646,6 +646,8 @@ final class EPUBPageRenderer: ObservableObject {
         scrollEngine?.writingModes = resolved?.modes
         browserEngine.onBrowserChapterPictures = onBrowserChapterPictures
         self.engine = browserEngine
+        self.latestLayoutRenderSettings = settings
+        self.latestAppearanceRenderSettings = settings
         browserEngine.usesViewportScrolling = continuousScrolling && !settings.writingMode.isVertical
         self.scrollEngine?.browserAutoEngine = self.engine as? BrowserLayoutPageEngine
         isCoreTextReady = false
@@ -749,7 +751,8 @@ final class EPUBPageRenderer: ObservableObject {
         attributedBuilder: any AttributedStringBuilding,
         bookIdentifier: String,
         renderSize: CGSize,
-        settings: ReaderRenderSettings
+        settings: ReaderRenderSettings,
+        initialSpineIndex: Int = 0
     ) {
         mediaOverlaysByChapter = [:]
         fixedLayoutViewport = nil
@@ -773,8 +776,11 @@ final class EPUBPageRenderer: ObservableObject {
             chapterDocumentStore: chapterDocumentStore,
             offsetStore: store
         )
+        newEngine.initialSpineIndex = initialSpineIndex
         newEngine.applyThemeChange(textColor: settings.textColor, backgroundColor: settings.backgroundColor)
         self.engine = newEngine
+        self.latestLayoutRenderSettings = settings
+        self.latestAppearanceRenderSettings = settings
         self.epubBuilder = nil
         self.onlineBuilder = nil
         self.contentBuilder = attributedBuilder
@@ -846,6 +852,8 @@ final class EPUBPageRenderer: ObservableObject {
         newEngine.initialSpineIndex = initialSpineIndex
         newEngine.applyThemeChange(textColor: settings.textColor, backgroundColor: settings.backgroundColor)
         self.engine = newEngine
+        self.latestLayoutRenderSettings = settings
+        self.latestAppearanceRenderSettings = settings
         self.onlineBuilder = onlineBuilder
         self.contentBuilder = onlineBuilder
         self.scrollEngine = CoreTextScrollEngine(
@@ -1025,6 +1033,17 @@ final class EPUBPageRenderer: ObservableObject {
         nextRefreshTransactionID &+= 1
         currentRefreshTransactionID = nextRefreshTransactionID
         let transactionID = currentRefreshTransactionID
+
+        if request.intent == .layout,
+           request.mode == .paged,
+           latestLayoutRenderSettings == request.settings,
+           let engine,
+           engine.renderSize == request.viewportSize,
+           request.viewportSize.width > 0,
+           request.viewportSize.height > 0 {
+            continuation.resume(returning: .completed(transactionID: transactionID))
+            return
+        }
         // Into the Crashlytics log too: crashlytics db641b67 showed spine 0 laid out again
         // every ~4 s and nothing said which refresh asked for it.
         let refreshLine = "refresh transaction=\(transactionID) intent=\(request.intent) mode=\(request.mode) "
