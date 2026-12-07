@@ -262,4 +262,107 @@ extension BookWritingModes {
                                                                  html: try await resource.chapterHTML(at: spine))
                       })
     }
+
+    static func loadCached(session: PublicationSession,
+                           resource: EPUBBrowserLayoutResourceAdapter) -> BookWritingModes? {
+        guard let entry = BookWritingModesDiskCache.cached(for: session.sourceURL) else { return nil }
+        return BookWritingModes(
+            facts: entry.facts,
+            direction: entry.direction,
+            resolved: entry.resolved,
+            styleInput: { spine in
+                if let ingested = resource.ingestedCSSFrontendInput(forChapter: spine) { return ingested }
+                return await resource.cssFrontendInput(forChapter: spine,
+                                                       html: try await resource.chapterHTML(at: spine))
+            }
+        )
+    }
+
+    func storeToDiskCache(for sourceURL: URL) {
+        guard let facts else { return }
+        BookWritingModesDiskCache.store(facts: facts, direction: direction, resolved: resolved, for: sourceURL)
+    }
+}
+
+@MainActor
+private enum BookWritingModesDiskCache {
+    private static let defaultsKey = "epub_writing_modes_cache_v1"
+
+    private struct DiskEntry: Codable {
+        let fileSize: Int
+        let modifiedTime: TimeInterval
+        let opfWritingModeRaw: String
+        let pageProgressionRaw: String
+        let declaresWritingModeInCSS: Bool
+        let leadingDocumentHrefs: [String]
+        let isRTL: Bool
+        let principalModeRaw: Int
+        let resolvedRaw: [String: Int]
+    }
+
+    struct DecodedEntry {
+        let facts: BookWritingModeFacts
+        let direction: BookDirection
+        let resolved: [Int: ReaderWritingMode]
+    }
+
+    static func cached(for url: URL) -> DecodedEntry? {
+        guard let sig = signature(for: url),
+              let dict = loadMap(),
+              let entry = dict[url.standardizedFileURL.path],
+              entry.fileSize == sig.fileSize,
+              abs(entry.modifiedTime - sig.modifiedTime) < 0.001,
+              let opfMode = EPUBWritingMode(rawValue: entry.opfWritingModeRaw),
+              let progression = EPUBPageProgressionDirection(rawValue: entry.pageProgressionRaw),
+              let principalMode = ReaderWritingMode(rawValue: entry.principalModeRaw)
+        else { return nil }
+        var resolved: [Int: ReaderWritingMode] = [:]
+        resolved.reserveCapacity(entry.resolvedRaw.count)
+        for (k, v) in entry.resolvedRaw {
+            if let spine = Int(k), let mode = ReaderWritingMode(rawValue: v) {
+                resolved[spine] = mode
+            }
+        }
+        return DecodedEntry(
+            facts: BookWritingModeFacts(
+                opfWritingMode: opfMode,
+                pageProgression: progression,
+                declaresWritingModeInCSS: entry.declaresWritingModeInCSS,
+                leadingDocumentHrefs: entry.leadingDocumentHrefs
+            ),
+            direction: BookDirection(isRTL: entry.isRTL, principalMode: principalMode),
+            resolved: resolved
+        )
+    }
+
+    static func store(facts: BookWritingModeFacts, direction: BookDirection, resolved: [Int: ReaderWritingMode], for url: URL) {
+        guard let sig = signature(for: url) else { return }
+        var dict = loadMap() ?? [:]
+        let resolvedRaw = Dictionary(uniqueKeysWithValues: resolved.map { (String($0.key), $0.value.rawValue) })
+        dict[url.standardizedFileURL.path] = DiskEntry(
+            fileSize: sig.fileSize,
+            modifiedTime: sig.modifiedTime,
+            opfWritingModeRaw: facts.opfWritingMode.rawValue,
+            pageProgressionRaw: facts.pageProgression.rawValue,
+            declaresWritingModeInCSS: facts.declaresWritingModeInCSS,
+            leadingDocumentHrefs: facts.leadingDocumentHrefs,
+            isRTL: direction.isRTL,
+            principalModeRaw: direction.principalMode.rawValue,
+            resolvedRaw: resolvedRaw
+        )
+        if let data = try? JSONEncoder().encode(dict) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    private static func signature(for url: URL) -> (fileSize: Int, modifiedTime: TimeInterval)? {
+        let values = try? url.standardizedFileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        guard let size = values?.fileSize, let mtime = values?.contentModificationDate else { return nil }
+        return (size, mtime.timeIntervalSince1970)
+    }
+
+    private static func loadMap() -> [String: DiskEntry]? {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey) else { return nil }
+        return try? JSONDecoder().decode([String: DiskEntry].self, from: data)
+    }
 }
