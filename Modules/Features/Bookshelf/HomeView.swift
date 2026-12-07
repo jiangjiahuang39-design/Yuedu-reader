@@ -396,6 +396,16 @@ struct HomeView: View {
                 AppLogger.info("⟐ openBook ignored re-entrant tap bookID=\(book.id) presented=\(readerCoordinator.isReaderPresented) activeBook=\(String(describing: readerCoordinator.activeBookID))")
                 return
             }
+            if book.resolvedPipelineKind == .txt {
+                let lowercasedFilename = book.contentFilename.lowercased()
+                if !lowercasedFilename.hasSuffix(".md") && !lowercasedFilename.hasSuffix(".markdown") {
+                    TXTReaderPreparationService.prewarm(
+                        url: StorageLocations.bookFile(book.contentFilename),
+                        bookId: book.id,
+                        bookTitle: book.title
+                    )
+                }
+            }
             let requestToken = UUID()
             pendingReaderOpenToken = requestToken
             AppLogger.info("⟐ openBook staged token=\(requestToken) hasPendingToken=\(pendingReaderOpenToken != nil)")
