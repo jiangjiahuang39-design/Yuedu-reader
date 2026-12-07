@@ -296,8 +296,8 @@ private enum BookWritingModesDiskCache {
         let declaresWritingModeInCSS: Bool
         let leadingDocumentHrefs: [String]
         let isRTL: Bool
-        let principalModeRaw: Int
-        let resolvedRaw: [String: Int]
+        let principalModeRaw: String
+        let resolvedRaw: [String: String]
     }
 
     struct DecodedEntry {
