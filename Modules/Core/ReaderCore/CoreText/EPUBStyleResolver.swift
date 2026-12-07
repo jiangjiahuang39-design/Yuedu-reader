@@ -63,6 +63,44 @@ final class EPUBStyleResolver {
     }
     private var processedStylesheetCache: [String: ProcessedStylesheet] = [:]
 
+    actor StylesheetOffMainCoordinator {
+        private var cachedOutcomes: [String: OffMainStylesheetOutcome] = [:]
+        private var inFlightTasks: [String: Task<OffMainStylesheetOutcome, Never>] = [:]
+
+        func process(
+            _ cssText: String,
+            cssHref: String,
+            chapterHref: String,
+            cacheIdentity: String? = nil,
+            resourceProvider: any BookResourceProvider
+        ) async -> OffMainStylesheetOutcome {
+            let cacheKey = cacheIdentity.map { "authored:\($0)" }
+                ?? (cssHref.isEmpty ? "inline:\(chapterHref)" : cssHref)
+            if let cached = cachedOutcomes[cacheKey] {
+                return cached
+            }
+            if let existing = inFlightTasks[cacheKey] {
+                return await existing.value
+            }
+            let task = Task.detached(priority: .userInitiated) {
+                await EPUBStyleResolver.processStylesheetOffMain(
+                    cssText,
+                    cssHref: cssHref,
+                    chapterHref: chapterHref,
+                    cacheIdentity: cacheIdentity,
+                    resourceProvider: resourceProvider
+                )
+            }
+            inFlightTasks[cacheKey] = task
+            let outcome = await task.value
+            cachedOutcomes[cacheKey] = outcome
+            inFlightTasks[cacheKey] = nil
+            return outcome
+        }
+    }
+
+    nonisolated let offMainCoordinator = StylesheetOffMainCoordinator()
+
     init(
         resourceProvider: any BookResourceProvider,
         fontRegistrationService: any FontRegistrationServicing
@@ -100,16 +138,13 @@ final class EPUBStyleResolver {
 
         let start = SourcePerfTrace.now
         defer { SourcePerfTrace.record("reader.css.process", "chars=\(cssText.utf16.count)", since: start, thresholdMs: 20) }
-        let resourceProvider = self.resourceProvider
-        let outcome = await Task.detached(priority: .userInitiated) {
-            await Self.processStylesheetOffMain(
-                cssText,
-                cssHref: cssHref,
-                chapterHref: chapterHref,
-                cacheIdentity: cacheIdentity,
-                resourceProvider: resourceProvider
-            )
-        }.value
+        let outcome = await offMainCoordinator.process(
+            cssText,
+            cssHref: cssHref,
+            chapterHref: chapterHref,
+            cacheIdentity: cacheIdentity,
+            resourceProvider: resourceProvider
+        )
         commitProcessedStylesheet(outcome)
         return outcome.result
     }
@@ -119,6 +154,9 @@ final class EPUBStyleResolver {
     }
 
     func commitProcessedStylesheet(_ outcome: OffMainStylesheetOutcome) {
+        if processedStylesheetCache[outcome.cacheKey] != nil {
+            return
+        }
         if outcome.skippedFontFaces > 0 {
             AppLogger.parse("[EPUBStyleResolver] skipped \(outcome.skippedFontFaces) font faces without a family or publication URL")
         }
