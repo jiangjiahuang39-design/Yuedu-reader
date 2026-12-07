@@ -81,13 +81,9 @@ private struct ReaderDrawerSurface<Panel: View>: View {
                     )
                     .fill(fill)
                     .shadow(
-                        color: Color.black.opacity(
-                            progress > 0.002
-                                ? (night ? 0.42 : 0.20) * Double(min(1, progress * 3))
-                                : 0
-                        ),
-                        radius: 14,
-                        x: 5,
+                        color: Color.black.opacity(night ? 0.36 : 0.16),
+                        radius: 12,
+                        x: 4,
                         y: 0
                     )
                 }
@@ -219,7 +215,7 @@ struct ReaderView: View {
     @State private var pendingTOCSelection: UUID?
     @State private var isTOCDrawerWarmed = false
     @State private var isClosingTOCDrawer = false
-    @State private var tocJumpWaitingForContent = false
+    @State private var tocJumpVeilVisible = false
     @State private var tocJumpSequenceTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
@@ -1990,7 +1986,7 @@ struct ReaderView: View {
     private var tocDrawerAnimation: Animation? {
         accessibilityReduceMotion
             ? nil
-            : .spring(response: 0.42, dampingFraction: 0.94, blendDuration: 0)
+            : .spring(response: 0.25, dampingFraction: 0.96, blendDuration: 0)
     }
 
     private func readerTOCDrawerWidth(for containerWidth: CGFloat) -> CGFloat {
@@ -2059,8 +2055,19 @@ struct ReaderView: View {
 
     func openTOCDrawer() {
         guard pendingTOCSelection == nil else { return }
-        withAnimation(tocDrawerAnimation) {
-            showTOC = true
+        if !isTOCDrawerWarmed {
+            // 先在屏幕外挂载并定位好目录列表，下一帧再启动滑出动画，避免首帧建表掉帧
+            isTOCDrawerWarmed = true
+            DispatchQueue.main.async {
+                guard readerIsOnScreen, pendingTOCSelection == nil else { return }
+                withAnimation(tocDrawerAnimation) {
+                    showTOC = true
+                }
+            }
+        } else {
+            withAnimation(tocDrawerAnimation) {
+                showTOC = true
+            }
         }
     }
 
@@ -2082,15 +2089,15 @@ struct ReaderView: View {
         drawerMotion.closeAxis = nil
         tocJumpSequenceTask?.cancel()
 
-        // t = 0ms: 点击目录页后立即开始预读新章
-        preloadTOCChapterTarget(chapter)
-
+        // t = 0ms: 目录立即收回，同时淡入纸张骨架遮罩；待两者动画都落定后再切章加载，避免抢占动画帧率
         tocJumpSequenceTask = Task { @MainActor in
-            // 50ms 后目录页开始收回
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled, pendingTOCSelection == token, readerIsOnScreen else {
-                if pendingTOCSelection == token { pendingTOCSelection = nil }
-                return
+            let fadeDuration: TimeInterval = accessibilityReduceMotion ? 0 : 0.22
+            if accessibilityReduceMotion {
+                tocJumpVeilVisible = true
+            } else {
+                withAnimation(.easeInOut(duration: fadeDuration)) {
+                    tocJumpVeilVisible = true
+                }
             }
 
             isClosingTOCDrawer = true
@@ -2106,20 +2113,33 @@ struct ReaderView: View {
             if pendingTOCSelection == token {
                 pendingTOCSelection = nil
             }
-            guard !Task.isCancelled, readerIsOnScreen else { return }
+            guard !Task.isCancelled, readerIsOnScreen else {
+                tocJumpVeilVisible = false
+                return
+            }
 
-            // 目录页全部收回后，再加载新章节内容；若尚未就绪则显示等待动画
             if !isTOCChapterTargetReady(chapter) {
-                tocJumpWaitingForContent = true
                 await awaitTOCChapterTargetReady(chapter)
                 guard !Task.isCancelled, readerIsOnScreen else {
-                    tocJumpWaitingForContent = false
+                    tocJumpVeilVisible = false
                     return
                 }
-                tocJumpWaitingForContent = false
             }
 
             jumpToTOCEntry(chapter)
+            // 给新章视图留一帧排版提交时间，再平滑掀开纸张遮罩
+            try? await Task.sleep(for: .milliseconds(32))
+            guard !Task.isCancelled, readerIsOnScreen else {
+                tocJumpVeilVisible = false
+                return
+            }
+            if accessibilityReduceMotion {
+                tocJumpVeilVisible = false
+            } else {
+                withAnimation(.easeInOut(duration: fadeDuration)) {
+                    tocJumpVeilVisible = false
+                }
+            }
         }
     }
 
@@ -2209,6 +2229,42 @@ struct ReaderView: View {
     /// show yet, or because the opening card animation started on that spinner
     /// and swapping the real page in now would land the whole first layout in
     /// the animation's render pass. See `isHoldingContentForOpeningTransition`.
+    private struct ReaderJumpSkeletonVeil: View {
+        let background: AnyView
+        let inkColor: Color
+        let reduceMotion: Bool
+        @State private var breathing = false
+
+        private let lineWidths: [CGFloat] = [0.46, 0.94, 0.89, 0.96, 0.78, 0.92, 0.95, 0.84, 0.62, 0.93, 0.88, 0.95, 0.71]
+
+        var body: some View {
+            ZStack {
+                background
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(Array(lineWidths.enumerated()), id: \.offset) { index, ratio in
+                        GeometryReader { geo in
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(inkColor.opacity(index == 0 ? 0.14 : 0.085))
+                                .frame(width: geo.size.width * ratio, height: index == 0 ? 18 : 13)
+                        }
+                        .frame(height: index == 0 ? 24 : 13)
+                        .padding(.bottom, index == 0 ? 8 : 0)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 26)
+                .padding(.top, 112)
+                .opacity(breathing ? 0.55 : 1.0)
+            }
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
+                    breathing = true
+                }
+            }
+        }
+    }
+
     private struct OpeningRevealAwareLoadingChrome: View {
         let remainingRevealDelay: TimeInterval
         let onTap: () -> Void
@@ -2633,12 +2689,14 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
-            if tocJumpWaitingForContent {
-                ZStack {
-                    readerSurfaceBackground
-                    ProgressView(localized("載入中…"))
-                }
+            if tocJumpVeilVisible {
+                ReaderJumpSkeletonVeil(
+                    background: AnyView(readerSurfaceBackground),
+                    inkColor: readerTheme.textColor,
+                    reduceMotion: accessibilityReduceMotion
+                )
                 .ignoresSafeArea()
+                .transition(.opacity)
                 .zIndex(55)
             }
 
