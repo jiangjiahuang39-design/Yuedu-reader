@@ -490,7 +490,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
     var initialSpineIndex: Int = 0
 
     func start(renderSize: CGSize, bookId: String) async {
-        await start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: true)
+        await start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: true, deferUncachedByteScan: true)
     }
 
     /// `preloadingFirstChapter: false` is the browser engine's start: it owns the
@@ -553,6 +553,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         }
         startupTrace("preload priority done totalPages=\(totalPages)")
         AppLogger.render("[CoreTextEngine] start done totalPages=\(totalPages)")
+        resumeOpeningByteScan(reason: "targetPreloadFinished")
     }
 
     /// Returns once the spine has ANY layout installed — a partial first page
