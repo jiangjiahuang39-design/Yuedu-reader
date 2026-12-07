@@ -2069,6 +2069,7 @@ private enum EPUBOpeningDirectionCache {
     }
 }
 
+@MainActor
 private enum LocalBookChapterSummaryCache {
     struct Summary: Codable, Equatable {
         let count: Int
