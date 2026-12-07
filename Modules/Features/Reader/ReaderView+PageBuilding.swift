@@ -378,6 +378,12 @@ extension ReaderView {
             )
         } ?? [:]
 
+        let initialChapter = OnlineInitialChapterResolver.preferredInitialChapter(
+            chapterCount: refs.count,
+            savedPositionSnapshot: 0,
+            restoreTargetChapter: savedCoreTextRestoreTarget?.chapterIndex
+        )
+
         attachTranslationSource()
         epubRenderer.loadWithProvider(
             contentProvider: bundle.provider,
@@ -385,6 +391,7 @@ extension ReaderView {
             bookIdentifier: bundle.bookIdentifier,
             renderSize: currentReaderRenderSize,
             settings: settings,
+            initialSpineIndex: initialChapter,
             imageDecode: imageDecode,
             imageHeaders: imageHeaders,
             // Illustrations offline download already fetched. Keyed by book id, not by the
@@ -397,18 +404,21 @@ extension ReaderView {
         isRestoringPosition = false
 
         // Lazy loading: auto-fetch the initial chapter (saved position or chapter 0).
-        let initialChapter = OnlineInitialChapterResolver.preferredInitialChapter(
-            chapterCount: refs.count,
-            savedPositionSnapshot: 0,
-            restoreTargetChapter: savedCoreTextRestoreTarget?.chapterIndex
-        )
         currentChapterIndex = initialChapter
         ensureChapterReady(chapterIndex: initialChapter)
         if initialChapter != 0 {
-            // Nobody is looking at chapter 0 yet: at `.immediate` it raced the saved chapter
-            // for the source's bridge and, winning the toss, made a 段評 book's open wait one
-            // extra chapter fetch (~2.7s measured 2026-10-06).
-            ensureChapterReady(chapterIndex: 0, priority: .prefetch)
+            // Defer chapter 0 prefetch until the opening transition settles so it does not
+            // compete with the target chapter for CPU or main-actor layout during cold open.
+            let targetBookID = book.id
+            Task { @MainActor in
+                if let navigator = readerNavigator, navigator.isOpeningTransitionActive {
+                    await navigator.awaitOpeningTransitionEnd()
+                } else {
+                    try? await Task.sleep(for: .milliseconds(650))
+                }
+                guard !Task.isCancelled, self.book?.id == targetBookID else { return }
+                ensureChapterReady(chapterIndex: 0, priority: .prefetch)
+            }
         }
     }
 
