@@ -67,7 +67,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// warm first-page work is 34–67ms, so 100ms clears the common case with
     /// room to spare while keeping the tap responsive. Can be deleted only if
     /// every reader path is made to signal on both success and failure exits.
-    private static let readerContentReadyCeiling: Duration = .milliseconds(100)
+    private static let readerContentReadyCeiling: Duration = .milliseconds(220)
     private var readerContentReadyCeilingTask: Task<Void, Never>?
 
     /// True when the ceiling fired, i.e. the animation started while the reader
