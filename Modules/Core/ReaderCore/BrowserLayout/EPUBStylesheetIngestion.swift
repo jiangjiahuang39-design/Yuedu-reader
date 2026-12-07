@@ -4,14 +4,57 @@ import SwiftSoup
 
 /// EPUB semantic ingestion, before either CSS frontend. Resource bytes and
 /// import/font processing remain owned by BookResourceProvider/EPUBStyleResolver.
-@MainActor
 enum EPUBStylesheetIngestion {
+    @MainActor
     static func collect(
         html: String, chapterHref: String,
         resourceProvider: any BookResourceProvider, styleResolver: EPUBStyleResolver
     ) async -> CSSFrontendInput {
+        let collected = await Task.detached(priority: .userInitiated) {
+            await collectOffMain(
+                html: html,
+                chapterHref: chapterHref,
+                resourceProvider: resourceProvider
+            )
+        }.value
+        for outcome in collected.outcomes {
+            if styleResolver.cachedProcessedStylesheet(forCacheKey: outcome.cacheKey) == nil {
+                styleResolver.commitProcessedStylesheet(outcome)
+            }
+        }
+        return collected.input
+    }
+
+    private nonisolated static func collectOffMain(
+        html: String,
+        chapterHref: String,
+        resourceProvider: any BookResourceProvider
+    ) async -> (input: CSSFrontendInput, outcomes: [EPUBStyleResolver.OffMainStylesheetOutcome]) {
         var sheets: [AuthorStylesheet] = []
         var diagnostics: [CSSFrontendDiagnostic] = []
+        var collectedOutcomes: [EPUBStyleResolver.OffMainStylesheetOutcome] = []
+        var outcomeByCacheKey: [String: EPUBStyleResolver.OffMainStylesheetOutcome] = [:]
+        func processOffMain(
+            _ cssText: String,
+            cssHref: String,
+            cacheIdentity: String? = nil
+        ) async -> EPUBStyleResolver.ProcessedStylesheet {
+            let key = cacheIdentity.map { "authored:\($0)" }
+                ?? (cssHref.isEmpty ? "inline:\(chapterHref)" : cssHref)
+            if let existing = outcomeByCacheKey[key] {
+                return existing.result
+            }
+            let outcome = await EPUBStyleResolver.processStylesheetOffMain(
+                cssText,
+                cssHref: cssHref,
+                chapterHref: chapterHref,
+                cacheIdentity: cacheIdentity,
+                resourceProvider: resourceProvider
+            )
+            outcomeByCacheKey[key] = outcome
+            collectedOutcomes.append(outcome)
+            return outcome.result
+        }
         func report(_ message: String, order: Int, label: String) {
             diagnostics.append(CSSFrontendDiagnostic(
                 stage: .ingestion, stylesheet: StylesheetIdentity(sourceOrder: order, label: label),
@@ -43,7 +86,7 @@ enum EPUBStylesheetIngestion {
             for (ordinal, node) in nodes.enumerated() where node.tagName() == "style" {
                 let raw = try node.html()
                 guard !raw.isEmpty else { continue }
-                let processed = await styleResolver.processStylesheet(raw, cssHref: "", chapterHref: chapterHref)
+                let processed = await processOffMain(raw, cssHref: "").text
                 appendCompatibility(processed, source: .inline(nodeOrdinal: ordinal))
             }
             // Per-collection memo avoids reading a linked resource twice for
@@ -58,7 +101,7 @@ enum EPUBStylesheetIngestion {
                     guard let raw = String(data: response.data, encoding: .utf8) else {
                         throw CocoaError(.fileReadInapplicableStringEncoding)
                     }
-                    let result = await styleResolver.processStylesheetResult(raw, cssHref: href, chapterHref: chapterHref)
+                    let result = await processOffMain(raw, cssHref: href)
                     linkedResults[href] = result
                     return result
                 } catch {
@@ -82,8 +125,8 @@ enum EPUBStylesheetIngestion {
                 if node.tagName() == "style" {
                     source = .inline(nodeOrdinal: ordinal)
                     label = "\(chapterHref)#style[\(ordinal)]"
-                    result = await styleResolver.processStylesheetResult(
-                        try node.html(), cssHref: "", chapterHref: chapterHref, cacheIdentity: label
+                    result = await processOffMain(
+                        try node.html(), cssHref: "", cacheIdentity: label
                     )
                 } else {
                     let rel = try node.attr("rel").lowercased().split(whereSeparator: { $0.isWhitespace })
@@ -114,6 +157,6 @@ enum EPUBStylesheetIngestion {
             AppLogger.parse("[EPUBStylesheetIngestion] HTML collection failed: \(error)")
             report("HTML collection failed: \(error)", order: 0, label: chapterHref)
         }
-        return CSSFrontendInput(html: html, stylesheets: sheets, diagnostics: diagnostics)
+        return (CSSFrontendInput(html: html, stylesheets: sheets, diagnostics: diagnostics), collectedOutcomes)
     }
 }
