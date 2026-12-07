@@ -808,6 +808,7 @@ final class EPUBPageRenderer: ObservableObject {
         renderSize: CGSize,
         settings: ReaderRenderSettings,
         customScheme: String = "reader-online",
+        initialSpineIndex: Int = 0,
         imageDecode: (@Sendable (Data, String) async -> Data?)? = nil,
         imageHeaders: [String: String] = [:],
         imageCacheDirectory: URL? = nil
@@ -842,6 +843,7 @@ final class EPUBPageRenderer: ObservableObject {
             chapterDocumentStore: chapterDocumentStore,
             offsetStore: store
         )
+        newEngine.initialSpineIndex = initialSpineIndex
         newEngine.applyThemeChange(textColor: settings.textColor, backgroundColor: settings.backgroundColor)
         self.engine = newEngine
         self.onlineBuilder = onlineBuilder
