@@ -8,7 +8,7 @@ import ReadiumShared
 @MainActor
 final class EPUBStyleResolver {
 
-    private struct FontFaceDefinition {
+    private struct FontFaceDefinition: Sendable {
         let alias: String
         let weight: Int
         let italic: Bool
@@ -98,11 +98,22 @@ final class EPUBStyleResolver {
             from: cssText, cssHref: cssHref, chapterHref: chapterHref, visited: [cssHref],
             diagnostics: &diagnostics
         )
-        let fontFaces = extractFontFaces(from: withImports, cssHref: cssHref, chapterHref: chapterHref)
-        if !fontFaces.isEmpty {
-            AppLogger.parse("[EPUBStyleResolver] discovered font faces: \(fontFaces.map { $0.alias })")
+        let resourceProvider = self.resourceProvider
+        let transformed = await Task.detached(priority: .userInitiated) {
+            Self.transformStylesheet(
+                withImports,
+                cssHref: cssHref,
+                chapterHref: chapterHref,
+                resourceProvider: resourceProvider
+            )
+        }.value
+        if transformed.skippedFontFaces > 0 {
+            AppLogger.parse("[EPUBStyleResolver] skipped \(transformed.skippedFontFaces) font faces without a family or publication URL")
         }
-        for fontFace in fontFaces {
+        if !transformed.fontFaces.isEmpty {
+            AppLogger.parse("[EPUBStyleResolver] discovered font faces: \(transformed.fontFaces.map { $0.alias })")
+        }
+        for fontFace in transformed.fontFaces {
             let definitions = pendingFontFaces[fontFace.alias] ?? []
             if !definitions.contains(where: {
                 $0.weight == fontFace.weight
@@ -113,9 +124,7 @@ final class EPUBStyleResolver {
             }
         }
 
-        let stripped = stripFontFaceBlocks(from: withImports)
-        let processed = rewriteResourceURLs(in: stripped, cssHref: cssHref)
-        let result = ProcessedStylesheet(text: processed, diagnostics: diagnostics)
+        let result = ProcessedStylesheet(text: transformed.processed, diagnostics: diagnostics)
         processedStylesheetCache[cacheKey] = result
         return result
     }
@@ -355,13 +364,13 @@ final class EPUBStyleResolver {
         return stack.joined(separator: "/")
     }
 
-    static func resolveCSSHref(_ href: String, cssHref: String, chapterHref: String) -> String {
+    nonisolated static func resolveCSSHref(_ href: String, cssHref: String, chapterHref: String) -> String {
         cssHref.isEmpty
             ? resolveImageHref(href, chapterHref: chapterHref)
             : resolveCSSRelativePath(href, cssHref: cssHref)
     }
 
-    static func resolveCSSRelativePath(_ href: String, cssHref: String) -> String {
+    nonisolated static func resolveCSSRelativePath(_ href: String, cssHref: String) -> String {
         guard !href.isEmpty,
               !href.hasPrefix("http://"),
               !href.hasPrefix("https://"),
@@ -471,7 +480,32 @@ final class EPUBStyleResolver {
         return result
     }
 
-    private func rewriteResourceURLs(in cssText: String, cssHref: String) -> String {
+    private nonisolated static func transformStylesheet(
+        _ cssText: String,
+        cssHref: String,
+        chapterHref: String,
+        resourceProvider: any BookResourceProvider
+    ) -> (processed: String, fontFaces: [FontFaceDefinition], skippedFontFaces: Int) {
+        let (fontFaces, skipped) = extractFontFaces(
+            from: cssText,
+            cssHref: cssHref,
+            chapterHref: chapterHref,
+            resourceProvider: resourceProvider
+        )
+        let stripped = stripFontFaceBlocks(from: cssText)
+        let processed = rewriteResourceURLs(
+            in: stripped,
+            cssHref: cssHref,
+            resourceProvider: resourceProvider
+        )
+        return (processed, fontFaces, skipped)
+    }
+
+    private nonisolated static func rewriteResourceURLs(
+        in cssText: String,
+        cssHref: String,
+        resourceProvider: any BookResourceProvider
+    ) -> String {
         guard let regex = try? NSRegularExpression(
             pattern: #"url\(\s*['"]?([^'")]+)['"]?\s*\)"#,
             options: [.caseInsensitive]
@@ -487,36 +521,34 @@ final class EPUBStyleResolver {
             if rawHref.hasPrefix("data:") || rawHref.hasPrefix("http://") || rawHref.hasPrefix("https://") {
                 continue
             }
-            let resolved = Self.resolveCSSRelativePath(rawHref, cssHref: cssHref)
+            let resolved = resolveCSSRelativePath(rawHref, cssHref: cssHref)
             let absolute = resourceProvider.resourceURL(for: resolved).absoluteString
             result = (result as NSString).replacingCharacters(in: match.range(at: 1), with: absolute)
         }
         return result
     }
 
-    private static let faceBlock = try! NSRegularExpression(
+    private nonisolated static let faceBlock = try! NSRegularExpression(
         pattern: #"@font-face\s*\{.*?\}"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
-    private static let faceFamily = try! NSRegularExpression(
+    private nonisolated static let faceFamily = try! NSRegularExpression(
         pattern: #"font-family\s*:\s*['"]?([^;'"}]+)['"]?"#, options: [.caseInsensitive])
     // End at a descriptor boundary, not a semicolon inside a quoted string or url(...).
-    private static let faceSource = try! NSRegularExpression(
+    private nonisolated static let faceSource = try! NSRegularExpression(
         pattern: #"(?:^|[;{])\s*src\s*:\s*((?:[^;}'"(]|\([^)]*\)|'[^']*'|"[^"]*")+)"#,
         options: [.caseInsensitive])
-    private static let faceURL = try! NSRegularExpression(
+    private nonisolated static let faceURL = try! NSRegularExpression(
         pattern: #"\burl\(\s*(?:"([^"]+)"|'([^']+)'|([^'"()]+?))\s*\)"#, options: [.caseInsensitive])
-    private static let cssComments = try! NSRegularExpression(pattern: #"/\*.*?\*/"#, options: [.dotMatchesLineSeparators])
+    private nonisolated static let cssComments = try! NSRegularExpression(pattern: #"/\*.*?\*/"#, options: [.dotMatchesLineSeparators])
 
-    private func extractFontFaces(
-        from cssText: String, cssHref: String, chapterHref: String
-    ) -> [FontFaceDefinition] {
+    private nonisolated static func extractFontFaces(
+        from cssText: String,
+        cssHref: String,
+        chapterHref: String,
+        resourceProvider: any BookResourceProvider
+    ) -> ([FontFaceDefinition], Int) {
         var skipped = 0
-        defer {
-            if skipped > 0 {
-                AppLogger.parse("[EPUBStyleResolver] skipped \(skipped) font faces without a family or publication URL")
-            }
-        }
         let nsCSS = cssText as NSString
-        return Self.faceBlock.matches(
+        let faces: [FontFaceDefinition] = faceBlock.matches(
             in: cssText, range: NSRange(location: 0, length: nsCSS.length)
         ).compactMap { match in
             let rawBlock = nsCSS.substring(with: match.range)
@@ -556,10 +588,11 @@ final class EPUBStyleResolver {
                 coversText: Self.unicodeRangeDescriptor(in: block).map(Self.unicodeRangeCoversText) ?? true
             )
         }
+        return (faces, skipped)
     }
 
     /// The `unicode-range` descriptor of an `@font-face` block, lowercased; nil when it has none.
-    private static func unicodeRangeDescriptor(in block: String) -> String? {
+    private nonisolated static func unicodeRangeDescriptor(in block: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: #"unicode-range\s*:\s*([^;}]+)"#, options: [.caseInsensitive])
         else { return nil }
         let ns = block as NSString
@@ -597,7 +630,7 @@ final class EPUBStyleResolver {
     }
 
     /// Reads a single descriptor value (e.g. `font-weight: 700`) from an `@font-face` block, lowercased.
-    private static func fontDescriptorValue(in block: String, property: String) -> String? {
+    private nonisolated static func fontDescriptorValue(in block: String, property: String) -> String? {
         guard let regex = try? NSRegularExpression(
             pattern: "\(property)\\s*:\\s*([a-z0-9]+)",
             options: [.caseInsensitive]
@@ -610,7 +643,7 @@ final class EPUBStyleResolver {
 
     /// Maps a CSS `font-weight` keyword/number to a numeric weight (100–900). `@font-face` descriptors
     /// only carry absolute values, so `bolder`/`lighter` are treated as bold/normal.
-    private static func cssFontWeightValue(_ raw: String) -> Int {
+    private nonisolated static func cssFontWeightValue(_ raw: String) -> Int {
         switch raw {
         case "normal", "lighter": return 400
         case "bold", "bolder": return 700
@@ -618,7 +651,7 @@ final class EPUBStyleResolver {
         }
     }
 
-    private func stripFontFaceBlocks(from cssText: String) -> String {
+    private nonisolated static func stripFontFaceBlocks(from cssText: String) -> String {
         guard let regex = try? NSRegularExpression(
             pattern: #"@font-face\s*\{.*?\}"#,
             options: [.caseInsensitive, .dotMatchesLineSeparators]
