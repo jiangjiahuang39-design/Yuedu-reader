@@ -43,17 +43,20 @@ private struct ReaderDrawerSurface<Panel: View>: View {
         }()
         let xOffset = -drawerWidth * (1 - progress)
 
-        ZStack(alignment: .leading) {
-            Color.black
-                .opacity(0.32 * progress)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    close()
-                }
-                .allowsHitTesting(showTOC)
+        let shouldMountPanel = showTOC || motion.offset != nil || selectionPending
 
-            panel
-                .frame(width: drawerWidth, height: size.height)
+        ZStack(alignment: .leading) {
+            if shouldMountPanel {
+                Color.black
+                    .opacity(0.32 * progress)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        close()
+                    }
+                    .allowsHitTesting(showTOC)
+
+                panel
+                    .frame(width: drawerWidth, height: size.height)
                 .clipShape(
                     UnevenRoundedRectangle(
                         topLeadingRadius: 0,
@@ -84,8 +87,9 @@ private struct ReaderDrawerSurface<Panel: View>: View {
                     )
                 }
                 // Resolve the list and its backing shape as one moving panel.
-                .geometryGroup()
-                .offset(x: xOffset)
+                    .geometryGroup()
+                    .offset(x: xOffset)
+            }
         }
         .frame(width: size.width, height: size.height, alignment: .leading)
         .overlay {
@@ -1944,8 +1948,10 @@ struct ReaderView: View {
     private func refreshCachedTOCDisplayChapters() async {
         let sourceChapters = chapters
         let conversion = settings.textConversion
-        guard !sourceChapters.isEmpty else {
-            cachedTOCDisplayChapters = []
+        guard !sourceChapters.isEmpty, conversion != .original else {
+            if !cachedTOCDisplayChapters.isEmpty {
+                cachedTOCDisplayChapters = []
+            }
             return
         }
         let converted: [BookChapter]
@@ -2090,7 +2096,7 @@ struct ReaderView: View {
                     chapters: cachedTOCDisplayChapters.isEmpty ? chapters : cachedTOCDisplayChapters,
                     bookTitle: book?.title ?? "",
                     bookID: book?.id,
-                    currentPage: currentPage,
+                    currentPage: 0,
                     totalPages: 0,
                     tocLayoutMode: .from(writingMode: bookDirection.principalMode),
                     pageOffsets: [:], // This drawer never displays page numbers.
