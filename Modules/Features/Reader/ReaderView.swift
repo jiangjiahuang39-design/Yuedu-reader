@@ -2157,6 +2157,37 @@ struct ReaderView: View {
     /// show yet, or because the opening card animation started on that spinner
     /// and swapping the real page in now would land the whole first layout in
     /// the animation's render pass. See `isHoldingContentForOpeningTransition`.
+    private struct OpeningRevealAwareLoadingChrome: View {
+        let remainingRevealDelay: TimeInterval
+        let onTap: () -> Void
+        @State private var showSpinner: Bool
+
+        init(remainingRevealDelay: TimeInterval, onTap: @escaping () -> Void) {
+            self.remainingRevealDelay = remainingRevealDelay
+            self.onTap = onTap
+            _showSpinner = State(initialValue: remainingRevealDelay <= 0)
+        }
+
+        var body: some View {
+            VStack {
+                Spacer()
+                if showSpinner {
+                    ProgressView(localized("載入中…"))
+                }
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .readerLoadingChromeTap { onTap() }
+            .task {
+                guard !showSpinner, remainingRevealDelay > 0 else { return }
+                let ns = UInt64(remainingRevealDelay * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+                guard !Task.isCancelled else { return }
+                showSpinner = true
+            }
+        }
+    }
+
     private var showsLoadingChrome: Bool {
         chapters.isEmpty || isHoldingContentForOpeningTransition
     }
@@ -2180,7 +2211,7 @@ struct ReaderView: View {
               !isHoldingContentForOpeningTransition,
               let navigator = readerNavigator,
               navigator.isOpeningTransitionActive,
-              navigator.openingStartedWithoutContent
+              navigator.isOpeningInnerPageExposed
         else { return }
 
         isHoldingContentForOpeningTransition = true
@@ -2220,13 +2251,10 @@ struct ReaderView: View {
                 .animation(DSAnimation.standard, value: readerTheme)
 
             if showsLoadingChrome {
-                VStack {
-                    Spacer()
-                    ProgressView(localized("載入中…"))
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
-                .readerLoadingChromeTap { toggleReaderChrome() }
+                OpeningRevealAwareLoadingChrome(
+                    remainingRevealDelay: readerNavigator?.remainingOpeningCoverRevealDelay ?? 0,
+                    onTap: { toggleReaderChrome() }
+                )
                 .transition(accessibilityReduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             } else if usesFixedLayoutRenderer, let flEngine = epubRenderer.engine {
                 CoreTextPageEngineView(
