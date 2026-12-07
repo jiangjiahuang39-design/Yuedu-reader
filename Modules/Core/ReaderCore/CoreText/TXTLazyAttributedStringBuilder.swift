@@ -60,6 +60,11 @@ struct TXTLazyAttributedStringBuilder: AttributedStringBuilding {
         return chapterText.lengthOfBytes(using: .utf8)
     }
 
+    func cachedChapterByteSizes() -> [Int]? {
+        guard !mappedChapterIndexes.isEmpty else { return nil }
+        return mappedChapterIndexes.map(\.byteRange.count)
+    }
+
     func chapterIndex(for href: String) -> Int? {
         if let numericIndex = Int(href), numericIndex >= 0, numericIndex < chapterCount {
             return numericIndex
