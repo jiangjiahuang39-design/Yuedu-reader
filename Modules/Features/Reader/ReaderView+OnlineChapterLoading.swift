@@ -452,7 +452,12 @@ extension ReaderView {
 
     func prefetchAdjacentChapters(around chapterIndex: Int) {
         guard let b = book, b.isOnline else { return }
+        let targetBookID = b.id
         Task { @MainActor in
+            if let navigator = readerNavigator, navigator.isOpeningTransitionActive {
+                await navigator.awaitOpeningTransitionEnd()
+            }
+            guard !Task.isCancelled, self.book?.id == targetBookID else { return }
             await readerViewModel.prefetchAround(book: b, center: chapterIndex, store: store)
         }
     }
