@@ -218,6 +218,49 @@ extension ReaderView {
     /// (`BrowserLayoutPageEngine.resolveInternalLink`); in scroll mode when the item enters the
     /// scroll window (`resolvePendingScrollTOCEntry`), since the scroll engine lays its chapters
     /// out itself as they come into view.
+    func preloadTOCChapterTarget(_ chapter: BookChapter) {
+        let position = tocPosition(for: chapter, engine: epubRenderer.engine)
+        if usesCoreTextEPUB, let engine = epubRenderer.engine {
+            Task { @MainActor in
+                await engine.preloadChapter(at: position.spineIndex)
+            }
+        } else if spineChapters.indices.contains(position.spineIndex) {
+            ensureChapterReady(chapterIndex: position.spineIndex, priority: .jump)
+        }
+    }
+
+    func isTOCChapterTargetReady(_ chapter: BookChapter) -> Bool {
+        let position = tocPosition(for: chapter, engine: epubRenderer.engine)
+        if usesCoreTextEPUB, let engine = epubRenderer.engine {
+            if let fragment = chapter.fragment, !fragment.isEmpty,
+               tocAnchorOffset(for: chapter, engine: engine) == nil {
+                return false
+            }
+            if effectiveScrollMode, epubRenderer.scrollEngine != nil {
+                return isChapterContentAvailable(at: position.spineIndex)
+            }
+            return engine.chapterPagination(forSpine: position.spineIndex, charOffset: position.charOffset) != nil
+        }
+        return isChapterContentAvailable(at: position.spineIndex)
+    }
+
+    func awaitTOCChapterTargetReady(_ chapter: BookChapter) async {
+        let position = tocPosition(for: chapter, engine: epubRenderer.engine)
+        if usesCoreTextEPUB, let engine = epubRenderer.engine {
+            await engine.preloadChapter(at: position.spineIndex)
+            return
+        }
+        if spineChapters.indices.contains(position.spineIndex) {
+            ensureChapterReady(chapterIndex: position.spineIndex, priority: .jump)
+            let deadline = ProcessInfo.processInfo.systemUptime + 4.0
+            while ProcessInfo.processInfo.systemUptime < deadline,
+                  !Task.isCancelled,
+                  !isChapterContentAvailable(at: position.spineIndex) {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
     func jumpToTOCEntry(_ chapter: BookChapter) {
         let position = tocPosition(for: chapter, engine: epubRenderer.engine)
         guard usesCoreTextEPUB, let engine = epubRenderer.engine,
