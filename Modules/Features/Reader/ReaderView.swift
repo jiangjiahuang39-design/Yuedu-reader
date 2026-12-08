@@ -122,6 +122,7 @@ struct ReaderView: View {
     @StateObject private var sideDrawerController = ReaderSideDrawerController()
     @State private var pendingTOCSelection: UUID?
     @State private var tocJumpWaitingForContent = false
+    @State private var tocJumpCrossfadeOpacity: Double = 0
     @State private var tocJumpSequenceTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
@@ -1966,7 +1967,13 @@ struct ReaderView: View {
             }
 
             if !isTOCChapterTargetReady(chapter) {
-                tocJumpWaitingForContent = true
+                if accessibilityReduceMotion {
+                    tocJumpWaitingForContent = true
+                } else {
+                    withAnimation(.easeIn(duration: 0.14)) {
+                        tocJumpWaitingForContent = true
+                    }
+                }
                 await awaitTOCChapterTargetReady(chapter)
                 guard !Task.isCancelled, readerIsOnScreen else {
                     tocJumpWaitingForContent = false
@@ -1974,8 +1981,12 @@ struct ReaderView: View {
                 }
             }
 
+            let wasWaiting = tocJumpWaitingForContent
+            if !wasWaiting, !accessibilityReduceMotion {
+                tocJumpCrossfadeOpacity = 0.24
+            }
             jumpToTOCEntry(chapter)
-            if tocJumpWaitingForContent {
+            if wasWaiting {
                 try? await Task.sleep(for: .milliseconds(32))
                 guard !Task.isCancelled else {
                     tocJumpWaitingForContent = false
@@ -1984,9 +1995,13 @@ struct ReaderView: View {
                 if accessibilityReduceMotion {
                     tocJumpWaitingForContent = false
                 } else {
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(.easeOut(duration: 0.20)) {
                         tocJumpWaitingForContent = false
                     }
+                }
+            } else if !accessibilityReduceMotion {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    tocJumpCrossfadeOpacity = 0
                 }
             }
         }
@@ -2459,12 +2474,28 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
+            if tocJumpCrossfadeOpacity > 0.001 {
+                readerSurfaceBackground
+                    .opacity(tocJumpCrossfadeOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(54)
+            }
+
             if tocJumpWaitingForContent {
                 ZStack {
-                    readerSurfaceBackground
-                    ProgressView(localized("載入中…"))
+                    Color.black.opacity(readerTheme == .night ? 0.28 : 0.08)
+                        .ignoresSafeArea()
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(localized("載入中…"))
+                            .font(DSFont.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
                 }
-                .ignoresSafeArea()
                 .transition(.opacity)
                 .zIndex(55)
             }
@@ -2560,6 +2591,7 @@ struct ReaderView: View {
             return toast.isAdded ? .success : .impact(weight: .light)
         }
         .animation(DSAnimation.standard, value: chapters.isEmpty)
+        .animation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.18), value: epubRenderer.isCoreTextReady)
         .statusBarHidden(
             hasSettledOpeningTransition && ReaderOverlayPresentationPolicy.hidesStatusBar(
                 showsReaderChrome: showBars,
@@ -2618,20 +2650,7 @@ struct ReaderView: View {
                 offlineDownloadManager: dependencies.offlineDownloadManager
             )
             installReadingSetupForBook()
-            let warmBookID = bookId
-            Task { @MainActor in
-                if let navigator = readerNavigator, navigator.isOpeningTransitionActive {
-                    await navigator.awaitOpeningTransitionEnd()
-                } else {
-                    try? await Task.sleep(for: .milliseconds(650))
-                }
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled,
-                      readerIsOnScreen,
-                      bookId == warmBookID
-                else { return }
-                sideDrawerController.warmIfNeeded()
-            }
+
             readerConfig.syncFromGlobalSettings()
             alignReaderModeWithDevice()
             syncActiveThemePreset()
