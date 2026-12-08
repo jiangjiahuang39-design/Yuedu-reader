@@ -217,8 +217,8 @@ final class ReaderSideDrawerContainerViewController<Panel: View>: UIViewControll
         clipContainerView.backgroundColor = backgroundColor
         shadowContainerView.layer.shadowOpacity = isNight ? 0.38 : 0.18
 
-        // 仅在抽屉非拖动/非动画稳定态，或已挂载时更新内部 SwiftUI 视图
-        if isPanelMounted, !isAnimatingOrDragging {
+        // 仅在抽屉可见且非拖动/非动画稳定态时更新内部 SwiftUI 视图，避免隐藏期间触发长目录 diff
+        if isPanelMounted, isCoveringScreen, !isAnimatingOrDragging {
             panelHostingController?.rootView = rootView
         }
         if widthChanged {
