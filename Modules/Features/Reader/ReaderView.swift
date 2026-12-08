@@ -1979,15 +1979,15 @@ struct ReaderView: View {
                 return
             }
 
-            // 抽屉 ~350ms 收回尾段同步让纸张遮罩淡入（~150ms），两者在 ~360ms 对齐收尾
-            try? await Task.sleep(for: .milliseconds(220))
+            // 抽屉 ~320ms 收回尾段同步让纸张遮罩淡入（~140ms），两者在 ~330ms 对齐收尾
+            try? await Task.sleep(for: .milliseconds(190))
             guard !Task.isCancelled, readerIsOnScreen else {
                 if pendingTOCSelection == token { pendingTOCSelection = nil }
                 tocJumpWaitingForContent = false
                 tocJumpPaperVeilOpacity = 0
                 return
             }
-            withAnimation(.easeInOut(duration: 0.15)) {
+            withAnimation(.easeInOut(duration: 0.14)) {
                 tocJumpPaperVeilOpacity = 1
             }
 
