@@ -580,26 +580,39 @@ struct ReaderTOCView: View, @MainActor Equatable {
     @ViewBuilder
     private func tocList(_ shown: [BookChapter]) -> some View {
         if let drawerTheme {
-            FastTOCTableView(
-                chapters: shown,
-                headerTitle: (showsChapterCount && !isSearching) ? String(format: localized("共 %d 章"), chapters.count) : nil,
-                currentIndex: currentIndex,
-                targetRowID: isSearching ? nil : ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown),
-                isPresented: isPresented,
-                order: order,
-                bottomInset: drawerBottomInset,
-                accentColor: UIColor(drawerTheme.accent),
-                separatorColor: UIColor(drawerTheme.primaryText.opacity(0.10)),
-                isCurrent: { isCurrent($0) },
-                rowContent: { chapter in
-                    chapterRowLabel(chapter)
-                },
-                onSelect: { chapter in
-                    selectChapter(chapter)
-                }
-            )
+            fastDrawerTOCList(shown, theme: drawerTheme)
         } else {
-            ScrollViewReader { proxy in
+            legacyTOCList(shown)
+        }
+    }
+
+    private func fastDrawerTOCList(_ shown: [BookChapter], theme: ReaderTOCDrawerTheme) -> some View {
+        let header = (showsChapterCount && !isSearching)
+            ? String(format: localized("共 %d 章"), chapters.count)
+            : nil
+        let targetID = isSearching ? nil : ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+        return FastTOCTableView(
+            chapters: shown,
+            headerTitle: header,
+            currentIndex: currentIndex,
+            targetRowID: targetID,
+            isPresented: isPresented,
+            order: order,
+            bottomInset: drawerBottomInset,
+            accentColor: UIColor(theme.accent),
+            separatorColor: UIColor(theme.primaryText.opacity(0.10)),
+            isCurrent: { isCurrent($0) },
+            rowContent: { chapter in
+                chapterRowLabel(chapter)
+            },
+            onSelect: { chapter in
+                selectChapter(chapter)
+            }
+        )
+    }
+
+    private func legacyTOCList(_ shown: [BookChapter]) -> some View {
+        ScrollViewReader { proxy in
                 List {
                     Section {
                         ForEach(shown) { chapter in
@@ -639,7 +652,6 @@ struct ReaderTOCView: View, @MainActor Equatable {
                     else { return }
                     proxy.scrollTo(row, anchor: .center)
                 }
-            }
         }
     }
 
@@ -875,6 +887,7 @@ extension ReaderTOCView {
 }
 
 
+@MainActor
 private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
     let chapters: [BookChapter]
     let headerTitle: String?
@@ -885,9 +898,9 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
     let bottomInset: CGFloat
     let accentColor: UIColor
     let separatorColor: UIColor
-    let isCurrent: (BookChapter) -> Bool
-    let rowContent: (BookChapter) -> RowContent
-    let onSelect: (BookChapter) -> Void
+    let isCurrent: @MainActor (BookChapter) -> Bool
+    let rowContent: @MainActor (BookChapter) -> RowContent
+    let onSelect: @MainActor (BookChapter) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -981,7 +994,7 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
             }
             .margins(.horizontal, 16)
             .margins(.vertical, 10)
-            var bg = UIBackgroundConfiguration.listPlainCell()
+            var bg = UIBackgroundConfiguration.clear()
             bg.backgroundColor = selected ? parent.accentColor.withAlphaComponent(0.14) : .clear
             bg.cornerRadius = DSRadius.md
             bg.backgroundInsets = NSDirectionalEdgeInsets(top: 1, leading: DSSpacing.sm, bottom: 1, trailing: DSSpacing.sm)
