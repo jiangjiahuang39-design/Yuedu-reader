@@ -425,15 +425,13 @@ final class ReaderSideDrawerContainerViewController<Panel: View>: UIViewControll
         shadowContainerView.isHidden = false
         scrimView.isHidden = false
 
-        // 展开 ~246ms（450/42），收回 ~350ms（230/30）临界阻尼弹簧，注入松手初速度
+        // 展开与收回统一为 ~320ms（280/33）临界阻尼弹簧，注入松手初速度
         let remainingPoints = max(1, abs(targetProgress - progress) * drawerWidth)
         let normalizedInitialVelocity = min(14, max(-14, abs(velocityX) / remainingPoints))
-        let stiffness: CGFloat = toOpen ? 450 : 230
-        let damping: CGFloat = toOpen ? 42 : 30
         let timing = UISpringTimingParameters(
             mass: 1.0,
-            stiffness: stiffness,
-            damping: damping,
+            stiffness: 280,
+            damping: 33,
             initialVelocity: CGVector(dx: normalizedInitialVelocity, dy: 0)
         )
         let animator = UIViewPropertyAnimator(duration: 0, timingParameters: timing)
