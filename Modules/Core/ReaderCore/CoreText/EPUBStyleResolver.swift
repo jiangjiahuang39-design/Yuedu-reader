@@ -62,6 +62,7 @@ final class EPUBStyleResolver {
         let diagnostics: [String]
     }
     private var processedStylesheetCache: [String: ProcessedStylesheet] = [:]
+    private var inFlightStylesheetTasks: [String: Task<OffMainStylesheetOutcome, Never>] = [:]
 
     actor StylesheetOffMainCoordinator {
         private var cachedOutcomes: [String: OffMainStylesheetOutcome] = [:]
@@ -136,15 +137,27 @@ final class EPUBStyleResolver {
             return cached
         }
 
+        if let existing = inFlightStylesheetTasks[cacheKey] {
+            let outcome = await existing.value
+            return outcome.result
+        }
+
         let start = SourcePerfTrace.now
-        defer { SourcePerfTrace.record("reader.css.process", "chars=\(cssText.utf16.count)", since: start, thresholdMs: 20) }
-        let outcome = await offMainCoordinator.process(
-            cssText,
-            cssHref: cssHref,
-            chapterHref: chapterHref,
-            cacheIdentity: cacheIdentity,
-            resourceProvider: resourceProvider
-        )
+        let coordinator = offMainCoordinator
+        let provider = resourceProvider
+        let task = Task { @MainActor in
+            await coordinator.process(
+                cssText,
+                cssHref: cssHref,
+                chapterHref: chapterHref,
+                cacheIdentity: cacheIdentity,
+                resourceProvider: provider
+            )
+        }
+        inFlightStylesheetTasks[cacheKey] = task
+        let outcome = await task.value
+        inFlightStylesheetTasks.removeValue(forKey: cacheKey)
+        SourcePerfTrace.record("reader.css.process", "chars=\(cssText.utf16.count)", since: start, thresholdMs: 20)
         commitProcessedStylesheet(outcome)
         return outcome.result
     }
