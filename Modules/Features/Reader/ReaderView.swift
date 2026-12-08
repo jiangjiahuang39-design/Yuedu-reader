@@ -1979,19 +1979,19 @@ struct ReaderView: View {
                 return
             }
 
-            // 抽屉滑回尾段同步让纸张遮罩淡入（~140ms），与参考软件一致：旧页柔化退场到纸张底色
-            try? await Task.sleep(for: .milliseconds(140))
+            // 抽屉 ~350ms 收回尾段同步让纸张遮罩淡入（~150ms），两者在 ~360ms 对齐收尾
+            try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled, readerIsOnScreen else {
                 if pendingTOCSelection == token { pendingTOCSelection = nil }
                 tocJumpWaitingForContent = false
                 tocJumpPaperVeilOpacity = 0
                 return
             }
-            withAnimation(.easeInOut(duration: 0.14)) {
+            withAnimation(.easeInOut(duration: 0.15)) {
                 tocJumpPaperVeilOpacity = 1
             }
 
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(140))
             if pendingTOCSelection == token {
                 pendingTOCSelection = nil
             }
@@ -2086,6 +2086,7 @@ struct ReaderView: View {
                 Spacer()
                 if showSpinner {
                     ProgressView()
+                        .opacity(0.45)
                 }
                 Spacer()
             }
@@ -2238,7 +2239,7 @@ struct ReaderView: View {
                     scrollBody
                     if epubRenderer.scrollEngine != nil, !epubRenderer.scrollEngineReady {
                         readerSurfaceBackground
-                            .overlay { ProgressView() }
+                            .overlay { ProgressView().opacity(0.45) }
                             .readerLoadingChromeTap { toggleReaderChrome() }
                             .transition(.opacity)
                     }
@@ -2294,6 +2295,7 @@ struct ReaderView: View {
                 VStack {
                     Spacer()
                     ProgressView()
+                        .opacity(0.45)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -2500,6 +2502,7 @@ struct ReaderView: View {
                         .opacity(tocJumpWaitingForContent ? 1 : tocJumpPaperVeilOpacity)
                     if tocJumpWaitingForContent {
                         ProgressView()
+                            .opacity(0.45)
                     }
                 }
                 .ignoresSafeArea()
