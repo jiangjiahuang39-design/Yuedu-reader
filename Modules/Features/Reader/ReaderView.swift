@@ -122,7 +122,7 @@ struct ReaderView: View {
     @StateObject private var sideDrawerController = ReaderSideDrawerController()
     @State private var pendingTOCSelection: UUID?
     @State private var tocJumpWaitingForContent = false
-    @State private var tocJumpCrossfadeOpacity: Double = 0
+    @State private var tocJumpPaperVeilOpacity: Double = 0
     @State private var tocJumpSequenceTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
@@ -1954,55 +1954,75 @@ struct ReaderView: View {
         sideDrawerController.close()
 
         tocJumpSequenceTask = Task { @MainActor in
-            let closeDelayMs = accessibilityReduceMotion ? 0 : 255
-            if closeDelayMs > 0 {
-                try? await Task.sleep(for: .milliseconds(closeDelayMs))
+            if accessibilityReduceMotion {
+                if pendingTOCSelection == token {
+                    pendingTOCSelection = nil
+                }
+                guard !Task.isCancelled, readerIsOnScreen else {
+                    tocJumpWaitingForContent = false
+                    tocJumpPaperVeilOpacity = 0
+                    return
+                }
+                if !isTOCChapterTargetReady(chapter) {
+                    tocJumpPaperVeilOpacity = 1
+                    tocJumpWaitingForContent = true
+                    await awaitTOCChapterTargetReady(chapter)
+                    guard !Task.isCancelled, readerIsOnScreen else {
+                        tocJumpWaitingForContent = false
+                        tocJumpPaperVeilOpacity = 0
+                        return
+                    }
+                }
+                jumpToTOCEntry(chapter)
+                tocJumpWaitingForContent = false
+                tocJumpPaperVeilOpacity = 0
+                return
             }
+
+            // 抽屉滑回尾段同步让纸张遮罩淡入（~140ms），与参考软件一致：旧页柔化退场到纸张底色
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled, readerIsOnScreen else {
+                if pendingTOCSelection == token { pendingTOCSelection = nil }
+                tocJumpWaitingForContent = false
+                tocJumpPaperVeilOpacity = 0
+                return
+            }
+            withAnimation(.easeInOut(duration: 0.14)) {
+                tocJumpPaperVeilOpacity = 1
+            }
+
+            try? await Task.sleep(for: .milliseconds(120))
             if pendingTOCSelection == token {
                 pendingTOCSelection = nil
             }
             guard !Task.isCancelled, readerIsOnScreen else {
                 tocJumpWaitingForContent = false
+                tocJumpPaperVeilOpacity = 0
                 return
             }
 
             if !isTOCChapterTargetReady(chapter) {
-                if accessibilityReduceMotion {
+                withAnimation(.easeIn(duration: 0.10)) {
                     tocJumpWaitingForContent = true
-                } else {
-                    withAnimation(.easeIn(duration: 0.14)) {
-                        tocJumpWaitingForContent = true
-                    }
                 }
                 await awaitTOCChapterTargetReady(chapter)
                 guard !Task.isCancelled, readerIsOnScreen else {
                     tocJumpWaitingForContent = false
+                    tocJumpPaperVeilOpacity = 0
                     return
                 }
             }
 
-            let wasWaiting = tocJumpWaitingForContent
-            if !wasWaiting, !accessibilityReduceMotion {
-                tocJumpCrossfadeOpacity = 0.24
-            }
             jumpToTOCEntry(chapter)
-            if wasWaiting {
-                try? await Task.sleep(for: .milliseconds(32))
-                guard !Task.isCancelled else {
-                    tocJumpWaitingForContent = false
-                    return
-                }
-                if accessibilityReduceMotion {
-                    tocJumpWaitingForContent = false
-                } else {
-                    withAnimation(.easeOut(duration: 0.20)) {
-                        tocJumpWaitingForContent = false
-                    }
-                }
-            } else if !accessibilityReduceMotion {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    tocJumpCrossfadeOpacity = 0
-                }
+            try? await Task.sleep(for: .milliseconds(32))
+            guard !Task.isCancelled else {
+                tocJumpWaitingForContent = false
+                tocJumpPaperVeilOpacity = 0
+                return
+            }
+            withAnimation(.easeOut(duration: 0.20)) {
+                tocJumpWaitingForContent = false
+                tocJumpPaperVeilOpacity = 0
             }
         }
     }
@@ -2065,7 +2085,7 @@ struct ReaderView: View {
             VStack {
                 Spacer()
                 if showSpinner {
-                    ProgressView(localized("載入中…"))
+                    ProgressView()
                 }
                 Spacer()
             }
@@ -2218,7 +2238,7 @@ struct ReaderView: View {
                     scrollBody
                     if epubRenderer.scrollEngine != nil, !epubRenderer.scrollEngineReady {
                         readerSurfaceBackground
-                            .overlay { ProgressView(localized("載入中…")) }
+                            .overlay { ProgressView() }
                             .readerLoadingChromeTap { toggleReaderChrome() }
                             .transition(.opacity)
                     }
@@ -2273,7 +2293,7 @@ struct ReaderView: View {
             } else {
                 VStack {
                     Spacer()
-                    ProgressView(localized("載入中…"))
+                    ProgressView()
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -2474,29 +2494,16 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
-            if tocJumpCrossfadeOpacity > 0.001 {
-                readerSurfaceBackground
-                    .opacity(tocJumpCrossfadeOpacity)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .zIndex(54)
-            }
-
-            if tocJumpWaitingForContent {
+            if tocJumpPaperVeilOpacity > 0.001 || tocJumpWaitingForContent {
                 ZStack {
-                    Color.black.opacity(readerTheme == .night ? 0.28 : 0.08)
-                        .ignoresSafeArea()
-                    HStack(spacing: 10) {
+                    readerSurfaceBackground
+                        .opacity(tocJumpWaitingForContent ? 1 : tocJumpPaperVeilOpacity)
+                    if tocJumpWaitingForContent {
                         ProgressView()
-                        Text(localized("載入中…"))
-                            .font(DSFont.subheadline.weight(.medium))
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
                 }
-                .transition(.opacity)
+                .ignoresSafeArea()
+                .allowsHitTesting(tocJumpWaitingForContent)
                 .zIndex(55)
             }
 
