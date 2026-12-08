@@ -1295,7 +1295,9 @@ struct HomeView: View {
                                 openBook(book, from: page, tapped: tapped)
                             },
                             onCoverFrameChange: { frame in
-                                readerGeometryStore.update(frame, for: book.id, onPage: page)
+                                if !readerCoordinator.isReaderPresented {
+                                    readerGeometryStore.update(frame, for: book.id, onPage: page)
+                                }
                             },
                             onEdit: { editingBook = book },
                             onDelete: { bookToDelete = book },
@@ -1451,7 +1453,9 @@ struct HomeView: View {
                             },
                             onToggleSelection: { toggleSelection(of: book.id) },
                             onCoverFrameChange: { frame in
-                                readerGeometryStore.update(frame, for: book.id, onPage: page)
+                                if !readerCoordinator.isReaderPresented {
+                                    readerGeometryStore.update(frame, for: book.id, onPage: page)
+                                }
                             },
                             onEdit: { editingBook = book },
                             onDelete: { bookToDelete = book },
