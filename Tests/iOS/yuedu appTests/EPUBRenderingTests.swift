@@ -6,7 +6,30 @@ import ReadiumZIPFoundation
 import UIKit
 @testable import yuedu_app
 
+private actor EPUBChapterHTMLTestCounter {
+    private(set) var count = 0
+    func increment() { count += 1 }
+}
+
 struct EPUBRenderingTests {
+
+    @Test func concurrentChapterHTMLRequestsShareOneInFlightRead() async throws {
+        let coalescer = EPUBChapterHTMLTaskCoalescer()
+        let counter = EPUBChapterHTMLTestCounter()
+        let load: @Sendable () async throws -> String = {
+            await counter.increment()
+            try await Task.sleep(nanoseconds: 100_000_000)
+            return "shared chapter"
+        }
+
+        async let first = coalescer.value(for: 42, load: load)
+        async let second = coalescer.value(for: 42, load: load)
+        let (firstHTML, secondHTML) = try await (first, second)
+
+        #expect(firstHTML == "shared chapter")
+        #expect(secondHTML == "shared chapter")
+        #expect(await counter.count == 1)
+    }
 
     @Test func cjkPrimaryFontIsPreservedForArabicDigitsAndLatinText() async throws {
         let cjkFont = try #require(UIFont(name: "PingFangSC-Regular", size: 20))
