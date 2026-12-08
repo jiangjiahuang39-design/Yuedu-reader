@@ -169,6 +169,15 @@ struct ReaderCardTransitionMathTests {
 
     // MARK: Phase interpolation
 
+    @Test("reader content is revealed only in the final two milliseconds")
+    func contentRevealPhaseIsLastTwoMilliseconds() {
+        let range = ReaderCardTransitionMath.contentRevealPhase
+        #expect(abs((1 - range.lowerBound) * 620 - 2) < 0.001)
+        #expect(ReaderCardTransitionMath.phase(range.lowerBound - 0.0001, in: range) == 0)
+        #expect(ReaderCardTransitionMath.phase(1, in: range) == 1)
+        #expect(ReaderCardTransitionMath.phase((range.lowerBound + 1) / 2, in: range) == 0.5)
+    }
+
     @Test("phase ramps inside its range and clamps outside")
     func phaseRamp() {
         #expect(ReaderCardTransitionMath.phase(-0.2, in: 0.15...0.70) == 0)
