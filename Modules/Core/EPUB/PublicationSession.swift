@@ -1006,6 +1006,10 @@ final class PublicationSession: Sendable {
     }
 
     func chapterHTML(at index: Int) async throws -> String {
+        try await chapterHTML(at: index, source: "session.direct")
+    }
+
+    func chapterHTML(at index: Int, source: String) async throws -> String {
         guard chapters.indices.contains(index) else {
             throw PublicationSessionError.chapterOutOfRange(index)
         }
@@ -1031,7 +1035,7 @@ final class PublicationSession: Sendable {
             let end = ProcessInfo.processInfo.systemUptime
             if end - start >= 0.020 {
                 func ms(_ seconds: TimeInterval) -> Int { Int((seconds * 1000).rounded()) }
-                AppLogger.parse("reader.chapter.htmlStages spine=\(index) bytes=\(data.count) lookupMs=\(ms(readStart - start)) readMs=\(ms(linkStart - readStart)) encodingLookupMs=\(ms(decodeStart - linkStart)) decodeMs=\(ms(end - decodeStart)) totalMs=\(ms(end - start))")
+                AppLogger.parse("reader.chapter.htmlStages v=2 source=\(source) spine=\(index) bytes=\(data.count) lookupMs=\(ms(readStart - start)) readMs=\(ms(linkStart - readStart)) encodingLookupMs=\(ms(decodeStart - linkStart)) decodeMs=\(ms(end - decodeStart)) totalMs=\(ms(end - start))")
             }
         }
         if let encoding = declaredEncoding,
