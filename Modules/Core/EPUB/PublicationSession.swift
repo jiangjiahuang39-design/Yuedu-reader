@@ -436,6 +436,28 @@ private func getCacheURL(for sourceURL: URL) -> URL {
     return cachesPaths[0].appendingPathComponent("spine_cache_\(bookId).json")
 }
 
+/// Coalesces simultaneous reads of the same spine across all adapters that share a
+/// PublicationSession. The task is removed after completion: this is an in-flight
+/// join, not a second long-lived HTML cache.
+actor EPUBChapterHTMLTaskCoalescer {
+    private var tasks: [Int: Task<String, Error>] = [:]
+
+    func value(
+        for spine: Int,
+        load: @escaping @Sendable () async throws -> String
+    ) async throws -> String {
+        if let existing = tasks[spine] {
+            AppLogger.parse("reader.chapter.htmlTask joined spine=\(spine)")
+            return try await existing.value
+        }
+
+        let task = Task { try await load() }
+        tasks[spine] = task
+        defer { tasks.removeValue(forKey: spine) }
+        return try await task.value
+    }
+}
+
 final class PublicationSession: Sendable {
     static let scheme = "reader-book"
 
@@ -472,6 +494,7 @@ final class PublicationSession: Sendable {
     private let transformedResourceCache = OSAllocatedUnfairLock(initialState: [String: Data]())
     private let cacheURL: URL
     private let packageResources: EPUBPackageResources
+    private let chapterHTMLTaskCoalescer = EPUBChapterHTMLTaskCoalescer()
 
     private init(
         id: String,
@@ -1006,13 +1029,15 @@ final class PublicationSession: Sendable {
     }
 
     func chapterHTML(at index: Int) async throws -> String {
-        try await chapterHTML(at: index, source: "session.direct")
-    }
-
-    func chapterHTML(at index: Int, source: String) async throws -> String {
         guard chapters.indices.contains(index) else {
             throw PublicationSessionError.chapterOutOfRange(index)
         }
+        return try await chapterHTMLTaskCoalescer.value(for: index) { [self] in
+            try await loadChapterHTML(at: index)
+        }
+    }
+
+    private func loadChapterHTML(at index: Int) async throws -> String {
         let descriptor = chapters[index]
         let start = ProcessInfo.processInfo.systemUptime
         guard let resource = resource(for: descriptor.href) else {
@@ -1035,7 +1060,7 @@ final class PublicationSession: Sendable {
             let end = ProcessInfo.processInfo.systemUptime
             if end - start >= 0.020 {
                 func ms(_ seconds: TimeInterval) -> Int { Int((seconds * 1000).rounded()) }
-                AppLogger.parse("reader.chapter.htmlStages v=2 source=\(source) spine=\(index) bytes=\(data.count) lookupMs=\(ms(readStart - start)) readMs=\(ms(linkStart - readStart)) encodingLookupMs=\(ms(decodeStart - linkStart)) decodeMs=\(ms(end - decodeStart)) totalMs=\(ms(end - start))")
+                AppLogger.parse("reader.chapter.htmlStages spine=\(index) bytes=\(data.count) lookupMs=\(ms(readStart - start)) readMs=\(ms(linkStart - readStart)) encodingLookupMs=\(ms(decodeStart - linkStart)) decodeMs=\(ms(end - decodeStart)) totalMs=\(ms(end - start))")
             }
         }
         if let encoding = declaredEncoding,
