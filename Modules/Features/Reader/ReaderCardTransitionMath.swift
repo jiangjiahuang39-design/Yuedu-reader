@@ -44,6 +44,12 @@ enum ReaderCardTransitionMath {
     /// faster than real time without affecting visible motion.
     static let cancellationFinalizationSpeed: CGFloat = 4
 
+    /// Reader content stays hidden until the final 2ms of the 620ms opening
+    /// transition. This is a visual test value: on 60/120Hz displays the fade
+    /// is shorter than one refresh interval and will usually appear on the last
+    /// rendered frame rather than as a perceptible two-millisecond fade.
+    static let contentRevealPhase: ClosedRange<CGFloat> = (1.0 - 2.0 / 620.0)...1.0
+
     /// Progress window over which the card's on-screen corner radius falls to
     /// zero. Deliberately far shorter than the frame-growth window
     /// (`0.02...1.00`): a rounded corner requires `masksToBounds`, and clipping
