@@ -69,7 +69,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         let session = self.session
         AppLogger.parse("reader.chapter.htmlRequest v=1 source=\(source) spine=\(index) path=publicationRead")
         let task = Task.detached(priority: .userInitiated) {
-            try await session.chapterHTML(at: index, source: source)
+            try await session.chapterHTML(at: index)
         }
         inFlightHTMLTasks[index] = task
         defer {
