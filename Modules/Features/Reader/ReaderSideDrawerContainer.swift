@@ -6,7 +6,7 @@ import UIKit
 /// 参考 Night-Reader `ReaderSidePanel` 的状态机与物理曲线，将逐帧平移与暗幕渐变
 /// 限制在 UIKit 图层变换（`CGAffineTransform` + `alpha`），拖动与动画期间零 SwiftUI 重建。
 @MainActor
-final class ReaderSideDrawerController: ObservableObject {
+final class ReaderSideDrawerController: @MainActor ObservableObject {
     let objectWillChange = ObservableObjectPublisher()
     fileprivate weak var hostViewController: ReaderSideDrawerContainerViewControllerProtocol?
 
