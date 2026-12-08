@@ -595,7 +595,7 @@ struct ReaderTOCView: View, @MainActor Equatable {
             chapters: shown,
             headerTitle: header,
             currentIndex: currentIndex,
-            targetRowID: targetID,
+            targetChapterIndex: targetID,
             isPresented: isPresented,
             order: order,
             bottomInset: drawerBottomInset,
@@ -892,7 +892,7 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
     let chapters: [BookChapter]
     let headerTitle: String?
     let currentIndex: Int
-    let targetRowID: UUID?
+    let targetChapterIndex: Int?
     let isPresented: Bool
     let order: ChapterListOrder
     let bottomInset: CGFloat
@@ -952,8 +952,8 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
         let becamePresented = isPresented && !wasPresented
         let orderChanged = isPresented && oldOrder != order
         if (becamePresented || orderChanged || (!coord.didInitialScroll && !chapters.isEmpty)),
-           let targetRowID,
-           let row = chapters.firstIndex(where: { $0.id == targetRowID }) {
+           let targetChapterIndex,
+           let row = chapters.firstIndex(where: { $0.index == targetChapterIndex }) {
             coord.didInitialScroll = true
             let indexPath = IndexPath(row: row, section: 0)
             DispatchQueue.main.async {
