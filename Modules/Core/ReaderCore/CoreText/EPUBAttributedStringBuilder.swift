@@ -107,7 +107,7 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         // Remote publication reads can issue HTTP requests; local AI coverage must never trigger them.
         guard session.sourceURL.isFileURL else { return .init(text: nil, status: .notDownloaded) }
         do {
-            let html = try await session.chapterHTML(at: index)
+            let html = try await session.chapterHTML(at: index, source: "reader.aiLocalText")
             let text = await Task.detached(priority: .utility) { ChapterPlainText.fromHTML(html) }.value
             return .extracted(text)
         } catch {
@@ -137,7 +137,7 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         // too — an unattributed remainder would just restart the same investigation.
         let buildStart = SourcePerfTrace.now
         let chapterHref = session.chapters[index].href
-        let html = try await session.chapterHTML(at: index)
+        let html = try await session.chapterHTML(at: index, source: "reader.coreTextBuildChapter")
         let afterFetch = SourcePerfTrace.now
 
         // ── Create HTML builder and inject callbacks ──────────────────────────────────
