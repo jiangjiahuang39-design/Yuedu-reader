@@ -223,6 +223,21 @@ final class EPUBBookService: @unchecked Sendable {
         _ = try? await openLocalSession(at: localURL(for: book, using: store))
     }
 
+    @MainActor
+    func prewarmTargetChapter(for book: ReadingBook, using store: BookStore) async {
+        guard !book.isOnline,
+              book.remoteSource == nil,
+              book.resolvedPipelineKind == .epub else { return }
+        guard let session = try? await openLocalSession(at: localURL(for: book, using: store)),
+              !session.chapters.isEmpty else { return }
+        let savedSpine = JSONFileReadingPositionStore().loadSync(for: book.id.uuidString)?.spineIndex ?? 0
+        let spine = min(max(0, savedSpine), session.chapters.count - 1)
+        guard cachedCSSInput(for: session, spine: spine) == nil else { return }
+        let adapter = EPUBBrowserLayoutResourceAdapter(session: session)
+        guard let html = try? await adapter.chapterHTML(at: spine) else { return }
+        _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
+    }
+
     func extractCoverImage(from sourceURL: URL) async -> UIImage? {
         await PublicationSession.extractCoverImage(sourceURL: sourceURL)
     }
