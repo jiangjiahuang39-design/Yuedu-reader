@@ -11,10 +11,11 @@ struct EPUBBookParser: BookParser {
         chapters.reserveCapacity(session.chapters.count)
 
         for descriptor in session.chapters {
-            let html = try await session.chapterHTML(at: descriptor.index, source: "library.epubImportParser")
+            let html = try await session.chapterHTML(at: descriptor.index)
             let paragraphs = extractParagraphs(fromHTML: html)
             let chapterTitle = descriptor.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let chapterBody = paragraphs.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let joinedParagraphs = paragraphs.joined(separator: "\n")
+            let chapterBody = joinedParagraphs.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
             let segment: String
             if chapterTitle.isEmpty {
                 segment = chapterBody
