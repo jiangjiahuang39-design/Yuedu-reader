@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -6,6 +7,7 @@ import UIKit
 /// 限制在 UIKit 图层变换（`CGAffineTransform` + `alpha`），拖动与动画期间零 SwiftUI 重建。
 @MainActor
 final class ReaderSideDrawerController: ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
     fileprivate weak var hostViewController: ReaderSideDrawerContainerViewControllerProtocol?
 
     func open() {
@@ -80,8 +82,8 @@ final class ReaderSideDrawerContainerViewController<Panel: View>: UIViewControll
         case closing
     }
 
-    private static let minFlingVelocity: CGFloat = 365
-    private static let cornerRadius: CGFloat = 18
+    private static var minFlingVelocity: CGFloat { 365 }
+    private static var cornerRadius: CGFloat { 18 }
 
     private weak var controller: ReaderSideDrawerController?
     private var drawerWidth: CGFloat
