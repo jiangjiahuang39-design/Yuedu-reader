@@ -401,14 +401,12 @@ extension ReaderView {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled,
-                      readerIsOnScreen,
                       jumpGen == chapterJumpGeneration,
                       engine === epubRenderer.engine else { return }
                 if idx < spineChapters.count - 1 {
                     await engine.preloadChapter(at: idx + 1)
                 }
                 guard !Task.isCancelled,
-                      readerIsOnScreen,
                       jumpGen == chapterJumpGeneration,
                       engine === epubRenderer.engine else { return }
                 if idx > 0 {
