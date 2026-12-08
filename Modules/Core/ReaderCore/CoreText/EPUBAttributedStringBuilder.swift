@@ -107,7 +107,7 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         // Remote publication reads can issue HTTP requests; local AI coverage must never trigger them.
         guard session.sourceURL.isFileURL else { return .init(text: nil, status: .notDownloaded) }
         do {
-            let html = try await session.chapterHTML(at: index, source: "reader.aiLocalText")
+            let html = try await session.chapterHTML(at: index)
             let text = await Task.detached(priority: .utility) { ChapterPlainText.fromHTML(html) }.value
             return .extracted(text)
         } catch {
@@ -137,7 +137,7 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         // too — an unattributed remainder would just restart the same investigation.
         let buildStart = SourcePerfTrace.now
         let chapterHref = session.chapters[index].href
-        let html = try await session.chapterHTML(at: index, source: "reader.coreTextBuildChapter")
+        let html = try await session.chapterHTML(at: index)
         let afterFetch = SourcePerfTrace.now
 
         // ── Create HTML builder and inject callbacks ──────────────────────────────────
@@ -197,13 +197,18 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
                 .foregroundColor: themeTextColor,
                 .backgroundColor: themeBackgroundColor,
             ]
+            let imagePageTrace = [
+                "spine=\(index)",
+                "html=\(html.utf16.count)",
+                "kind=imagePage",
+                "fetch=\(Self.ms(afterFetch - buildStart))",
+                "styledAST=\(Self.ms(afterStyledAST - styledASTStart))",
+                "footnote=\(Self.ms(afterFootnotes - afterStyledAST))",
+                "background=\(Self.ms(afterBackground - afterFootnotes))"
+            ].joined(separator: " ")
             SourcePerfTrace.record(
                 "coreText.document.buildChapter",
-                "spine=\(index) html=\(html.utf16.count) kind=imagePage "
-                    + "fetch=\(Self.ms(afterFetch - buildStart)) "
-                    + "styledAST=\(Self.ms(afterStyledAST - styledASTStart)) "
-                    + "footnote=\(Self.ms(afterFootnotes - afterStyledAST)) "
-                    + "background=\(Self.ms(afterBackground - afterFootnotes))",
+                imagePageTrace,
                 since: buildStart,
                 thresholdMs: 0
             )
@@ -294,19 +299,26 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
             + (afterFootnotes - afterStyledAST) + (afterBackground - afterFootnotes)
             + (afterFonts - fontsStart) + (afterIR - afterFonts)
             + (afterRender - renderStart) + (afterAnchors - afterRender)
+        let textChapterTrace = [
+            "spine=\(index)",
+            "html=\(html.utf16.count)",
+            "chars=\(attributedString.length)",
+            "nodes=\(nodes.count)",
+            "fontFaces=\(fontRequests.count)",
+            "kind=text",
+            "fetch=\(Self.ms(afterFetch - buildStart))",
+            "styledAST=\(Self.ms(afterStyledAST - styledASTStart))",
+            "footnote=\(Self.ms(afterFootnotes - afterStyledAST))",
+            "background=\(Self.ms(afterBackground - afterFootnotes))",
+            "fonts=\(Self.ms(afterFonts - fontsStart))",
+            "ir=\(Self.ms(afterIR - afterFonts))",
+            "render=\(Self.ms(afterRender - renderStart))",
+            "anchors=\(Self.ms(afterAnchors - afterRender))",
+            "other=\(Self.ms(max(0, (afterAnchors - buildStart) - accounted)))"
+        ].joined(separator: " ")
         SourcePerfTrace.record(
             "coreText.document.buildChapter",
-            "spine=\(index) html=\(html.utf16.count) chars=\(attributedString.length) "
-                + "nodes=\(nodes.count) fontFaces=\(fontRequests.count) kind=text "
-                + "fetch=\(Self.ms(afterFetch - buildStart)) "
-                + "styledAST=\(Self.ms(afterStyledAST - styledASTStart)) "
-                + "footnote=\(Self.ms(afterFootnotes - afterStyledAST)) "
-                + "background=\(Self.ms(afterBackground - afterFootnotes)) "
-                + "fonts=\(Self.ms(afterFonts - fontsStart)) "
-                + "ir=\(Self.ms(afterIR - afterFonts)) "
-                + "render=\(Self.ms(afterRender - renderStart)) "
-                + "anchors=\(Self.ms(afterAnchors - afterRender)) "
-                + "other=\(Self.ms(max(0, (afterAnchors - buildStart) - accounted)))",
+            textChapterTrace,
             since: buildStart,
             thresholdMs: 0
         )
