@@ -51,21 +51,30 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     }
 
     func chapterHTML(at index: Int) async throws -> String {
+        try await chapterHTML(at: index, source: "browser.unspecified")
+    }
+
+    func chapterHTML(at index: Int, source: String) async throws -> String {
         // Direction probing and layout consume the same publication chapter.
         // Ingestion already retained its source; do not read it from the ZIP again.
-        if let input = ingestedCSSFrontendInput(forChapter: index) { return input.html }
+        if let input = ingestedCSSFrontendInput(forChapter: index) {
+            AppLogger.parse("reader.chapter.htmlRequest v=1 source=\(source) spine=\(index) path=ingestedCSSCache")
+            return input.html
+        }
         if let existing = inFlightHTMLTasks[index] {
+            AppLogger.parse("reader.chapter.htmlRequest v=1 source=\(source) spine=\(index) path=inFlightJoin")
             return try await existing.value
         }
         let start = SourcePerfTrace.now
         let session = self.session
+        AppLogger.parse("reader.chapter.htmlRequest v=1 source=\(source) spine=\(index) path=publicationRead")
         let task = Task.detached(priority: .userInitiated) {
-            try await session.chapterHTML(at: index)
+            try await session.chapterHTML(at: index, source: source)
         }
         inFlightHTMLTasks[index] = task
         defer {
             inFlightHTMLTasks.removeValue(forKey: index)
-            SourcePerfTrace.record("reader.chapter.html", "spine=\(index)", since: start, thresholdMs: 20)
+            SourcePerfTrace.record("reader.chapter.html", "source=\(source) spine=\(index)", since: start, thresholdMs: 20)
         }
         return try await task.value
     }
