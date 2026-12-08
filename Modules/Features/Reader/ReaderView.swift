@@ -1946,7 +1946,10 @@ struct ReaderView: View {
         pendingTOCSelection = token
         tocJumpSequenceTask?.cancel()
 
-        // t = 0ms: 立即触发 UIKit 抽屉物理收回动画（~246ms）
+        // t = 0ms: 与抽屉物理收回动画（~246ms）并行预加载目标章首屏
+        if !isTOCChapterTargetReady(chapter) {
+            preloadTOCChapterTarget(chapter)
+        }
         sideDrawerController.close()
 
         tocJumpSequenceTask = Task { @MainActor in
