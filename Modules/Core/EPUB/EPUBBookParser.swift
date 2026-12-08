@@ -11,7 +11,7 @@ struct EPUBBookParser: BookParser {
         chapters.reserveCapacity(session.chapters.count)
 
         for descriptor in session.chapters {
-            let html = try await session.chapterHTML(at: descriptor.index)
+            let html = try await session.chapterHTML(at: descriptor.index, source: "library.epubImportParser")
             let paragraphs = extractParagraphs(fromHTML: html)
             let chapterTitle = descriptor.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let chapterBody = paragraphs.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
