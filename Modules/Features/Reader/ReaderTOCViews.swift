@@ -577,53 +577,68 @@ struct ReaderTOCView: View, @MainActor Equatable {
         return chapter.index + 1
     }
 
+    @ViewBuilder
     private func tocList(_ shown: [BookChapter]) -> some View {
-        return ScrollViewReader { proxy in
-            List {
-
-
-                Section {
-                    ForEach(shown) { chapter in
-                        chapterRow(chapter)
-                    }
-                } header: {
-                    if showsChapterCount, !isSearching {
-                        Text(String(format: localized("共 %d 章"), chapters.count))
+        if let drawerTheme {
+            FastTOCTableView(
+                chapters: shown,
+                headerTitle: (showsChapterCount && !isSearching) ? String(format: localized("共 %d 章"), chapters.count) : nil,
+                currentIndex: currentIndex,
+                targetRowID: isSearching ? nil : ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown),
+                isPresented: isPresented,
+                order: order,
+                bottomInset: drawerBottomInset,
+                accentColor: UIColor(drawerTheme.accent),
+                separatorColor: UIColor(drawerTheme.primaryText.opacity(0.10)),
+                isCurrent: { isCurrent($0) },
+                rowContent: { chapter in
+                    chapterRowLabel(chapter)
+                },
+                onSelect: { chapter in
+                    selectChapter(chapter)
+                }
+            )
+        } else {
+            ScrollViewReader { proxy in
+                List {
+                    Section {
+                        ForEach(shown) { chapter in
+                            chapterRow(chapter)
+                        }
+                    } header: {
+                        if showsChapterCount, !isSearching {
+                            Text(String(format: localized("共 %d 章"), chapters.count))
+                        }
                     }
                 }
-            }
-            .softScrollEdges()
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .contentMargins(.bottom, drawerBottomInset, for: .scrollContent)
-            .onAppear {
-                guard !isSearching,
-                      let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
-                else { return }
-                // No animation: the list opens on the current chapter, it does not travel
-                // there each time the sheet comes up. Straight from onAppear, as 有聲書 and
-                // the fixed-page reader's 目錄 do; the 0.1 s wait this replaced had no reason
-                // on record.
-                proxy.scrollTo(row, anchor: .center)
-            }
-            .onChange(of: currentIndex) {
-                guard isPresented, !isSearching,
-                      let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
-                else { return }
-                proxy.scrollTo(row, anchor: .center)
-            }
-            .onChange(of: isPresented) { _, presented in
-                guard presented, !isSearching,
-                      let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
-                else { return }
-                proxy.scrollTo(row, anchor: .center)
-            }
-            // Switching 正序／倒序 moves the current chapter to the other end; follow it.
-            .onChange(of: order) {
-                guard let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
-                else { return }
-                proxy.scrollTo(row, anchor: .center)
+                .softScrollEdges()
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .contentMargins(.bottom, drawerBottomInset, for: .scrollContent)
+                .onAppear {
+                    guard !isSearching,
+                          let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+                    else { return }
+                    proxy.scrollTo(row, anchor: .center)
+                }
+                .onChange(of: currentIndex) {
+                    guard isPresented, !isSearching,
+                          let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+                    else { return }
+                    proxy.scrollTo(row, anchor: .center)
+                }
+                .onChange(of: isPresented) { _, presented in
+                    guard presented, !isSearching,
+                          let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+                    else { return }
+                    proxy.scrollTo(row, anchor: .center)
+                }
+                .onChange(of: order) {
+                    guard let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+                    else { return }
+                    proxy.scrollTo(row, anchor: .center)
+                }
             }
         }
     }
@@ -639,13 +654,37 @@ struct ReaderTOCView: View, @MainActor Equatable {
     private func chapterRow(_ chapter: BookChapter) -> some View {
         let isLocked = lockedChapterIndexes.contains(chapter.index)
         let isUncached = uncachedChapterIndexes.contains(chapter.index)
-        let current = isCurrent(chapter)
-        let primaryColor = drawerTheme.map { current ? $0.accent : $0.primaryText } ?? DSColor.textPrimary
-        let secondaryColor = drawerTheme?.secondaryText ?? DSColor.textSecondary
         return Button {
             selectChapter(chapter)
         } label: {
-            HStack(spacing: 6) {
+            chapterRowLabel(chapter)
+        }
+        // The list's own row: its height, its insets, the whole row the button (maintainer,
+        // 2026-11-18: the rows' own padding stood them too far apart).
+        .accessibilityValue([isLocked ? localized("付費章節") : nil, isUncached ? localized("未下載") : nil]
+            .compactMap { $0 }.joined(separator: "，"))
+        .accessibilityAddTraits(isCurrent(chapter) ? .isSelected : [])
+        .listRowBackground(
+            // Where reading stands: a quiet ground behind the row, inside the list's margins.
+            RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
+                .fill(
+                    isCurrent(chapter)
+                        ? (drawerTheme?.accent.opacity(0.14) ?? DSColor.textPrimary.opacity(DSLayout.tocCurrentRowOpacity))
+                        : Color.clear
+                )
+                .padding(.horizontal, DSSpacing.sm)
+        )
+        .listRowSeparatorTint(drawerTheme.map { $0.primaryText.opacity(0.10) })
+        .id(chapter.index)
+    }
+
+    private func chapterRowLabel(_ chapter: BookChapter) -> some View {
+        let isLocked = lockedChapterIndexes.contains(chapter.index)
+        let isUncached = uncachedChapterIndexes.contains(chapter.index)
+        let current = isCurrent(chapter)
+        let primaryColor = drawerTheme.map { current ? $0.accent : $0.primaryText } ?? DSColor.textPrimary
+        let secondaryColor = drawerTheme?.secondaryText ?? DSColor.textSecondary
+        return HStack(spacing: 6) {
                 if chapter.level > 0 {
                     Color.clear
                         .frame(width: max(0, CGFloat(chapter.level) * DSSpacing.lg - 6))
@@ -702,24 +741,6 @@ struct ReaderTOCView: View, @MainActor Equatable {
                         .accessibilityHidden(true)
                 }
             }
-        }
-        // The list's own row: its height, its insets, the whole row the button (maintainer,
-        // 2026-11-18: the rows' own padding stood them too far apart).
-        .accessibilityValue([isLocked ? localized("付費章節") : nil, isUncached ? localized("未下載") : nil]
-            .compactMap { $0 }.joined(separator: "，"))
-        .accessibilityAddTraits(isCurrent(chapter) ? .isSelected : [])
-        .listRowBackground(
-            // Where reading stands: a quiet ground behind the row, inside the list's margins.
-            RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
-                .fill(
-                    isCurrent(chapter)
-                        ? (drawerTheme?.accent.opacity(0.14) ?? DSColor.textPrimary.opacity(DSLayout.tocCurrentRowOpacity))
-                        : Color.clear
-                )
-                .padding(.horizontal, DSSpacing.sm)
-        )
-        .listRowSeparatorTint(drawerTheme.map { $0.primaryText.opacity(0.10) })
-        .id(chapter.index)
     }
 
     /// The chapter being read: by its id in the reader, whose 目錄 can name one spine item more
@@ -851,4 +872,127 @@ extension ReaderTOCView {
         onSelectChapter: { _ in },
         isPresented: .constant(true)
     )
+}
+
+
+private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
+    let chapters: [BookChapter]
+    let headerTitle: String?
+    let currentIndex: Int
+    let targetRowID: UUID?
+    let isPresented: Bool
+    let order: ChapterListOrder
+    let bottomInset: CGFloat
+    let accentColor: UIColor
+    let separatorColor: UIColor
+    let isCurrent: (BookChapter) -> Bool
+    let rowContent: (BookChapter) -> RowContent
+    let onSelect: (BookChapter) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UITableView {
+        let tableView = UITableView(frame: .zero, style: .plain)
+        tableView.backgroundColor = .clear
+        tableView.separatorStyle = .singleLine
+        tableView.separatorColor = separatorColor
+        tableView.separatorInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+        tableView.estimatedRowHeight = 46
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.sectionHeaderTopPadding = 0
+        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "tocRow")
+        tableView.dataSource = context.coordinator
+        tableView.delegate = context.coordinator
+        return tableView
+    }
+
+    func updateUIView(_ tableView: UITableView, context: Context) {
+        let coord = context.coordinator
+        let wasPresented = coord.lastPresented
+        let oldOrder = coord.lastOrder
+        let dataChanged =
+            coord.parent.chapters.count != chapters.count
+            || coord.parent.chapters.first?.id != chapters.first?.id
+            || coord.parent.chapters.last?.id != chapters.last?.id
+            || coord.parent.currentIndex != currentIndex
+            || coord.parent.headerTitle != headerTitle
+            || oldOrder != order
+
+        coord.parent = self
+        coord.lastPresented = isPresented
+        coord.lastOrder = order
+        tableView.separatorColor = separatorColor
+
+        if abs(tableView.contentInset.bottom - bottomInset) > 0.5 {
+            tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+            tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+        }
+
+        if dataChanged {
+            tableView.reloadData()
+        }
+
+        let becamePresented = isPresented && !wasPresented
+        let orderChanged = isPresented && oldOrder != order
+        if (becamePresented || orderChanged || (!coord.didInitialScroll && !chapters.isEmpty)),
+           let targetRowID,
+           let row = chapters.firstIndex(where: { $0.id == targetRowID }) {
+            coord.didInitialScroll = true
+            let indexPath = IndexPath(row: row, section: 0)
+            DispatchQueue.main.async {
+                guard indexPath.row < tableView.numberOfRows(inSection: 0) else { return }
+                tableView.scrollToRow(at: indexPath, at: .middle, animated: false)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
+        var parent: FastTOCTableView
+        var lastPresented = false
+        var lastOrder: ChapterListOrder?
+        var didInitialScroll = false
+
+        init(_ parent: FastTOCTableView) {
+            self.parent = parent
+            self.lastOrder = parent.order
+        }
+
+        func numberOfSections(in tableView: UITableView) -> Int { 1 }
+
+        func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+            parent.chapters.count
+        }
+
+        func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+            parent.headerTitle
+        }
+
+        func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "tocRow", for: indexPath)
+            let chapter = parent.chapters[indexPath.row]
+            let selected = parent.isCurrent(chapter)
+            cell.backgroundColor = .clear
+            cell.contentConfiguration = UIHostingConfiguration {
+                parent.rowContent(chapter)
+            }
+            .margins(.horizontal, 16)
+            .margins(.vertical, 10)
+            var bg = UIBackgroundConfiguration.listPlainCell()
+            bg.backgroundColor = selected ? parent.accentColor.withAlphaComponent(0.14) : .clear
+            bg.cornerRadius = DSRadius.md
+            bg.backgroundInsets = NSDirectionalEdgeInsets(top: 1, leading: DSSpacing.sm, bottom: 1, trailing: DSSpacing.sm)
+            cell.backgroundConfiguration = bg
+            return cell
+        }
+
+        func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+            tableView.deselectRow(at: indexPath, animated: true)
+            let chapter = parent.chapters[indexPath.row]
+            parent.onSelect(chapter)
+        }
+    }
 }
