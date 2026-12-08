@@ -1934,6 +1934,7 @@ struct ReaderView: View {
 
     func openTOCDrawer() {
         guard pendingTOCSelection == nil else { return }
+        setReaderChromeVisible(false)
         sideDrawerController.open()
     }
 
@@ -1979,19 +1980,19 @@ struct ReaderView: View {
                 return
             }
 
-            // 抽屉 ~320ms 收回尾段同步让纸张遮罩淡入（~140ms），两者在 ~330ms 对齐收尾
-            try? await Task.sleep(for: .milliseconds(190))
+            // 抽屉 ~280ms 收回尾段同步让纸张遮罩淡入（~130ms），两者在 ~290ms 对齐收尾
+            try? await Task.sleep(for: .milliseconds(165))
             guard !Task.isCancelled, readerIsOnScreen else {
                 if pendingTOCSelection == token { pendingTOCSelection = nil }
                 tocJumpWaitingForContent = false
                 tocJumpPaperVeilOpacity = 0
                 return
             }
-            withAnimation(.easeInOut(duration: 0.14)) {
+            withAnimation(.easeInOut(duration: 0.13)) {
                 tocJumpPaperVeilOpacity = 1
             }
 
-            try? await Task.sleep(for: .milliseconds(140))
+            try? await Task.sleep(for: .milliseconds(125))
             if pendingTOCSelection == token {
                 pendingTOCSelection = nil
             }
