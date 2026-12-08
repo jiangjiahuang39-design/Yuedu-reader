@@ -232,9 +232,12 @@ final class EPUBBookService: @unchecked Sendable {
               !session.chapters.isEmpty else { return }
         let savedSpine = JSONFileReadingPositionStore().loadSync(for: book.id.uuidString)?.spineIndex ?? 0
         let spine = min(max(0, savedSpine), session.chapters.count - 1)
-        guard cachedCSSInput(for: session, spine: spine) == nil else { return }
+        guard cachedCSSInput(for: session, spine: spine) == nil else {
+            AppLogger.parse("reader.chapter.htmlRequest v=1 source=shelf.prewarmTargetChapter spine=\(spine) path=sharedCSSCacheHit")
+            return
+        }
         let adapter = EPUBBrowserLayoutResourceAdapter(session: session)
-        guard let html = try? await adapter.chapterHTML(at: spine) else { return }
+        guard let html = try? await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter") else { return }
         _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
     }
 
