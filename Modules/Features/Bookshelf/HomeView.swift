@@ -405,6 +405,13 @@ struct HomeView: View {
                         bookTitle: book.title
                     )
                 }
+            } else if book.resolvedPipelineKind == .epub,
+                      !book.isOnline,
+                      book.remoteSource == nil {
+                let prewarmStore = store
+                Task { @MainActor in
+                    await EPUBBookService.shared.prewarmTargetChapter(for: book, using: prewarmStore)
+                }
             }
             let requestToken = UUID()
             pendingReaderOpenToken = requestToken
