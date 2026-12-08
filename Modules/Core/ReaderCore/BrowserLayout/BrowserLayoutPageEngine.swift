@@ -754,7 +754,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         }
         let html: String
         do {
-            html = try await resource.chapterHTML(at: spineIndex)
+            html = try await resource.chapterHTML(at: spineIndex, source: "reader.engineAdmission")
         } catch {
             guard isCurrentWork(generation) else { return nil }
             AppLogger.parse("Browser admission could not read the chapter", context: [
@@ -852,7 +852,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
                 + "mode=\(mode)"
         )
         do {
-            let html = try await resource.chapterHTML(at: spineIndex)
+            let html = try await resource.chapterHTML(at: spineIndex, source: "reader.browserLayout")
             guard isCurrentWork(generation) else { return }
             let input = await styleInput(forChapter: spineIndex, html: html)
             guard isCurrentWork(generation) else { return }
@@ -2271,7 +2271,7 @@ extension BrowserLayoutPageEngine {
             admitted = admission.evaluation
         }
         guard choice(for: spine)?.isBrowser == true else { return nil }
-        let html = try await resource.chapterHTML(at: spine)
+        let html = try await resource.chapterHTML(at: spine, source: "reader.continuousPrepare")
         let input = await styleInput(forChapter: spine, html: html)
         await prepareBrowserFonts(at: spine)
         try Task.checkCancellation()
