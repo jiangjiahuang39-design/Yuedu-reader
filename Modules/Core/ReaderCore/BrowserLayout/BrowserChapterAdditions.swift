@@ -61,7 +61,11 @@ final class BrowserChapterAdditions: BrowserLayoutResourceProviding {
     // MARK: - With the comments
 
     func chapterHTML(at index: Int) async throws -> String {
-        let html = try await base.chapterHTML(at: index)
+        try await chapterHTML(at: index, source: "browserAdditions.unspecified")
+    }
+
+    func chapterHTML(at index: Int, source diagnosticSource: String) async throws -> String {
+        let html = try await base.chapterHTML(at: index, source: diagnosticSource)
         guard let source else {
             pictures[index] = nil
             recordPreflight(spine: index, action: "skipNoSource")
