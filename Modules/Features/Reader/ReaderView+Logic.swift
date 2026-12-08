@@ -245,9 +245,20 @@ extension ReaderView {
     }
 
     func awaitTOCChapterTargetReady(_ chapter: BookChapter) async {
+        if isTOCChapterTargetReady(chapter) { return }
         let position = tocPosition(for: chapter, engine: epubRenderer.engine)
         if usesCoreTextEPUB, let engine = epubRenderer.engine {
-            await engine.preloadChapter(at: position.spineIndex)
+            // 触发/复用预加载任务，但不死等整章分页结束：一旦首屏（或目标锚点）就绪立即放行
+            let preloadTask = Task { @MainActor in
+                await engine.preloadChapter(at: position.spineIndex)
+            }
+            let deadline = ProcessInfo.processInfo.systemUptime + 5.0
+            while ProcessInfo.processInfo.systemUptime < deadline,
+                  !Task.isCancelled,
+                  !isTOCChapterTargetReady(chapter) {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            _ = preloadTask
             return
         }
         if spineChapters.indices.contains(position.spineIndex) {
@@ -256,7 +267,7 @@ extension ReaderView {
             while ProcessInfo.processInfo.systemUptime < deadline,
                   !Task.isCancelled,
                   !isChapterContentAvailable(at: position.spineIndex) {
-                try? await Task.sleep(for: .milliseconds(40))
+                try? await Task.sleep(for: .milliseconds(20))
             }
         }
     }
@@ -386,8 +397,24 @@ extension ReaderView {
             if case .notifyChapterDataChanged = entryAction {
                 submitChapterContentRefresh(chapterIndex: idx, update: .available)
             }
-            if idx > 0 { Task { await engine.preloadChapter(at: idx - 1) } }
-            if idx < spineChapters.count - 1 { Task { await engine.preloadChapter(at: idx + 1) } }
+            let jumpGen = chapterJumpGeneration
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled,
+                      readerIsOnScreen,
+                      jumpGen == chapterJumpGeneration,
+                      engine === epubRenderer.engine else { return }
+                if idx < spineChapters.count - 1 {
+                    await engine.preloadChapter(at: idx + 1)
+                }
+                guard !Task.isCancelled,
+                      readerIsOnScreen,
+                      jumpGen == chapterJumpGeneration,
+                      engine === epubRenderer.engine else { return }
+                if idx > 0 {
+                    await engine.preloadChapter(at: idx - 1)
+                }
+            }
         } else {
             currentChapterIndex = idx
             if let p = findChapterFirstPage(idx) { currentPage = p }
