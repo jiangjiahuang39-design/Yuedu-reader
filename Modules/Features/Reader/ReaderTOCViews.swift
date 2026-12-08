@@ -608,7 +608,7 @@ struct ReaderTOCView: View, @MainActor Equatable {
                 proxy.scrollTo(row, anchor: .center)
             }
             .onChange(of: currentIndex) {
-                guard !isSearching,
+                guard isPresented, !isSearching,
                       let row = ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
                 else { return }
                 proxy.scrollTo(row, anchor: .center)
