@@ -20,6 +20,8 @@ protocol BrowserLayoutResourceProviding: AnyObject {
     func chapterTitle(at index: Int) -> String
     func chapterSourceHref(at index: Int) -> String?
     func chapterHTML(at index: Int) async throws -> String
+    /// Diagnostic variant used to distinguish independent HTML demand paths.
+    func chapterHTML(at index: Int, source: String) async throws -> String
     func resolveMediaAttachment(forChapter index: Int, media: EPUBMediaAttachment) -> EPUBMediaAttachment
     /// CSS ready for the browser engine: @imports inlined, @font-face stripped,
     /// url() rewritten to absolute publication URLs.
@@ -52,6 +54,9 @@ protocol BrowserLayoutResourceProviding: AnyObject {
 
 extension BrowserLayoutResourceProviding {
     var declaredLanguage: String? { nil }
+    func chapterHTML(at index: Int, source: String) async throws -> String {
+        try await chapterHTML(at: index)
+    }
     func resolveMediaAttachment(forChapter index: Int, media: EPUBMediaAttachment) -> EPUBMediaAttachment { media }
     /// Providers without embedded fonts have no asynchronous resources to prepare.
     func prepareFonts(requests: Set<BrowserFontRequest>) async {}
