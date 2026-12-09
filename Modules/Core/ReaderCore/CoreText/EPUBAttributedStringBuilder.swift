@@ -55,7 +55,8 @@ final class EPUBAttributedStringBuilder: @preconcurrency AttributedStringBuildin
         self.session = session
         self.resourceProvider = adapter
         self.renderSize = renderSize
-        self.styleResolver = EPUBStyleResolver(
+        self.styleResolver = EPUBBookService.shared.styleResolver(
+            for: session,
             resourceProvider: adapter,
             fontRegistrationService: fontRegistrationService
         )
