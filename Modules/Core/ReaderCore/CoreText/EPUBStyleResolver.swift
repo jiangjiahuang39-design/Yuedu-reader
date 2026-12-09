@@ -190,13 +190,18 @@ final class EPUBStyleResolver {
         let start = SourcePerfTrace.now
         let coordinator = offMainCoordinator
         let provider = resourceProvider
+        // This legacy single-stylesheet entry point also needs a cache instance.
+        // Its lifetime is limited to this processing task; collection-based ingestion
+        // supplies one shared instance across all linked stylesheets and @imports.
+        let resourceDataCache = EPUBCSSResourceDataCache()
         let task = Task { @MainActor in
             await coordinator.process(
                 cssText,
                 cssHref: cssHref,
                 chapterHref: chapterHref,
                 cacheIdentity: cacheIdentity,
-                resourceProvider: provider
+                resourceProvider: provider,
+                resourceDataCache: resourceDataCache
             )
         }
         inFlightStylesheetTasks[cacheKey] = task
