@@ -56,6 +56,14 @@ enum SourcePerfTrace {
     /// work in a closure don't each spell out the clock.
     static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    /// An absolute monotonic event stamp. Use this to correlate independent async
+    /// branches (shelf prewarm, navigation, and renderer startup) without assuming
+    /// that one branch awaited another.
+    static func event(_ stage: String, _ detail: String = "") {
+        let stamp = String(format: "%.6f", now)
+        AppLogger.parse("⏱ reader.open.event t=\(stamp) stage=\(stage)\(detail.isEmpty ? "" : " \(detail)")")
+    }
+
     /// CPU time the calling thread has used. Wall time under a 32-wide 書源檢查 is mostly
     /// waiting for a core, so the spans that attribute a run's CPU also say how much of their
     /// time was their own thread's (`cpuStart()` / `record(since: CPUStart)`). Synchronous
