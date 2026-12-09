@@ -1082,71 +1082,40 @@ final class PublicationSession: Sendable {
         guard requestURL.scheme == Self.scheme, requestURL.host == id else {
             throw PublicationSessionError.resourceNotFound(requestURL.absoluteString)
         }
-        let totalStart = ProcessInfo.processInfo.systemUptime
         let href = Self.normalizedHREF(resolvedHREF(from: requestURL))
-        var resourceLookupMs = 0
-        var propertiesMs = 0
-        var encryptionLookupMs = 0
-        var resourceReadMs = 0
-        var rawArchiveReadMs = 0
-        var transformMs = 0
-        var mimeLookupMs = 0
-        var resultBytes = 0
-        defer {
-            let totalMs = Int(((ProcessInfo.processInfo.systemUptime - totalStart) * 1000).rounded())
-            if totalMs >= 10 {
-                AppLogger.parse("reader.resource.responseStages href=\(href) bytes=\(resultBytes) lookupMs=\(resourceLookupMs) propertiesMs=\(propertiesMs) encryptionLookupMs=\(encryptionLookupMs) resourceReadMs=\(resourceReadMs) rawArchiveReadMs=\(rawArchiveReadMs) transformMs=\(transformMs) mimeLookupMs=\(mimeLookupMs) totalMs=\(totalMs)")
-            }
-        }
-
-        let resourceLookupStart = ProcessInfo.processInfo.systemUptime
-        guard let resource = resource(for: href) else {
+        // Resolve the manifest Link and its Resource together. The Link also carries
+        // encryption and media-type metadata, so looking it up again below would repeat
+        // the same Publication manifest search for this single resource response.
+        guard let (resource, resourceLink) = resourceAndLink(for: href) else {
             throw PublicationSessionError.resourceNotFound(href)
         }
-        resourceLookupMs = Int(((ProcessInfo.processInfo.systemUptime - resourceLookupStart) * 1000).rounded())
 
-        let propertiesStart = ProcessInfo.processInfo.systemUptime
         let properties = try? await resource.properties().get()
-        propertiesMs = Int(((ProcessInfo.processInfo.systemUptime - propertiesStart) * 1000).rounded())
-
-        let encryptionLookupStart = ProcessInfo.processInfo.systemUptime
-        let encryptionAlgorithm = link(for: href)?.properties.encryption?.algorithm
+        let data: Data
+        let encryptionAlgorithm = resourceLink?.properties.encryption?.algorithm
             ?? encryptionAlgorithmsByHref[href]
             ?? algorithmForHref(href)
-        encryptionLookupMs = Int(((ProcessInfo.processInfo.systemUptime - encryptionLookupStart) * 1000).rounded())
-
-        let readStart = ProcessInfo.processInfo.systemUptime
-        let readResult = await resource.read()
-        resourceReadMs = Int(((ProcessInfo.processInfo.systemUptime - readStart) * 1000).rounded())
-        let data: Data
-        switch readResult {
+        switch await resource.read() {
         case .success(let value):
             let rawData: Data
             if Self.requiresRawArchiveData(encryptionAlgorithm: encryptionAlgorithm) {
-                let rawReadStart = ProcessInfo.processInfo.systemUptime
                 rawData = try await packageResources.read(href)
-                rawArchiveReadMs = Int(((ProcessInfo.processInfo.systemUptime - rawReadStart) * 1000).rounded())
             } else {
                 rawData = value
             }
-            let transformStart = ProcessInfo.processInfo.systemUptime
             data = transformedDataIfNeeded(
                 rawData,
                 href: href,
                 algorithm: encryptionAlgorithm
             )
-            transformMs = Int(((ProcessInfo.processInfo.systemUptime - transformStart) * 1000).rounded())
-            resultBytes = data.count
         case .failure:
             throw PublicationSessionError.resourceNotFound(href)
         }
 
-        let mimeLookupStart = ProcessInfo.processInfo.systemUptime
         let mimeType =
-            link(for: href)?.mediaType?.string
+            resourceLink?.mediaType?.string
             ?? properties?.mediaType?.string
             ?? fallbackMimeType(for: href)
-        mimeLookupMs = Int(((ProcessInfo.processInfo.systemUptime - mimeLookupStart) * 1000).rounded())
         let isText =
             mimeType.contains("html")
             || mimeType.contains("xml")
