@@ -10,6 +10,11 @@ final class EPUBBookService: @unchecked Sendable {
         let fileSize: Int?
     }
 
+    private struct CSSInputTaskKey: Hashable {
+        let sessionID: ObjectIdentifier
+        let spine: Int
+    }
+
     @MainActor
     final class WarmEngineEntry {
         let bookIdentifier: String
@@ -56,6 +61,7 @@ final class EPUBBookService: @unchecked Sendable {
     @MainActor private var cachedStyleResolvers: [ObjectIdentifier: EPUBStyleResolver] = [:]
     @MainActor private var cachedImageCaches: [ObjectIdentifier: NSCache<NSString, UIImage>] = [:]
     @MainActor private var cachedCSSInputs: [ObjectIdentifier: (entries: [Int: CSSFrontendInput], order: [Int])] = [:]
+    @MainActor private var inFlightCSSInputTasks: [CSSInputTaskKey: Task<CSSFrontendInput, Never>] = [:]
     @MainActor private var warmEngines: [WarmEngineEntry] = []
 
     private let maxCachedSessions = 6
@@ -131,6 +137,44 @@ final class EPUBBookService: @unchecked Sendable {
             bucket.entries.removeValue(forKey: evicted)
         }
         cachedCSSInputs[id] = bucket
+    }
+
+    /// Collect a chapter's CSS once across every adapter sharing this publication.
+    /// Shelf prewarm and the reader create separate adapters, so this task registry
+    /// deliberately lives at the book-service/session level rather than on an adapter.
+    @MainActor
+    func cssFrontendInput(
+        for session: PublicationSession,
+        spine: Int,
+        html: String,
+        chapterHref: String,
+        resourceProvider: any BookResourceProvider,
+        styleResolver: EPUBStyleResolver
+    ) async -> CSSFrontendInput {
+        if let cached = cachedCSSInput(for: session, spine: spine), cached.html == html {
+            return cached
+        }
+
+        let key = CSSInputTaskKey(sessionID: ObjectIdentifier(session), spine: spine)
+        if let existing = inFlightCSSInputTasks[key] {
+            AppLogger.parse("reader.chapter.cssInputTask path=sharedJoin spine=\(spine)")
+            return await existing.value
+        }
+
+        AppLogger.parse("reader.chapter.cssInputTask path=sharedCollect spine=\(spine)")
+        let task = Task { @MainActor in
+            await EPUBStylesheetIngestion.collect(
+                html: html,
+                chapterHref: chapterHref,
+                resourceProvider: resourceProvider,
+                styleResolver: styleResolver
+            )
+        }
+        inFlightCSSInputTasks[key] = task
+        let input = await task.value
+        storeCSSInput(input, for: session, spine: spine)
+        inFlightCSSInputTasks.removeValue(forKey: key)
+        return input
     }
 
     @MainActor
@@ -225,44 +269,20 @@ final class EPUBBookService: @unchecked Sendable {
 
     @MainActor
     func prewarmTargetChapter(for book: ReadingBook, using store: BookStore) async {
-        let started = SourcePerfTrace.now
-        let bookID = book.id.uuidString
-        var outcome = "skipped"
-        SourcePerfTrace.event("prewarm.begin", "bookID=\(bookID)")
-        defer {
-            SourcePerfTrace.record("reader.open.prewarm", "bookID=\(bookID) outcome=\(outcome)",
-                                   since: started, thresholdMs: 0)
-            SourcePerfTrace.event("prewarm.end", "bookID=\(bookID) outcome=\(outcome)")
-        }
         guard !book.isOnline,
               book.remoteSource == nil,
-              book.resolvedPipelineKind == .epub else {
-            outcome = "notLocalEPUB"
-            return
-        }
-        guard let session = try? await openLocalSession(at: localURL(for: book, using: store)) else {
-            outcome = "sessionUnavailable"
-            return
-        }
-        guard !session.chapters.isEmpty else {
-            outcome = "emptyPublication"
-            return
-        }
+              book.resolvedPipelineKind == .epub else { return }
+        guard let session = try? await openLocalSession(at: localURL(for: book, using: store)),
+              !session.chapters.isEmpty else { return }
         let savedSpine = JSONFileReadingPositionStore().loadSync(for: book.id.uuidString)?.spineIndex ?? 0
         let spine = min(max(0, savedSpine), session.chapters.count - 1)
-        if cachedCSSInput(for: session, spine: spine) != nil {
-            outcome = "cssCacheHit spine=\(spine)"
+        guard cachedCSSInput(for: session, spine: spine) == nil else {
             AppLogger.parse("reader.chapter.htmlRequest v=1 source=shelf.prewarmTargetChapter spine=\(spine) path=sharedCSSCacheHit")
             return
         }
         let adapter = EPUBBrowserLayoutResourceAdapter(session: session)
-        do {
-            let html = try await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter")
-            _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
-            outcome = "prepared spine=\(spine)"
-        } catch {
-            outcome = "failed spine=\(spine) error=\(String(describing: error).prefix(100))"
-        }
+        guard let html = try? await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter") else { return }
+        _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
     }
 
     func extractCoverImage(from sourceURL: URL) async -> UIImage? {
