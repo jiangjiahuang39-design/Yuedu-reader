@@ -33,6 +33,7 @@ enum EPUBStylesheetIngestion {
         resourceProvider: any BookResourceProvider,
         coordinator: EPUBStyleResolver.StylesheetOffMainCoordinator
     ) async -> (input: CSSFrontendInput, outcomes: [EPUBStyleResolver.OffMainStylesheetOutcome]) {
+        let collectStarted = ProcessInfo.processInfo.systemUptime
         var sheets: [AuthorStylesheet] = []
         var diagnostics: [CSSFrontendDiagnostic] = []
         var collectedOutcomes: [EPUBStyleResolver.OffMainStylesheetOutcome] = []
@@ -58,6 +59,9 @@ enum EPUBStylesheetIngestion {
             collectedOutcomes.append(outcome)
             return outcome.result
         }
+        var htmlParseMs = 0
+        var htmlNodeCount = 0
+        var linkedHrefCount = 0
         func report(_ message: String, order: Int, label: String) {
             diagnostics.append(CSSFrontendDiagnostic(
                 stage: .ingestion, stylesheet: StylesheetIdentity(sourceOrder: order, label: label),
@@ -65,9 +69,12 @@ enum EPUBStylesheetIngestion {
             ))
         }
         do {
+            let parseStarted = ProcessInfo.processInfo.systemUptime
             let document = try SwiftSoup.parse(html)
             let head = document.head()
             let nodes = try head?.select("link, style").array() ?? []
+            htmlNodeCount = nodes.count
+            htmlParseMs = Int(((ProcessInfo.processInfo.systemUptime - parseStarted) * 1000).rounded())
             var linkedHrefs = resourceProvider.cssResourceHrefs()
             for link in try head?.select("link[rel=stylesheet]").array() ?? [] {
                 let href = try link.attr("href")
@@ -75,6 +82,7 @@ enum EPUBStylesheetIngestion {
                 let resolved = EPUBStyleResolver.resolveCSSHref(href, cssHref: "", chapterHref: chapterHref)
                 if !linkedHrefs.contains(resolved) { linkedHrefs.append(resolved) }
             }
+            linkedHrefCount = linkedHrefs.count
 
             // Capture the exact old processedCSS array before authored-node
             // processing. Remove this replay only after Current is retired.
@@ -90,7 +98,10 @@ enum EPUBStylesheetIngestion {
                 let raw = try node.html()
                 guard !raw.isEmpty else { continue }
                 let label = "\(chapterHref)#style[\(ordinal)]"
+                let processStarted = ProcessInfo.processInfo.systemUptime
                 let processed = await processOffMain(raw, cssHref: "", cacheIdentity: label).text
+                let processMs = Int(((ProcessInfo.processInfo.systemUptime - processStarted) * 1000).rounded())
+                AppLogger.parse("reader.css.inline source=\(label) chars=\(raw.utf16.count) processMs=\(processMs)")
                 appendCompatibility(processed, source: .inline(nodeOrdinal: ordinal))
             }
             // Per-collection memo avoids reading a linked resource twice for
@@ -101,11 +112,18 @@ enum EPUBStylesheetIngestion {
                 if let result = linkedResults[href] { return result }
                 if loadFailures[href] != nil { return nil }
                 do {
+                    let readStarted = ProcessInfo.processInfo.systemUptime
                     let response = try await resourceProvider.response(for: resourceProvider.resourceURL(for: href))
+                    let readMs = Int(((ProcessInfo.processInfo.systemUptime - readStarted) * 1000).rounded())
+                    let decodeStarted = ProcessInfo.processInfo.systemUptime
                     guard let raw = String(data: response.data, encoding: .utf8) else {
                         throw CocoaError(.fileReadInapplicableStringEncoding)
                     }
+                    let decodeMs = Int(((ProcessInfo.processInfo.systemUptime - decodeStarted) * 1000).rounded())
+                    let processStarted = ProcessInfo.processInfo.systemUptime
                     let result = await processOffMain(raw, cssHref: href)
+                    let processMs = Int(((ProcessInfo.processInfo.systemUptime - processStarted) * 1000).rounded())
+                    AppLogger.parse("reader.css.linked href=\(href) bytes=\(response.data.count) readMs=\(readMs) decodeMs=\(decodeMs) processMs=\(processMs)")
                     linkedResults[href] = result
                     return result
                 } catch {
@@ -161,6 +179,9 @@ enum EPUBStylesheetIngestion {
             AppLogger.parse("[EPUBStylesheetIngestion] HTML collection failed: \(error)")
             report("HTML collection failed: \(error)", order: 0, label: chapterHref)
         }
+        let totalMs = Int(((ProcessInfo.processInfo.systemUptime - collectStarted) * 1000).rounded())
+        let htmlBytes = html.utf8.count
+        AppLogger.parse("reader.css.collect chapter=\(chapterHref) htmlBytes=\(htmlBytes) htmlNodes=\(htmlNodeCount) linked=\(linkedHrefCount) stylesheetEntries=\(sheets.count) parseMs=\(htmlParseMs) totalMs=\(totalMs)")
         return (CSSFrontendInput(html: html, stylesheets: sheets, diagnostics: diagnostics), collectedOutcomes)
     }
 }
