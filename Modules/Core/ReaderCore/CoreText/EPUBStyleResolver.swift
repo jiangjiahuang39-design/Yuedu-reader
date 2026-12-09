@@ -47,6 +47,8 @@ final class EPUBStyleResolver {
 
     private let resourceProvider: any BookResourceProvider
     private let fontRegistrationService: any FontRegistrationServicing
+    /// Short per-instance identifier used to distinguish shared vs independent resolver paths.
+    private let diagnosticID = String(UUID().uuidString.prefix(8))
     /// Representative face per alias (the first registered), used for CSS `font-family` rewriting.
     private(set) var registeredFontFaces: [String: RegisteredFontFace] = [:]
     /// Every registered variant per alias — one entry per `@font-face` weight/style. Lets resolution
@@ -174,7 +176,7 @@ final class EPUBStyleResolver {
             AppLogger.parse("[EPUBStyleResolver] skipped \(outcome.skippedFontFaces) font faces without a family or publication URL")
         }
         if !outcome.fontFaces.isEmpty {
-            AppLogger.parse("[EPUBStyleResolver] discovered font faces: \(outcome.fontFaces.map { $0.alias })")
+            AppLogger.parse("[EPUBStyleResolver] resolver=\(diagnosticID) css=\(outcome.cacheKey) discovered font faces: \(outcome.fontFaces.map { $0.alias })")
         }
         for fontFace in outcome.fontFaces {
             let definitions = pendingFontFaces[fontFace.alias] ?? []
