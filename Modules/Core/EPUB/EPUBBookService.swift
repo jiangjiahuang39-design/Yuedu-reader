@@ -225,20 +225,44 @@ final class EPUBBookService: @unchecked Sendable {
 
     @MainActor
     func prewarmTargetChapter(for book: ReadingBook, using store: BookStore) async {
+        let started = SourcePerfTrace.now
+        let bookID = book.id.uuidString
+        var outcome = "skipped"
+        SourcePerfTrace.event("prewarm.begin", "bookID=\(bookID)")
+        defer {
+            SourcePerfTrace.record("reader.open.prewarm", "bookID=\(bookID) outcome=\(outcome)",
+                                   since: started, thresholdMs: 0)
+            SourcePerfTrace.event("prewarm.end", "bookID=\(bookID) outcome=\(outcome)")
+        }
         guard !book.isOnline,
               book.remoteSource == nil,
-              book.resolvedPipelineKind == .epub else { return }
-        guard let session = try? await openLocalSession(at: localURL(for: book, using: store)),
-              !session.chapters.isEmpty else { return }
+              book.resolvedPipelineKind == .epub else {
+            outcome = "notLocalEPUB"
+            return
+        }
+        guard let session = try? await openLocalSession(at: localURL(for: book, using: store)) else {
+            outcome = "sessionUnavailable"
+            return
+        }
+        guard !session.chapters.isEmpty else {
+            outcome = "emptyPublication"
+            return
+        }
         let savedSpine = JSONFileReadingPositionStore().loadSync(for: book.id.uuidString)?.spineIndex ?? 0
         let spine = min(max(0, savedSpine), session.chapters.count - 1)
-        guard cachedCSSInput(for: session, spine: spine) == nil else {
+        if cachedCSSInput(for: session, spine: spine) != nil {
+            outcome = "cssCacheHit spine=\(spine)"
             AppLogger.parse("reader.chapter.htmlRequest v=1 source=shelf.prewarmTargetChapter spine=\(spine) path=sharedCSSCacheHit")
             return
         }
         let adapter = EPUBBrowserLayoutResourceAdapter(session: session)
-        guard let html = try? await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter") else { return }
-        _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
+        do {
+            let html = try await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter")
+            _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
+            outcome = "prepared spine=\(spine)"
+        } catch {
+            outcome = "failed spine=\(spine) error=\(String(describing: error).prefix(100))"
+        }
     }
 
     func extractCoverImage(from sourceURL: URL) async -> UIImage? {
