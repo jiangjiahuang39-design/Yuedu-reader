@@ -589,19 +589,28 @@ final class PublicationSession: Sendable {
     }
 
     static func inspectDirectionIsRTL(sourceURL: URL) async -> Bool {
+        let inspectionStartedAt = CACurrentMediaTime()
+        AppLogger.info("⟐ reader.direction.inspect.begin file=\(sourceURL.lastPathComponent)")
         if let sig = directionCacheSignature(for: sourceURL),
            let cached = UserDefaults.standard.dictionary(forKey: directionCacheDefaultsKey) as? [String: Bool],
            let hit = cached[sig] {
+            AppLogger.info("⟐ reader.direction.inspect path=defaultsCacheHit elapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000)) file=\(sourceURL.lastPathComponent)")
             return hit
         }
         do {
+            let packageStartedAt = CACurrentMediaTime()
             let package = try await retrievePackage(sourceURL: sourceURL, httpClient: DefaultHTTPClient())
+            AppLogger.info("⟐ reader.direction.packageDone elapsedMs=\(Int((CACurrentMediaTime() - packageStartedAt) * 1000)) totalElapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000)) file=\(sourceURL.lastPathComponent)")
             let resources = package.resources
             let metadata = parseOPFMetadataXML(resources.opfXML, opfPath: resources.opfPath)
             // A declared progression is the direction (`BookWritingModeFacts.direction`): no stylesheet to read.
             switch metadata.pageProgressionDirection {
-            case .rtl: return true
-            case .ltr: return false
+            case .rtl:
+                AppLogger.info("⟐ reader.direction.inspect.end path=opfRTL elapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000))")
+                return true
+            case .ltr:
+                AppLogger.info("⟐ reader.direction.inspect.end path=opfLTR elapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000))")
+                return false
             case .default: break
             }
             let facts = await writingModeFacts(
@@ -617,6 +626,7 @@ final class PublicationSession: Sendable {
                 styleInput: { try await provider.cssFrontendInput(forChapter: $0) }
             )
             let isRTL = modes.direction.isRTL
+            AppLogger.info("⟐ reader.direction.inspect.end path=writingMode elapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000)) isRTL=\(isRTL)")
             if let sig = directionCacheSignature(for: sourceURL) {
                 var cached = (UserDefaults.standard.dictionary(forKey: directionCacheDefaultsKey) as? [String: Bool]) ?? [:]
                 if cached.count > 128 { cached.removeAll(keepingCapacity: true) }
@@ -625,6 +635,7 @@ final class PublicationSession: Sendable {
             }
             return isRTL
         } catch {
+            AppLogger.info("⟐ reader.direction.inspect.end path=error elapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000))")
             AppLogger.render("EPUB direction inspection failed", error: error)
             // This preflight only chooses an animation. If the file cannot be
             // inspected, keep the default animation; the real open still throws
@@ -1083,16 +1094,13 @@ final class PublicationSession: Sendable {
             throw PublicationSessionError.resourceNotFound(requestURL.absoluteString)
         }
         let href = Self.normalizedHREF(resolvedHREF(from: requestURL))
-        // Resolve the manifest Link and its Resource together. The Link also carries
-        // encryption and media-type metadata, so looking it up again below would repeat
-        // the same Publication manifest search for this single resource response.
-        guard let (resource, resourceLink) = resourceAndLink(for: href) else {
+        guard let resource = resource(for: href) else {
             throw PublicationSessionError.resourceNotFound(href)
         }
 
         let properties = try? await resource.properties().get()
         let data: Data
-        let encryptionAlgorithm = resourceLink?.properties.encryption?.algorithm
+        let encryptionAlgorithm = link(for: href)?.properties.encryption?.algorithm
             ?? encryptionAlgorithmsByHref[href]
             ?? algorithmForHref(href)
         switch await resource.read() {
@@ -1113,7 +1121,7 @@ final class PublicationSession: Sendable {
         }
 
         let mimeType =
-            resourceLink?.mediaType?.string
+            link(for: href)?.mediaType?.string
             ?? properties?.mediaType?.string
             ?? fallbackMimeType(for: href)
         let isText =
