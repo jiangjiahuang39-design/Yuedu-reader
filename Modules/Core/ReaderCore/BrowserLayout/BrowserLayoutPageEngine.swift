@@ -754,7 +754,10 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         }
         let html: String
         do {
+            let htmlStart = SourcePerfTrace.now
             html = try await resource.chapterHTML(at: spineIndex, source: "reader.engineAdmission")
+            SourcePerfTrace.record("browser.admission.html", "spine=\(spineIndex) bytes=\(html.utf8.count)",
+                                   since: htmlStart, thresholdMs: 0)
         } catch {
             guard isCurrentWork(generation) else { return nil }
             AppLogger.parse("Browser admission could not read the chapter", context: [
@@ -763,7 +766,10 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             return ChapterAdmission(choice: .browser, failure: .resourceFailure("chapterHTML"))
         }
         guard isCurrentWork(generation) else { return nil }
+        let cssStart = SourcePerfTrace.now
         let input = await styleInput(forChapter: spineIndex, html: html)
+        SourcePerfTrace.record("browser.admission.css", "spine=\(spineIndex) stylesheets=\(input.productionStylesheetTexts.count)",
+                               since: cssStart, thresholdMs: 0)
         guard isCurrentWork(generation) else { return nil }
         // Parses the chapter's HTML and CSS: off the main thread, which a chapter
         // arriving mid-scroll would otherwise stall (14.trace: part of 235 ms).
@@ -852,15 +858,22 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
                 + "mode=\(mode)"
         )
         do {
+            var stageStart = SourcePerfTrace.now
             let html = try await resource.chapterHTML(at: spineIndex, source: "reader.browserLayout")
+            SourcePerfTrace.record("browser.input.html", "spine=\(spineIndex) bytes=\(html.utf8.count)", since: stageStart, thresholdMs: 0)
             guard isCurrentWork(generation) else { return }
+            stageStart = SourcePerfTrace.now
             let input = await styleInput(forChapter: spineIndex, html: html)
+            SourcePerfTrace.record("browser.input.css", "spine=\(spineIndex) stylesheets=\(input.productionStylesheetTexts.count)", since: stageStart, thresholdMs: 0)
             guard isCurrentWork(generation) else { return }
             await prepareBrowserFonts(at: spineIndex)
             guard isCurrentWork(generation) else { return }
-            let store = BrowserLayoutImageStore(await resource.prefetchImages(
+            stageStart = SourcePerfTrace.now
+            let prefetchedImages = await resource.prefetchImages(
                 forChapter: spineIndex, html: html, renderWidth: contentWidth
-            ))
+            )
+            SourcePerfTrace.record("browser.image.prefetch", "spine=\(spineIndex) count=\(prefetchedImages.count)", since: stageStart, thresholdMs: 0)
+            let store = BrowserLayoutImageStore(prefetchedImages)
             guard isCurrentWork(generation) else { return }
 
             // The configuration is made after the fonts are prepared so its resolver
@@ -922,6 +935,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             let firstPageStart = SourcePerfTrace.now
             let laidOutFirstPage = try await owner.layoutNextPage()
             SourcePerfTrace.record("browser.firstPage", "spine=\(spineIndex)", since: firstPageStart, thresholdMs: 0)
+            SourcePerfTrace.event("browser.firstPage.ready", "bookID=\(startBookID ?? "unknown") spine=\(spineIndex)")
             guard isCurrentWork(generation) else { return }
             let firstPage: PageFragments
             if let laidOutFirstPage {
@@ -977,7 +991,10 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             if let target = initialPageTarget, target.spineIndex == spineIndex,
                target.translationOffset == nil, onInitialPageAvailable != nil {
                 if target.charOffset > 0, pageIndex(for: target) == nil {
+                    let targetExtensionStart = SourcePerfTrace.now
                     await extendLayout(spineIndex: spineIndex, toSourceOffset: target.charOffset)
+                    SourcePerfTrace.record("browser.initialTarget.extend", "spine=\(spineIndex) charOffset=\(target.charOffset)",
+                                           since: targetExtensionStart, thresholdMs: 0)
                 }
                 guard isCurrentWork(generation) else { return }
                 if pageIndex(for: target) != nil {
@@ -1008,11 +1025,13 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
     /// WHOLE chapter shows its failure page (no chapter cut short part-way).
     private func finishBrowserChapter(_ spineIndex: Int, generation: Int) async {
         guard let owner = browserSessions[spineIndex] else { return }
+        SourcePerfTrace.event("browser.finish.begin", "bookID=\(startBookID ?? "unknown") spine=\(spineIndex)")
         let finishStart = SourcePerfTrace.now
         let pages: [PageFragments]
         do {
             pages = try await owner.finish()
             SourcePerfTrace.record("browser.finish", "spine=\(spineIndex)", since: finishStart, thresholdMs: 0)
+            SourcePerfTrace.event("browser.finish.complete", "bookID=\(startBookID ?? "unknown") spine=\(spineIndex) pages=\(pages.count)")
         } catch is CancellationError {
             return
         } catch HTMLLayoutError.cancelled {
