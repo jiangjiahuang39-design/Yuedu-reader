@@ -2,6 +2,47 @@ import YueduCoreText
 import CoreGraphics
 import UIKit
 import ReadiumShared
+import Foundation
+
+/// Short-lived CSS resource cache shared by linked stylesheet and @import reads in one collection.
+/// It coalesces concurrent reads and retains bytes only until that collection finishes.
+actor EPUBCSSResourceDataCache {
+    struct ReadResult: Sendable {
+        let data: Data
+        let path: String
+    }
+
+    private var cachedData: [String: Data] = [:]
+    private var inFlight: [String: Task<Data, Error>] = [:]
+
+    func read(_ url: URL, using provider: any BookResourceProvider) async throws -> ReadResult {
+        let key = url.absoluteString
+        if let data = cachedData[key] {
+            AppLogger.parse("reader.css.resource href=\(url.path) path=cacheHit bytes=\(data.count)")
+            return ReadResult(data: data, path: "cacheHit")
+        }
+        if let task = inFlight[key] {
+            let data = try await task.value
+            AppLogger.parse("reader.css.resource href=\(url.path) path=inFlightJoin bytes=\(data.count)")
+            return ReadResult(data: data, path: "inFlightJoin")
+        }
+
+        let task = Task {
+            try await provider.response(for: url).data
+        }
+        inFlight[key] = task
+        do {
+            let data = try await task.value
+            cachedData[key] = data
+            inFlight[key] = nil
+            AppLogger.parse("reader.css.resource href=\(url.path) path=archiveRead bytes=\(data.count)")
+            return ReadResult(data: data, path: "archiveRead")
+        } catch {
+            inFlight[key] = nil
+            throw error
+        }
+    }
+}
 
 /// EPUB style resolver: encapsulates CSS @import inlining, @font-face fetching, and font registration logic.
 /// Keeps CoreTextPageEngine focused on layout without directly handling CSS or font downloads.
@@ -75,7 +116,8 @@ final class EPUBStyleResolver {
             cssHref: String,
             chapterHref: String,
             cacheIdentity: String? = nil,
-            resourceProvider: any BookResourceProvider
+            resourceProvider: any BookResourceProvider,
+            resourceDataCache: EPUBCSSResourceDataCache
         ) async -> OffMainStylesheetOutcome {
             let cacheKey = cacheIdentity.map { "authored:\($0)" }
                 ?? (cssHref.isEmpty ? "inline:\(chapterHref)" : cssHref)
@@ -91,7 +133,8 @@ final class EPUBStyleResolver {
                     cssHref: cssHref,
                     chapterHref: chapterHref,
                     cacheIdentity: cacheIdentity,
-                    resourceProvider: resourceProvider
+                    resourceProvider: resourceProvider,
+                    resourceDataCache: resourceDataCache
                 )
             }
             inFlightTasks[cacheKey] = task
@@ -196,7 +239,8 @@ final class EPUBStyleResolver {
         cssHref: String,
         chapterHref: String,
         cacheIdentity: String? = nil,
-        resourceProvider: any BookResourceProvider
+        resourceProvider: any BookResourceProvider,
+        resourceDataCache: EPUBCSSResourceDataCache
     ) async -> OffMainStylesheetOutcome {
         let cacheKey = cacheIdentity.map { "authored:\($0)" }
             ?? (cssHref.isEmpty ? "inline:\(chapterHref)" : cssHref)
@@ -208,6 +252,7 @@ final class EPUBStyleResolver {
             chapterHref: chapterHref,
             visited: [cssHref],
             resourceProvider: resourceProvider,
+            resourceDataCache: resourceDataCache,
             diagnostics: &diagnostics
         )
         let importMs = Int(((ProcessInfo.processInfo.systemUptime - importStarted) * 1000).rounded())
@@ -535,6 +580,7 @@ final class EPUBStyleResolver {
         chapterHref: String,
         visited: Set<String>,
         resourceProvider: any BookResourceProvider,
+        resourceDataCache: EPUBCSSResourceDataCache,
         diagnostics: inout [String]
     ) async -> String {
         guard let regex = try? NSRegularExpression(
@@ -565,17 +611,25 @@ final class EPUBStyleResolver {
             }
 
             let importReadStarted = ProcessInfo.processInfo.systemUptime
-            guard
-                let response = try? await resourceProvider.response(for: resourceProvider.resourceURL(for: resolved)),
-                let imported = String(data: response.data, encoding: .utf8)
-            else {
+            let importedData: Data
+            let imported: String
+            do {
+                let readResult = try await resourceDataCache.read(
+                    resourceProvider.resourceURL(for: resolved), using: resourceProvider
+                )
+                importedData = readResult.data
+                guard let decoded = String(data: importedData, encoding: .utf8) else {
+                    throw CocoaError(.fileReadInapplicableStringEncoding)
+                }
+                imported = decoded
+            } catch {
                 AppLogger.parse("[EPUBStyleResolver] local @import FAILED \(resolved)")
                 diagnostics.append("local @import load failed: \(resolved)")
                 result = (result as NSString).replacingCharacters(in: match.range, with: "")
                 continue
             }
             let importReadMs = Int(((ProcessInfo.processInfo.systemUptime - importReadStarted) * 1000).rounded())
-            AppLogger.parse("reader.css.import href=\(resolved) bytes=\(response.data.count) readDecodeMs=\(importReadMs)")
+            AppLogger.parse("reader.css.import href=\(resolved) bytes=\(importedData.count) readDecodeMs=\(importReadMs)")
 
             let inlined = await inlineLocalImports(
                 from: imported,
@@ -583,6 +637,7 @@ final class EPUBStyleResolver {
                 chapterHref: chapterHref,
                 visited: visited.union([resolved]),
                 resourceProvider: resourceProvider,
+                resourceDataCache: resourceDataCache,
                 diagnostics: &diagnostics
             )
             result = (result as NSString).replacingCharacters(in: match.range, with: inlined)
