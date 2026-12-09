@@ -16,7 +16,6 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     private let imageCache: NSCache<NSString, UIImage>
     private var cssInputCache: [Int: CSSFrontendInput] = [:]
     private var inFlightHTMLTasks: [Int: Task<String, Error>] = [:]
-    private var inFlightCSSInputTasks: [Int: Task<CSSFrontendInput, Never>] = [:]
 
     init(
         session: PublicationSession,
@@ -120,41 +119,24 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     }
 
     func cssFrontendInput(forChapter index: Int, html: String) async -> CSSFrontendInput {
-        if let cached = cssInputCache[index], cached.html == html {
-            AppLogger.parse("reader.chapter.cssInput v=1 spine=\(index) path=adapterCache")
-            return cached
-        }
+        if let cached = cssInputCache[index], cached.html == html { return cached }
         if let shared = EPUBBookService.shared.cachedCSSInput(for: session, spine: index), shared.html == html {
-            AppLogger.parse("reader.chapter.cssInput v=1 spine=\(index) path=sharedCache")
             cssInputCache[index] = shared
             return shared
         }
         guard session.chapters.indices.contains(index) else {
-            AppLogger.parse("reader.chapter.cssInput v=1 spine=\(index) path=invalidSpine")
             return CSSFrontendInput(html: html, stylesheets: [])
         }
-        if let existing = inFlightCSSInputTasks[index] {
-            AppLogger.parse("reader.chapter.cssInput v=1 spine=\(index) path=inFlightJoin")
-            return await existing.value
-        }
-        AppLogger.parse("reader.chapter.cssInput v=1 spine=\(index) path=collect")
-        let collectStart = SourcePerfTrace.now
-        let chapterHref = session.chapters[index].href
-        let provider = resourceAdapter
-        let resolver = styleResolver
-        let task = Task { @MainActor in
-            await EPUBStylesheetIngestion.collect(
-                html: html, chapterHref: chapterHref,
-                resourceProvider: provider, styleResolver: resolver
-            )
-        }
-        inFlightCSSInputTasks[index] = task
-        let input = await task.value
-        inFlightCSSInputTasks.removeValue(forKey: index)
+
+        let input = await EPUBBookService.shared.cssFrontendInput(
+            for: session,
+            spine: index,
+            html: html,
+            chapterHref: session.chapters[index].href,
+            resourceProvider: resourceAdapter,
+            styleResolver: styleResolver
+        )
         cssInputCache[index] = input
-        EPUBBookService.shared.storeCSSInput(input, for: session, spine: index)
-        SourcePerfTrace.record("reader.chapter.cssInput", "spine=\(index) stylesheets=\(input.productionStylesheetTexts.count)",
-                               since: collectStart, thresholdMs: 0)
         return input
     }
 
