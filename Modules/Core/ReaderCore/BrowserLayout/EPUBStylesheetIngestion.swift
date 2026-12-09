@@ -38,6 +38,9 @@ enum EPUBStylesheetIngestion {
         var diagnostics: [CSSFrontendDiagnostic] = []
         var collectedOutcomes: [EPUBStyleResolver.OffMainStylesheetOutcome] = []
         var outcomeByCacheKey: [String: EPUBStyleResolver.OffMainStylesheetOutcome] = [:]
+        // Share publication-resource bytes between linked stylesheets and nested @import
+        // processing for this one collection only. This avoids retaining whole-book resources.
+        let resourceDataCache = EPUBCSSResourceDataCache()
         func processOffMain(
             _ cssText: String,
             cssHref: String,
@@ -53,7 +56,8 @@ enum EPUBStylesheetIngestion {
                 cssHref: cssHref,
                 chapterHref: chapterHref,
                 cacheIdentity: cacheIdentity,
-                resourceProvider: resourceProvider
+                resourceProvider: resourceProvider,
+                resourceDataCache: resourceDataCache
             )
             outcomeByCacheKey[key] = outcome
             collectedOutcomes.append(outcome)
@@ -113,17 +117,19 @@ enum EPUBStylesheetIngestion {
                 if loadFailures[href] != nil { return nil }
                 do {
                     let readStarted = ProcessInfo.processInfo.systemUptime
-                    let response = try await resourceProvider.response(for: resourceProvider.resourceURL(for: href))
+                    let resourceURL = resourceProvider.resourceURL(for: href)
+                    let readResult = try await resourceDataCache.read(resourceURL, using: resourceProvider)
+                    let data = readResult.data
                     let readMs = Int(((ProcessInfo.processInfo.systemUptime - readStarted) * 1000).rounded())
                     let decodeStarted = ProcessInfo.processInfo.systemUptime
-                    guard let raw = String(data: response.data, encoding: .utf8) else {
+                    guard let raw = String(data: data, encoding: .utf8) else {
                         throw CocoaError(.fileReadInapplicableStringEncoding)
                     }
                     let decodeMs = Int(((ProcessInfo.processInfo.systemUptime - decodeStarted) * 1000).rounded())
                     let processStarted = ProcessInfo.processInfo.systemUptime
                     let result = await processOffMain(raw, cssHref: href)
                     let processMs = Int(((ProcessInfo.processInfo.systemUptime - processStarted) * 1000).rounded())
-                    AppLogger.parse("reader.css.linked href=\(href) bytes=\(response.data.count) readMs=\(readMs) decodeMs=\(decodeMs) processMs=\(processMs)")
+                    AppLogger.parse("reader.css.linked href=\(href) bytes=\(data.count) resourcePath=\(readResult.path) readMs=\(readMs) decodeMs=\(decodeMs) processMs=\(processMs)")
                     linkedResults[href] = result
                     return result
                 } catch {
