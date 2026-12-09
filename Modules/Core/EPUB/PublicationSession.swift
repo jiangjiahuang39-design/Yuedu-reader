@@ -1040,7 +1040,7 @@ final class PublicationSession: Sendable {
     private func loadChapterHTML(at index: Int) async throws -> String {
         let descriptor = chapters[index]
         let start = ProcessInfo.processInfo.systemUptime
-        guard let resource = resource(for: descriptor.href) else {
+        guard let (resource, chapterLink) = resourceAndLink(for: descriptor.href) else {
             throw PublicationSessionError.resourceReadFailed(descriptor.href)
         }
 
@@ -1054,7 +1054,7 @@ final class PublicationSession: Sendable {
         }
 
         let linkStart = ProcessInfo.processInfo.systemUptime
-        let declaredEncoding = link(for: descriptor.href)?.mediaType?.encoding
+        let declaredEncoding = chapterLink?.mediaType?.encoding
         let decodeStart = ProcessInfo.processInfo.systemUptime
         defer {
             let end = ProcessInfo.processInfo.systemUptime
@@ -1195,6 +1195,19 @@ final class PublicationSession: Sendable {
                 return self.publication.get(href)
             }
             .first
+    }
+
+    /// Resolves a chapter's Resource and its manifest Link in one candidate pass.
+    /// Keeping the Link alongside the Resource avoids repeating URL normalization
+    /// and publication lookup just to determine the chapter's declared text encoding.
+    private func resourceAndLink(for href: String) -> (resource: Resource, link: Link?)? {
+        for candidate in readiumURLs(for: href) {
+            let link = publication.linkWithHREF(candidate)
+            if let resource = link.flatMap({ publication.get($0) }) ?? publication.get(candidate) {
+                return (resource, link)
+            }
+        }
+        return nil
     }
 
     private func link(for href: String) -> Link? {
