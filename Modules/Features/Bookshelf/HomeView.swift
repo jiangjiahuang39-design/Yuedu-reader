@@ -408,6 +408,7 @@ struct HomeView: View {
             } else if book.resolvedPipelineKind == .epub,
                       !book.isOnline,
                       book.remoteSource == nil {
+                SourcePerfTrace.event("tap", "bookID=\(book.id.uuidString) pipeline=localEPUB")
                 let prewarmStore = store
                 Task { @MainActor in
                     await EPUBBookService.shared.prewarmTargetChapter(for: book, using: prewarmStore)
@@ -432,13 +433,16 @@ struct HomeView: View {
             AppLogger.info("⟐ openBook snapshot resolved hasSnapshot=\(snapshot != nil) drawn=\(tapped?.drawnCover?.kindName ?? "none")")
             Task { @MainActor in
                 AppLogger.info("⟐ openBook begin resolveOpeningDirection bookID=\(book.id)")
+                SourcePerfTrace.event("direction.begin", "bookID=\(book.id.uuidString)")
                 let direction = await resolveOpeningDirection(for: book)
+                SourcePerfTrace.event("direction.complete", "bookID=\(book.id.uuidString) direction=\(direction)")
                 guard pendingReaderOpenToken == requestToken else {
                     AppLogger.info("⟐ openBook DROPPED: token mismatch (newTap=\(String(describing: pendingReaderOpenToken))) stale=\(requestToken)")
                     return
                 }
                 pendingReaderOpenToken = nil
                 AppLogger.info("⟐ openBook direction resolved=\(direction) calling coordinator.open")
+                SourcePerfTrace.event("coordinator.open.request", "bookID=\(book.id.uuidString)")
                 #if compiler(>=6.2)
                 weak let geometryStore = readerGeometryStore
                 weak let transitionBookStore = store
