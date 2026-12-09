@@ -201,6 +201,7 @@ final class EPUBStyleResolver {
         let cacheKey = cacheIdentity.map { "authored:\($0)" }
             ?? (cssHref.isEmpty ? "inline:\(chapterHref)" : cssHref)
         var diagnostics: [String] = []
+        let importStarted = ProcessInfo.processInfo.systemUptime
         let withImports = await inlineLocalImports(
             from: cssText,
             cssHref: cssHref,
@@ -209,12 +210,16 @@ final class EPUBStyleResolver {
             resourceProvider: resourceProvider,
             diagnostics: &diagnostics
         )
+        let importMs = Int(((ProcessInfo.processInfo.systemUptime - importStarted) * 1000).rounded())
+        let transformStarted = ProcessInfo.processInfo.systemUptime
         let transformed = transformStylesheet(
             withImports,
             cssHref: cssHref,
             chapterHref: chapterHref,
             resourceProvider: resourceProvider
         )
+        let transformMs = Int(((ProcessInfo.processInfo.systemUptime - transformStarted) * 1000).rounded())
+        AppLogger.parse("reader.css.transform key=\(cacheKey) inputChars=\(cssText.utf16.count) expandedChars=\(withImports.utf16.count) outputChars=\(transformed.processed.utf16.count) importMs=\(importMs) transformMs=\(transformMs) fontFaces=\(transformed.fontFaces.count)")
         let result = ProcessedStylesheet(text: transformed.processed, diagnostics: diagnostics)
         return OffMainStylesheetOutcome(
             cacheKey: cacheKey,
@@ -559,6 +564,7 @@ final class EPUBStyleResolver {
                 continue
             }
 
+            let importReadStarted = ProcessInfo.processInfo.systemUptime
             guard
                 let response = try? await resourceProvider.response(for: resourceProvider.resourceURL(for: resolved)),
                 let imported = String(data: response.data, encoding: .utf8)
@@ -568,6 +574,8 @@ final class EPUBStyleResolver {
                 result = (result as NSString).replacingCharacters(in: match.range, with: "")
                 continue
             }
+            let importReadMs = Int(((ProcessInfo.processInfo.systemUptime - importReadStarted) * 1000).rounded())
+            AppLogger.parse("reader.css.import href=\(resolved) bytes=\(response.data.count) readDecodeMs=\(importReadMs)")
 
             let inlined = await inlineLocalImports(
                 from: imported,
