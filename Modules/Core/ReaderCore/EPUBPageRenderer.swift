@@ -20,7 +20,7 @@ final class EPUBPageRenderer: ObservableObject {
     }
 
     // Consumed by the paged host, not by a layout completion or an estimated page.
-    private var pendingPageShownTrace: (target: CoreTextReadingPosition, start: TimeInterval, ready: TimeInterval)?
+    private var pendingPageShownTrace: (bookID: String, target: CoreTextReadingPosition, start: TimeInterval, ready: TimeInterval)?
 
     func recordOpeningPageShown(_ page: Int, visible: CoreTextReadingPosition?, engine host: any PageRenderingProvider) {
         guard let trace = pendingPageShownTrace, engine === host,
@@ -28,6 +28,7 @@ final class EPUBPageRenderer: ObservableObject {
               let targetPage = host.pageIndex(for: trace.target), targetPage == page else { return }
         pendingPageShownTrace = nil
         let gap = Int(((SourcePerfTrace.now - trace.ready) * 1000).rounded())
+        SourcePerfTrace.event("targetPageShown", "bookID=\(trace.bookID) spine=\(visible.spineIndex) targetOffset=\(trace.target.charOffset) page=\(page)")
         SourcePerfTrace.record("reader.open.targetPageShown", "signal=visiblePageCallback spine=\(visible.spineIndex) targetOffset=\(trace.target.charOffset) page=\(page) readyToShownMs=\(gap)", since: trace.start, thresholdMs: 0)
         (host as? BrowserLayoutPageEngine)?.openingTargetWasShown()
     }
@@ -562,10 +563,17 @@ final class EPUBPageRenderer: ObservableObject {
         let effectiveSize = renderSize.width > 0 ? renderSize : lastViewportSize
 
         func reuseWarmEngine(_ renderer: EPUBPageRenderer, at size: CGSize, settings: ReaderRenderSettings, scrolling: Bool) -> Bool {
-            guard session.layoutMode != .prePaginated, size.width > 0, size.height > 0,
-                  let warm = EPUBBookService.shared.warmEngine(
-                      bookIdentifier: bookIdentifier, session: session, renderSize: size, settings: settings
-                  ) else { return false }
+            guard session.layoutMode != .prePaginated, size.width > 0, size.height > 0 else {
+                SourcePerfTrace.event("warmEngine.ineligible", "bookID=\(bookIdentifier) size=\(Int(size.width))x\(Int(size.height))")
+                return false
+            }
+            guard let warm = EPUBBookService.shared.warmEngine(
+                bookIdentifier: bookIdentifier, session: session, renderSize: size, settings: settings
+            ) else {
+                SourcePerfTrace.event("warmEngine.miss", "bookID=\(bookIdentifier) size=\(Int(size.width))x\(Int(size.height))")
+                return false
+            }
+            SourcePerfTrace.event("warmEngine.hit", "bookID=\(bookIdentifier)")
             renderer.onlineBuilder = nil
             warm.chapterDocumentStore.translationSource = renderer.translationSource
             warm.chapterDocumentStore.decorationSource = renderer.decorationSource
@@ -585,8 +593,10 @@ final class EPUBPageRenderer: ObservableObject {
             }
             let targetSpine = (0..<session.chapters.count).contains(initialSpineIndex) ? initialSpineIndex : 0
             if warm.browserEngine.chapterPagination(forSpine: targetSpine, charOffset: 0) != nil {
+                SourcePerfTrace.event("warmEngine.targetChapterReady", "bookID=\(bookIdentifier) spine=\(targetSpine)")
                 renderer.isCoreTextReady = true
             } else {
+                SourcePerfTrace.event("warmEngine.targetChapterNeedsPreload", "bookID=\(bookIdentifier) spine=\(targetSpine)")
                 renderer.isCoreTextReady = false
                 Task {
                     _ = await warm.browserEngine.preloadChapter(at: targetSpine)
@@ -674,6 +684,7 @@ final class EPUBPageRenderer: ObservableObject {
             )
             Task {
                 let start = SourcePerfTrace.now
+                SourcePerfTrace.event("renderer.start", "bookID=\(bookIdentifier) spine=\(initialSpineIndex)")
                 guard renderer.engine === browserEngine else { return }
                 if !continuousScrolling {
                     browserEngine.initialPageTarget = CoreTextReadingPosition(
@@ -682,8 +693,9 @@ final class EPUBPageRenderer: ObservableObject {
                     browserEngine.onInitialPageAvailable = { [weak renderer, weak browserEngine] in
                         guard let renderer, let browserEngine, renderer.engine === browserEngine else { return }
                         if let target = browserEngine.initialPageTarget {
-                            renderer.pendingPageShownTrace = (target, start, SourcePerfTrace.now)
+                            renderer.pendingPageShownTrace = (bookIdentifier, target, start, SourcePerfTrace.now)
                         }
+                        SourcePerfTrace.event("targetPageReady", "bookID=\(bookIdentifier) spine=\(initialSpineIndex) targetOffset=\(initialCharOffset)")
                         SourcePerfTrace.record("reader.open.targetPageReady", "spine=\(initialSpineIndex)", since: start, thresholdMs: 0)
                         renderer.isCoreTextReady = true
                     }
@@ -692,6 +704,7 @@ final class EPUBPageRenderer: ObservableObject {
                 browserEngine.onInitialPageAvailable = nil
                 browserEngine.initialPageTarget = nil
                 SourcePerfTrace.record("reader.open.engineStart", "spine=\(initialSpineIndex)", since: start, thresholdMs: 0)
+                SourcePerfTrace.event("renderer.start.complete", "bookID=\(bookIdentifier) spine=\(initialSpineIndex)")
                 guard renderer.engine === browserEngine else { return }
                 EPUBBookService.shared.storeWarmEngine(warmEntry)
                 renderer.isCoreTextReady = true
