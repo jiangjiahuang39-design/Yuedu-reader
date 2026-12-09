@@ -5,11 +5,12 @@ import YueduCoreText
 /// stylesheets straight from the container, without constructing a Readium publication, so that a book's
 /// direction can be decided at tap time through the same stylesheet ingestion the reader lays it out with.
 ///
-/// `@unchecked Sendable`: every stored property is immutable, and the container is only read.
+/// `@unchecked Sendable`: package resources are immutable; the cached resolver is main-actor isolated.
 final class PackageResourcesBookResourceProvider: BookResourceProvider, @unchecked Sendable {
     private static let host = "package"
     private let resources: EPUBPackageResources
     let chapters: [BookResourceChapterDescriptor]
+    @MainActor private var cachedStyleResolver: EPUBStyleResolver?
 
     init(resources: EPUBPackageResources, spineReferences: [EPUBSpineReference]) {
         self.resources = resources
@@ -59,10 +60,19 @@ final class PackageResourcesBookResourceProvider: BookResourceProvider, @uncheck
     @MainActor
     func cssFrontendInput(forChapter index: Int) async throws -> CSSFrontendInput {
         let html = try await chapterHTML(at: index)
-        let styleResolver = EPUBStyleResolver(resourceProvider: self,
-                                              fontRegistrationService: CoreTextFontRegistrationService())
+        let resolver: EPUBStyleResolver
+        if let cachedStyleResolver {
+            resolver = cachedStyleResolver
+        } else {
+            let created = EPUBStyleResolver(
+                resourceProvider: self,
+                fontRegistrationService: CoreTextFontRegistrationService()
+            )
+            cachedStyleResolver = created
+            resolver = created
+        }
         return await EPUBStylesheetIngestion.collect(html: html, chapterHref: chapters[index].href,
-                                                     resourceProvider: self, styleResolver: styleResolver)
+                                                     resourceProvider: self, styleResolver: resolver)
     }
 
     private func href(at index: Int) throws -> String {
