@@ -282,6 +282,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
             return
         }
         AppLogger.info("⟐ coordinator.beginPendingPush startPush accepted")
+        SourcePerfTrace.event("push.accepted", "bookID=\(readerBookID?.uuidString ?? "unknown")")
         openingTransitionStart = ProcessInfo.processInfo.systemUptime
         isOpeningTransitionActive = true
         beginOpeningStallSampling()
@@ -315,6 +316,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// first caller wins and the ceiling is stood down.
     func signalReaderContentReady() {
         guard !isReaderContentReady else { return }
+        SourcePerfTrace.event("contentGate.ready", "bookID=\(readerBookID?.uuidString ?? "unknown")")
         isReaderContentReady = true
         readerContentReadyCeilingTask?.cancel()
         readerContentReadyCeilingTask = nil
@@ -341,6 +343,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
             try? await Task.sleep(for: Self.readerContentReadyCeiling)
             guard !Task.isCancelled, let self, !self.isReaderContentReady else { return }
             AppLogger.info("⟐ reader-nav content-ready ceiling fired; starting animation on the loading chrome")
+            SourcePerfTrace.event("contentGate.ceiling", "bookID=\(self.readerBookID?.uuidString ?? "unknown")")
             self.openingStartedWithoutContent = true
             self.openingAnimationStartedAt = ProcessInfo.processInfo.systemUptime
             self.signalReaderContentReady()
