@@ -862,38 +862,20 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             let html = try await resource.chapterHTML(at: spineIndex, source: "reader.browserLayout")
             SourcePerfTrace.record("browser.input.html", "spine=\(spineIndex) bytes=\(html.utf8.count)", since: stageStart, thresholdMs: 0)
             guard isCurrentWork(generation) else { return }
-            // DOM image references depend only on the chapter HTML, not on the
-            // stylesheet cascade or registered fonts. Start their read/decode now
-            // so that the EPUB resource I/O can overlap CSS ingestion and font
-            // preparation. We still await the complete image set before building
-            // the box tree: intrinsic image dimensions must remain available to
-            // layout exactly as before.
-            let imagePrefetchStart = SourcePerfTrace.now
-            SourcePerfTrace.event("browser.image.prefetch.begin", "spine=\(spineIndex)")
-            // Keep the task on MainActor: the resource provider is actor-isolated
-            // and intentionally does not claim Sendable. The unstructured task can
-            // suspend during resource I/O while CSS/font work proceeds on MainActor.
-            let prefetchedImagesTask = Task { @MainActor in
-                await resource.prefetchImages(
-                    forChapter: spineIndex, html: html, renderWidth: contentWidth
-                )
-            }
-
             stageStart = SourcePerfTrace.now
             let input = await styleInput(forChapter: spineIndex, html: html)
             SourcePerfTrace.record("browser.input.css", "spine=\(spineIndex) stylesheets=\(input.productionStylesheetTexts.count)", since: stageStart, thresholdMs: 0)
-            guard isCurrentWork(generation) else {
-                prefetchedImagesTask.cancel()
-                return
-            }
+            guard isCurrentWork(generation) else { return }
+            SourcePerfTrace.event("browser.font.prepare.begin", "spine=\(spineIndex)")
             await prepareBrowserFonts(at: spineIndex)
-            guard isCurrentWork(generation) else {
-                prefetchedImagesTask.cancel()
-                return
-            }
-
-            let prefetchedImages = await prefetchedImagesTask.value
-            SourcePerfTrace.record("browser.image.prefetch", "spine=\(spineIndex) count=\(prefetchedImages.count)", since: imagePrefetchStart, thresholdMs: 0)
+            SourcePerfTrace.event("browser.font.prepare.end", "spine=\(spineIndex)")
+            guard isCurrentWork(generation) else { return }
+            stageStart = SourcePerfTrace.now
+            SourcePerfTrace.event("browser.image.prefetch.begin", "spine=\(spineIndex)")
+            let prefetchedImages = await resource.prefetchImages(
+                forChapter: spineIndex, html: html, renderWidth: contentWidth
+            )
+            SourcePerfTrace.record("browser.image.prefetch", "spine=\(spineIndex) count=\(prefetchedImages.count)", since: stageStart, thresholdMs: 0)
             SourcePerfTrace.event("browser.image.prefetch.end", "spine=\(spineIndex) count=\(prefetchedImages.count)")
             let store = BrowserLayoutImageStore(prefetchedImages)
             guard isCurrentWork(generation) else { return }
@@ -935,8 +917,10 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             // seconds sent exactly the largest chapters, on exactly the slowest devices,
             // to an engine that builds them more slowly still.
             let prepareStart = SourcePerfTrace.now
+            SourcePerfTrace.event("browser.layout.prepare.begin", "spine=\(spineIndex)")
             let facts = try await owner.prepare()
             SourcePerfTrace.record("browser.prepare", "spine=\(spineIndex)", since: prepareStart, thresholdMs: 0)
+            SourcePerfTrace.event("browser.layout.prepare.end", "spine=\(spineIndex)")
             guard isCurrentWork(generation) else { return }
             if let backgroundSource = facts.backgroundImageSource, store.image(for: backgroundSource) == nil {
                 store.set(
@@ -955,8 +939,10 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             // FIRST PAGE: publish immediately — the rest of the chapter is NOT
             // laid out yet.
             let firstPageStart = SourcePerfTrace.now
+            SourcePerfTrace.event("browser.firstPage.layout.begin", "spine=\(spineIndex)")
             let laidOutFirstPage = try await owner.layoutNextPage()
             SourcePerfTrace.record("browser.firstPage", "spine=\(spineIndex)", since: firstPageStart, thresholdMs: 0)
+            SourcePerfTrace.event("browser.firstPage.layout.end", "spine=\(spineIndex)")
             SourcePerfTrace.event("browser.firstPage.ready", "bookID=\(startBookID ?? "unknown") spine=\(spineIndex)")
             guard isCurrentWork(generation) else { return }
             let firstPage: PageFragments
