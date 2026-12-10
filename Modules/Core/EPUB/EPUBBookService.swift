@@ -56,7 +56,6 @@ final class EPUBBookService: @unchecked Sendable {
     @MainActor private var cachedStyleResolvers: [ObjectIdentifier: EPUBStyleResolver] = [:]
     @MainActor private var cachedImageCaches: [ObjectIdentifier: NSCache<NSString, UIImage>] = [:]
     @MainActor private var cachedCSSInputs: [ObjectIdentifier: (entries: [Int: CSSFrontendInput], order: [Int])] = [:]
-    @MainActor private var inFlightCSSInputs: [ObjectIdentifier: [Int: Task<CSSFrontendInput, Never>]] = [:]
     @MainActor private var warmEngines: [WarmEngineEntry] = []
 
     private let maxCachedSessions = 6
@@ -135,7 +134,17 @@ final class EPUBBookService: @unchecked Sendable {
     }
 
     /// Shares one CSS ingestion operation between shelf prewarming and browser admission.
-    /// The completed result remains in the existing bounded per-session CSS cache.
+    /// The HTML/token pair prevents an older request from clearing a newer in-flight entry.
+    @MainActor
+    private struct CSSInputTaskEntry {
+        let html: String
+        let token: UUID
+        let task: Task<CSSFrontendInput, Never>
+    }
+
+    @MainActor
+    private var inFlightCSSInputs: [ObjectIdentifier: [Int: CSSInputTaskEntry]] = [:]
+
     @MainActor
     func cssFrontendInput(
         for session: PublicationSession,
@@ -145,21 +154,25 @@ final class EPUBBookService: @unchecked Sendable {
         resourceProvider: any BookResourceProvider,
         styleResolver: EPUBStyleResolver
     ) async -> CSSFrontendInput {
-        let id = ObjectIdentifier(session)
+        let sessionID = ObjectIdentifier(session)
+
         if let cached = cachedCSSInput(for: session, spine: spine), cached.html == html {
-            AppLogger.parse("reader.css.sharedCacheHit spine=\(spine)")
+            AppLogger.parse("reader.css.sharedCacheHit spine=\\(spine)")
             return cached
         }
-        if let task = inFlightCSSInputs[id]?[spine] {
-            AppLogger.parse("reader.css.sharedJoin spine=\(spine)")
-            let input = await task.value
-            if input.html == html {
-                storeCSSInput(input, for: session, spine: spine)
-                return input
+
+        if let existing = inFlightCSSInputs[sessionID]?[spine], existing.html == html {
+            AppLogger.parse("reader.css.sharedJoin spine=\\(spine)")
+            let input = await existing.task.value
+            storeCSSInput(input, for: session, spine: spine)
+            if inFlightCSSInputs[sessionID]?[spine]?.token == existing.token {
+                inFlightCSSInputs[sessionID]?.removeValue(forKey: spine)
             }
+            return input
         }
 
-        AppLogger.parse("reader.css.sharedCollect spine=\(spine)")
+        let token = UUID()
+        AppLogger.parse("reader.css.sharedCollect spine=\\(spine)")
         let task = Task { @MainActor in
             await EPUBStylesheetIngestion.collect(
                 html: html,
@@ -168,12 +181,19 @@ final class EPUBBookService: @unchecked Sendable {
                 styleResolver: styleResolver
             )
         }
-        inFlightCSSInputs[id, default: [:]][spine] = task
+        inFlightCSSInputs[sessionID, default: [:]][spine] = CSSInputTaskEntry(
+            html: html,
+            token: token,
+            task: task
+        )
+
         let input = await task.value
         storeCSSInput(input, for: session, spine: spine)
-        inFlightCSSInputs[id]?.removeValue(forKey: spine)
-        if inFlightCSSInputs[id]?.isEmpty == true {
-            inFlightCSSInputs.removeValue(forKey: id)
+        if inFlightCSSInputs[sessionID]?[spine]?.token == token {
+            inFlightCSSInputs[sessionID]?.removeValue(forKey: spine)
+            if inFlightCSSInputs[sessionID]?.isEmpty == true {
+                inFlightCSSInputs.removeValue(forKey: sessionID)
+            }
         }
         return input
     }
