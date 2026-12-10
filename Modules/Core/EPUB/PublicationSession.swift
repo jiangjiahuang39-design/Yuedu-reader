@@ -1097,14 +1097,13 @@ final class PublicationSession: Sendable {
         let isImageResource = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
             .contains(URL(fileURLWithPath: href).pathExtension.lowercased())
         let responseStart = SourcePerfTrace.now
-        let responseMainAtStart = Thread.isMainThread
         guard let resource = resource(for: href) else {
             throw PublicationSessionError.resourceNotFound(href)
         }
         if isImageResource {
             SourcePerfTrace.record(
                 "reader.image.response.lookup",
-                "href=\(URL(fileURLWithPath: href).lastPathComponent) main=\(responseMainAtStart)",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent)",
                 since: responseStart,
                 thresholdMs: 0
             )
@@ -1115,7 +1114,7 @@ final class PublicationSession: Sendable {
         if isImageResource {
             SourcePerfTrace.record(
                 "reader.image.response.properties",
-                "href=\(URL(fileURLWithPath: href).lastPathComponent) mainAfter=\(Thread.isMainThread)",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent)",
                 since: propertiesStart,
                 thresholdMs: 0
             )
@@ -1130,7 +1129,7 @@ final class PublicationSession: Sendable {
             if isImageResource {
                 SourcePerfTrace.record(
                     "reader.image.response.resourceRead",
-                    "href=\(URL(fileURLWithPath: href).lastPathComponent) bytes=\(value.count) mainAfter=\(Thread.isMainThread)",
+                    "href=\(URL(fileURLWithPath: href).lastPathComponent) bytes=\(value.count)",
                     since: archiveReadStart,
                     thresholdMs: 0
                 )
@@ -1142,7 +1141,7 @@ final class PublicationSession: Sendable {
                 if isImageResource {
                     SourcePerfTrace.record(
                         "reader.image.response.rawArchiveRead",
-                        "href=\(URL(fileURLWithPath: href).lastPathComponent) bytes=\(rawData.count) mainAfter=\(Thread.isMainThread)",
+                        "href=\(URL(fileURLWithPath: href).lastPathComponent) bytes=\(rawData.count)",
                         since: rawReadStart,
                         thresholdMs: 0
                     )
@@ -1159,7 +1158,7 @@ final class PublicationSession: Sendable {
             if isImageResource {
                 SourcePerfTrace.record(
                     "reader.image.response.transform",
-                    "href=\(URL(fileURLWithPath: href).lastPathComponent) bytes=\(data.count) main=\(Thread.isMainThread)",
+                    "href=\(URL(fileURLWithPath: href).lastPathComponent) bytes=\(data.count)",
                     since: transformStart,
                     thresholdMs: 0
                 )
@@ -1168,7 +1167,7 @@ final class PublicationSession: Sendable {
             if isImageResource {
                 SourcePerfTrace.record(
                     "reader.image.response.resourceReadFailed",
-                    "href=\(URL(fileURLWithPath: href).lastPathComponent) mainAfter=\(Thread.isMainThread)",
+                    "href=\(URL(fileURLWithPath: href).lastPathComponent)",
                     since: archiveReadStart,
                     thresholdMs: 0
                 )
