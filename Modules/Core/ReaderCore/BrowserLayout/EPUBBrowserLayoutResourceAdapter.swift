@@ -142,8 +142,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
             html: html,
             chapterHref: session.chapters[index].href,
             resourceProvider: resourceAdapter,
-            styleResolver: styleResolver,
-            source: source
+            styleResolver: styleResolver
         )
         cssInputCache[index] = input
         return input
