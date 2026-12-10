@@ -134,8 +134,8 @@ final class EPUBBookService: @unchecked Sendable {
         cachedCSSInputs[id] = bucket
     }
 
-    /// Shares one CSS ingestion per publication session + spine. A spine's
-    /// chapter HTML is immutable for the lifetime of its PublicationSession.
+    /// Shares one CSS ingestion operation between shelf prewarming and browser admission.
+    /// The completed result remains in the existing bounded per-session CSS cache.
     @MainActor
     func cssFrontendInput(
         for session: PublicationSession,
@@ -143,43 +143,37 @@ final class EPUBBookService: @unchecked Sendable {
         html: String,
         chapterHref: String,
         resourceProvider: any BookResourceProvider,
-        styleResolver: EPUBStyleResolver,
-        source: String
+        styleResolver: EPUBStyleResolver
     ) async -> CSSFrontendInput {
         let id = ObjectIdentifier(session)
         if let cached = cachedCSSInput(for: session, spine: spine), cached.html == html {
-            AppLogger.parse("reader.css.sharedCacheHit source=\(source) spine=\(spine)")
+            AppLogger.parse("reader.css.sharedCacheHit spine=\(spine)")
             return cached
         }
-
-        var tasks = inFlightCSSInputs[id] ?? [:]
-        let task: Task<CSSFrontendInput, Never>
-        if let existing = tasks[spine] {
-            AppLogger.parse("reader.css.sharedJoin source=\(source) spine=\(spine)")
-            task = existing
-        } else {
-            AppLogger.parse("reader.css.sharedCollect source=\(source) spine=\(spine)")
-            let created = Task { @MainActor in
-                await EPUBStylesheetIngestion.collect(
-                    html: html,
-                    chapterHref: chapterHref,
-                    resourceProvider: resourceProvider,
-                    styleResolver: styleResolver
-                )
+        if let task = inFlightCSSInputs[id]?[spine] {
+            AppLogger.parse("reader.css.sharedJoin spine=\(spine)")
+            let input = await task.value
+            if input.html == html {
+                storeCSSInput(input, for: session, spine: spine)
+                return input
             }
-            tasks[spine] = created
-            inFlightCSSInputs[id] = tasks
-            task = created
         }
 
+        AppLogger.parse("reader.css.sharedCollect spine=\(spine)")
+        let task = Task { @MainActor in
+            await EPUBStylesheetIngestion.collect(
+                html: html,
+                chapterHref: chapterHref,
+                resourceProvider: resourceProvider,
+                styleResolver: styleResolver
+            )
+        }
+        inFlightCSSInputs[id, default: [:]][spine] = task
         let input = await task.value
         storeCSSInput(input, for: session, spine: spine)
-        var remaining = inFlightCSSInputs[id] ?? [:]
-        remaining.removeValue(forKey: spine)
-        if remaining.isEmpty {
+        inFlightCSSInputs[id]?.removeValue(forKey: spine)
+        if inFlightCSSInputs[id]?.isEmpty == true {
             inFlightCSSInputs.removeValue(forKey: id)
-        } else {
-            inFlightCSSInputs[id] = remaining
         }
         return input
     }
@@ -226,7 +220,6 @@ final class EPUBBookService: @unchecked Sendable {
                 guard let self else { return }
                 self.warmEngines.removeAll()
                 self.cachedCSSInputs.removeAll()
-                self.inFlightCSSInputs.removeAll()
                 self.cachedImageCaches.removeAll()
             }
         }
@@ -313,7 +306,7 @@ final class EPUBBookService: @unchecked Sendable {
         }
         AppLogger.info("⟐ reader.prewarm.htmlDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - htmlStartedAt) * 1000)) htmlBytes=\(html.utf8.count) bookID=\(book.id)")
         let cssStartedAt = CACurrentMediaTime()
-        _ = await adapter.cssFrontendInput(forChapter: spine, html: html, source: "shelf.prewarmTargetChapter")
+        _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
         AppLogger.info("⟐ reader.prewarm.cssDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - cssStartedAt) * 1000)) totalElapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
         AppLogger.info("⟐ reader.prewarm.end path=completed spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
     }
@@ -350,7 +343,6 @@ final class EPUBBookService: @unchecked Sendable {
                 cachedTOCChapters.removeValue(forKey: id)
                 cachedImageCaches.removeValue(forKey: id)
                 cachedCSSInputs.removeValue(forKey: id)
-                inFlightCSSInputs.removeValue(forKey: id)
                 if let resolver = cachedStyleResolvers.removeValue(forKey: id) {
                     resolver.cleanupFontFiles()
                 }
