@@ -16,6 +16,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     private let imageCache: NSCache<NSString, UIImage>
     private var cssInputCache: [Int: CSSFrontendInput] = [:]
     private var inFlightHTMLTasks: [Int: Task<String, Error>] = [:]
+    private var inFlightCSSInputTasks: [Int: Task<CSSFrontendInput, Never>] = [:]
 
     init(
         session: PublicationSession,
@@ -128,15 +129,23 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
             return CSSFrontendInput(html: html, stylesheets: [])
         }
 
-        let input = await EPUBBookService.shared.cssFrontendInput(
-            for: session,
-            spine: index,
-            html: html,
-            chapterHref: session.chapters[index].href,
-            resourceProvider: resourceAdapter,
-            styleResolver: styleResolver
-        )
+        if let existing = inFlightCSSInputTasks[index] {
+            return await existing.value
+        }
+        let chapterHref = session.chapters[index].href
+        let provider = resourceAdapter
+        let resolver = styleResolver
+        let task = Task { @MainActor in
+            await EPUBStylesheetIngestion.collect(
+                html: html, chapterHref: chapterHref,
+                resourceProvider: provider, styleResolver: resolver
+            )
+        }
+        inFlightCSSInputTasks[index] = task
+        let input = await task.value
+        inFlightCSSInputTasks.removeValue(forKey: index)
         cssInputCache[index] = input
+        EPUBBookService.shared.storeCSSInput(input, for: session, spine: index)
         return input
     }
 
