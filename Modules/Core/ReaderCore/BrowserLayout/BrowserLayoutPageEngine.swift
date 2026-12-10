@@ -870,18 +870,29 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             // layout exactly as before.
             let imagePrefetchStart = SourcePerfTrace.now
             SourcePerfTrace.event("browser.image.prefetch.begin", "spine=\(spineIndex)")
-            async let prefetchedImagesTask = resource.prefetchImages(
-                forChapter: spineIndex, html: html, renderWidth: contentWidth
-            )
+            // Keep the task on MainActor: the resource provider is actor-isolated
+            // and intentionally does not claim Sendable. The unstructured task can
+            // suspend during resource I/O while CSS/font work proceeds on MainActor.
+            let prefetchedImagesTask = Task { @MainActor in
+                await resource.prefetchImages(
+                    forChapter: spineIndex, html: html, renderWidth: contentWidth
+                )
+            }
 
             stageStart = SourcePerfTrace.now
             let input = await styleInput(forChapter: spineIndex, html: html)
             SourcePerfTrace.record("browser.input.css", "spine=\(spineIndex) stylesheets=\(input.productionStylesheetTexts.count)", since: stageStart, thresholdMs: 0)
-            guard isCurrentWork(generation) else { return }
+            guard isCurrentWork(generation) else {
+                prefetchedImagesTask.cancel()
+                return
+            }
             await prepareBrowserFonts(at: spineIndex)
-            guard isCurrentWork(generation) else { return }
+            guard isCurrentWork(generation) else {
+                prefetchedImagesTask.cancel()
+                return
+            }
 
-            let prefetchedImages = await prefetchedImagesTask
+            let prefetchedImages = await prefetchedImagesTask.value
             SourcePerfTrace.record("browser.image.prefetch", "spine=\(spineIndex) count=\(prefetchedImages.count)", since: imagePrefetchStart, thresholdMs: 0)
             SourcePerfTrace.event("browser.image.prefetch.end", "spine=\(spineIndex) count=\(prefetchedImages.count)")
             let store = BrowserLayoutImageStore(prefetchedImages)
