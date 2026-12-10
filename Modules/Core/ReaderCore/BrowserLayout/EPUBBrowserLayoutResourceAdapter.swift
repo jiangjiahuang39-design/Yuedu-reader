@@ -118,13 +118,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         cssInputCache[index] ?? EPUBBookService.shared.cachedCSSInput(for: session, spine: index)
     }
 
-    // Exact protocol witness. Keep the source-labelled overload below for
-    // diagnostics from internal EPUB admission paths.
-    func cssFrontendInput(forChapter index: Int, html: String) async -> CSSFrontendInput {
-        await cssFrontendInput(forChapter: index, html: html, source: "browser.layout")
-    }
-
-    func cssFrontendInput(forChapter index: Int, html: String, source: String) async -> CSSFrontendInput {
+    func cssFrontendInput(forChapter index: Int, html: String, source: String = "browser.layout") async -> CSSFrontendInput {
         if let cached = cssInputCache[index], cached.html == html {
             AppLogger.parse("reader.css.localCacheHit source=\(source) spine=\(index)")
             return cached
@@ -144,7 +138,8 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
             html: html,
             chapterHref: session.chapters[index].href,
             resourceProvider: resourceAdapter,
-            styleResolver: styleResolver
+            styleResolver: styleResolver,
+            source: source
         )
         cssInputCache[index] = input
         return input
@@ -154,12 +149,25 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
 
     func prefetchImages(forChapter index: Int, html: String, renderWidth: CGFloat) async -> [String: UIImage] {
         guard session.chapters.indices.contains(index) else { return [:] }
+        let extractionStart = SourcePerfTrace.now
         let sources: Set<String>
         do {
             sources = try HTMLResourceReferences.imageSources(in: html)
+            SourcePerfTrace.record(
+                "browser.image.extract",
+                "spine=\(index) count=\(sources.count) htmlBytes=\(html.utf8.count)",
+                since: extractionStart,
+                thresholdMs: 0
+            )
         } catch {
             // The chapter's own layout parses the same HTML and reports its failure; this
             // only means no picture is fetched ahead of it.
+            SourcePerfTrace.record(
+                "browser.image.extract",
+                "spine=\(index) failed=\(error)",
+                since: extractionStart,
+                thresholdMs: 0
+            )
             AppLogger.parse("Browser image prefetch could not read the chapter's pictures",
                             context: ["spine": "\(index)", "error": "\(error)"])
             return [:]
@@ -172,7 +180,15 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         // apart. The engine now asks the COMPUTED style tree for that source
         // and fetches it through `loadImage`, so the two cannot disagree.
         for src in sources {
-            images[src] = await loadImage(forChapter: index, source: src, renderWidth: renderWidth)
+            let itemStart = SourcePerfTrace.now
+            let image = await loadImage(forChapter: index, source: src, renderWidth: renderWidth)
+            SourcePerfTrace.record(
+                "browser.image.item",
+                "spine=\(index) result=\(image == nil ? "miss" : "ok") source=\(src.hasPrefix("data:") ? "data" : (URL(string: src)?.scheme ?? "relative"))",
+                since: itemStart,
+                thresholdMs: 0
+            )
+            images[src] = image
         }
         return images.compactMapValues { $0 }
     }
@@ -187,7 +203,14 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         // WebView rasterizer. Reused rather than re-implemented so the reader
         // keeps ONE remote/inline image path.
         if OnlineImageLoader.canLoad(src) {
+            let onlineStart = SourcePerfTrace.now
             let image = await OnlineImageLoader.load(src: src, renderWidth: renderWidth)
+            SourcePerfTrace.record(
+                "browser.image.online",
+                "spine=\(index) result=\(image == nil ? "miss" : "ok")",
+                since: onlineStart,
+                thresholdMs: 0
+            )
             if image == nil {
                 AppLogger.render("[BrowserLayout] loadImage: online loader returned nil spine=\(index) prefix=\(src.prefix(60))")
             }
@@ -199,14 +222,35 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         }
         let cacheKey = url.absoluteString as NSString
         if let cached = imageCache.object(forKey: cacheKey) {
+            AppLogger.parse("browser.image.cacheHit spine=\(index) url=\(url.lastPathComponent)")
             return cached
         }
         do {
+            let readStart = SourcePerfTrace.now
             let response = try await resourceAdapter.response(for: url)
+            SourcePerfTrace.record(
+                "browser.image.resourceRead",
+                "spine=\(index) bytes=\(response.data.count) url=\(url.lastPathComponent)",
+                since: readStart,
+                thresholdMs: 0
+            )
+            let decodeStart = SourcePerfTrace.now
             guard let image = UIImage(data: response.data) else {
+                SourcePerfTrace.record(
+                    "browser.image.decode",
+                    "spine=\(index) result=miss bytes=\(response.data.count) url=\(url.lastPathComponent)",
+                    since: decodeStart,
+                    thresholdMs: 0
+                )
                 AppLogger.render("[BrowserLayout] loadImage: undecodable image spine=\(index) bytes=\(response.data.count) url=\(url.lastPathComponent)")
                 return nil
             }
+            SourcePerfTrace.record(
+                "browser.image.decode",
+                "spine=\(index) result=ok bytes=\(response.data.count) pixels=\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))",
+                since: decodeStart,
+                thresholdMs: 0
+            )
             let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
             imageCache.setObject(image, forKey: cacheKey, cost: max(1, cost))
             return image
