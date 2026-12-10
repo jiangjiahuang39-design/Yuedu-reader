@@ -56,16 +56,7 @@ final class EPUBBookService: @unchecked Sendable {
     @MainActor private var cachedStyleResolvers: [ObjectIdentifier: EPUBStyleResolver] = [:]
     @MainActor private var cachedImageCaches: [ObjectIdentifier: NSCache<NSString, UIImage>] = [:]
     @MainActor private var cachedCSSInputs: [ObjectIdentifier: (entries: [Int: CSSFrontendInput], order: [Int])] = [:]
-    @MainActor private struct CSSInputTaskKey: Hashable {
-        let sessionID: ObjectIdentifier
-        let spine: Int
-    }
-    @MainActor private struct CSSInputTaskEntry {
-        let id: UUID
-        let html: String
-        let task: Task<CSSFrontendInput, Never>
-    }
-    @MainActor private var inFlightCSSInputTasks: [CSSInputTaskKey: CSSInputTaskEntry] = [:]
+    @MainActor private var inFlightCSSInputs: [ObjectIdentifier: [Int: Task<CSSFrontendInput, Never>]] = [:]
     @MainActor private var warmEngines: [WarmEngineEntry] = []
 
     private let maxCachedSessions = 6
@@ -143,9 +134,8 @@ final class EPUBBookService: @unchecked Sendable {
         cachedCSSInputs[id] = bucket
     }
 
-    /// One CSS ingestion task per publication session + spine. Shelf prewarm and
-    /// the active browser adapter therefore join the same work instead of
-    /// independently reading and transforming the same stylesheets.
+    /// Shares one CSS ingestion per publication session + spine. A spine's
+    /// chapter HTML is immutable for the lifetime of its PublicationSession.
     @MainActor
     func cssFrontendInput(
         for session: PublicationSession,
@@ -153,38 +143,43 @@ final class EPUBBookService: @unchecked Sendable {
         html: String,
         chapterHref: String,
         resourceProvider: any BookResourceProvider,
-        styleResolver: EPUBStyleResolver
+        styleResolver: EPUBStyleResolver,
+        source: String
     ) async -> CSSFrontendInput {
+        let id = ObjectIdentifier(session)
         if let cached = cachedCSSInput(for: session, spine: spine), cached.html == html {
-            AppLogger.parse("reader.css.shared path=cacheHit spine=\(spine) chapter=\(chapterHref)")
+            AppLogger.parse("reader.css.sharedCacheHit source=\(source) spine=\(spine)")
             return cached
         }
 
-        let key = CSSInputTaskKey(sessionID: ObjectIdentifier(session), spine: spine)
-        if let existing = inFlightCSSInputTasks[key], existing.html == html {
-            AppLogger.parse("reader.css.shared path=sharedJoin spine=\(spine) chapter=\(chapterHref)")
-            let input = await existing.task.value
-            if input.html == html {
-                storeCSSInput(input, for: session, spine: spine)
-                return input
+        var tasks = inFlightCSSInputs[id] ?? [:]
+        let task: Task<CSSFrontendInput, Never>
+        if let existing = tasks[spine] {
+            AppLogger.parse("reader.css.sharedJoin source=\(source) spine=\(spine)")
+            task = existing
+        } else {
+            AppLogger.parse("reader.css.sharedCollect source=\(source) spine=\(spine)")
+            let created = Task { @MainActor in
+                await EPUBStylesheetIngestion.collect(
+                    html: html,
+                    chapterHref: chapterHref,
+                    resourceProvider: resourceProvider,
+                    styleResolver: styleResolver
+                )
             }
+            tasks[spine] = created
+            inFlightCSSInputs[id] = tasks
+            task = created
         }
 
-        AppLogger.parse("reader.css.shared path=sharedCollect spine=\(spine) chapter=\(chapterHref)")
-        let taskID = UUID()
-        let task = Task { @MainActor in
-            await EPUBStylesheetIngestion.collect(
-                html: html,
-                chapterHref: chapterHref,
-                resourceProvider: resourceProvider,
-                styleResolver: styleResolver
-            )
-        }
-        inFlightCSSInputTasks[key] = CSSInputTaskEntry(id: taskID, html: html, task: task)
         let input = await task.value
-        if inFlightCSSInputTasks[key]?.id == taskID {
-            inFlightCSSInputTasks.removeValue(forKey: key)
-            storeCSSInput(input, for: session, spine: spine)
+        storeCSSInput(input, for: session, spine: spine)
+        var remaining = inFlightCSSInputs[id] ?? [:]
+        remaining.removeValue(forKey: spine)
+        if remaining.isEmpty {
+            inFlightCSSInputs.removeValue(forKey: id)
+        } else {
+            inFlightCSSInputs[id] = remaining
         }
         return input
     }
@@ -231,7 +226,7 @@ final class EPUBBookService: @unchecked Sendable {
                 guard let self else { return }
                 self.warmEngines.removeAll()
                 self.cachedCSSInputs.removeAll()
-                self.inFlightCSSInputTasks.removeAll()
+                self.inFlightCSSInputs.removeAll()
                 self.cachedImageCaches.removeAll()
             }
         }
@@ -318,7 +313,7 @@ final class EPUBBookService: @unchecked Sendable {
         }
         AppLogger.info("⟐ reader.prewarm.htmlDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - htmlStartedAt) * 1000)) htmlBytes=\(html.utf8.count) bookID=\(book.id)")
         let cssStartedAt = CACurrentMediaTime()
-        _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
+        _ = await adapter.cssFrontendInput(forChapter: spine, html: html, source: "shelf.prewarmTargetChapter")
         AppLogger.info("⟐ reader.prewarm.cssDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - cssStartedAt) * 1000)) totalElapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
         AppLogger.info("⟐ reader.prewarm.end path=completed spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
     }
@@ -355,7 +350,7 @@ final class EPUBBookService: @unchecked Sendable {
                 cachedTOCChapters.removeValue(forKey: id)
                 cachedImageCaches.removeValue(forKey: id)
                 cachedCSSInputs.removeValue(forKey: id)
-                inFlightCSSInputTasks = inFlightCSSInputTasks.filter { $0.key.sessionID != id }
+                inFlightCSSInputs.removeValue(forKey: id)
                 if let resolver = cachedStyleResolvers.removeValue(forKey: id) {
                     resolver.cleanupFontFiles()
                 }
