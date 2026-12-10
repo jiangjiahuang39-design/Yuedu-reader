@@ -313,21 +313,47 @@ final class EPUBBookService: @unchecked Sendable {
         }
         let savedSpine = JSONFileReadingPositionStore().loadSync(for: book.id.uuidString)?.spineIndex ?? 0
         let spine = min(max(0, savedSpine), session.chapters.count - 1)
-        guard cachedCSSInput(for: session, spine: spine) == nil else {
-            AppLogger.parse("reader.chapter.htmlRequest v=1 source=shelf.prewarmTargetChapter spine=\(spine) path=sharedCSSCacheHit")
-            AppLogger.info("⟐ reader.prewarm.end path=cssCacheHit spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
-            return
-        }
+        let cachedInput = cachedCSSInput(for: session, spine: spine)
         let adapter = EPUBBrowserLayoutResourceAdapter(session: session)
-        let htmlStartedAt = CACurrentMediaTime()
-        guard let html = try? await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter") else {
-            AppLogger.info("⟐ reader.prewarm.end path=htmlFailed spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
-            return
+        let html: String
+        let shouldCollectCSS: Bool
+        if let cachedInput {
+            shouldCollectCSS = false
+            // A shared CSS hit still carries the chapter HTML. Reuse it so image
+            // prewarming is not skipped merely because stylesheet work is cached.
+            AppLogger.parse("reader.chapter.htmlRequest v=1 source=shelf.prewarmTargetChapter spine=\(spine) path=sharedCSSCacheHit")
+            html = cachedInput.html
+        } else {
+            shouldCollectCSS = true
+            let htmlStartedAt = CACurrentMediaTime()
+            guard let loadedHTML = try? await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter") else {
+                AppLogger.info("⟐ reader.prewarm.end path=htmlFailed spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+                return
+            }
+            html = loadedHTML
+            AppLogger.info("⟐ reader.prewarm.htmlDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - htmlStartedAt) * 1000)) htmlBytes=\(html.utf8.count) bookID=\(book.id)")
         }
-        AppLogger.info("⟐ reader.prewarm.htmlDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - htmlStartedAt) * 1000)) htmlBytes=\(html.utf8.count) bookID=\(book.id)")
-        let cssStartedAt = CACurrentMediaTime()
-        _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
-        AppLogger.info("⟐ reader.prewarm.cssDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - cssStartedAt) * 1000)) totalElapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+
+        // Start the image reads while CSS is being collected. Both paths use the
+        // same PublicationSession and shared image cache as the reader adapter.
+        // The reader still waits for images before constructing its layout owner,
+        // so intrinsic image dimensions and pagination semantics remain unchanged.
+        let imagePrewarmTask = Task { @MainActor in
+            let imageStartedAt = CACurrentMediaTime()
+            AppLogger.parse("reader.prewarm.imageBegin spine=\(spine)")
+            let images = await adapter.prefetchImages(
+                forChapter: spine, html: html, renderWidth: UIScreen.main.bounds.width
+            )
+            AppLogger.parse("reader.prewarm.imageDone spine=\(spine) count=\(images.count) elapsedMs=\(Int((CACurrentMediaTime() - imageStartedAt) * 1000))")
+            return images.count
+        }
+
+        if shouldCollectCSS {
+            let cssStartedAt = CACurrentMediaTime()
+            _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
+            AppLogger.info("⟐ reader.prewarm.cssDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - cssStartedAt) * 1000)) totalElapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+        }
+        _ = await imagePrewarmTask.value
         AppLogger.info("⟐ reader.prewarm.end path=completed spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
     }
 
