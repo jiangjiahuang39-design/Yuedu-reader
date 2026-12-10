@@ -118,13 +118,13 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         cssInputCache[index] ?? EPUBBookService.shared.cachedCSSInput(for: session, spine: index)
     }
 
-    func cssFrontendInput(forChapter index: Int, html: String, source: String = "browser.layout") async -> CSSFrontendInput {
+    func cssFrontendInput(forChapter index: Int, html: String) async -> CSSFrontendInput {
         if let cached = cssInputCache[index], cached.html == html {
-            AppLogger.parse("reader.css.localCacheHit source=\(source) spine=\(index)")
+            AppLogger.parse("reader.css.localCacheHit source=browser.layout spine=\(index)")
             return cached
         }
         if let shared = EPUBBookService.shared.cachedCSSInput(for: session, spine: index), shared.html == html {
-            AppLogger.parse("reader.css.sharedCacheHit source=\(source) spine=\(index)")
+            AppLogger.parse("reader.css.sharedCacheHit source=browser.layout spine=\(index)")
             cssInputCache[index] = shared
             return shared
         }
@@ -138,8 +138,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
             html: html,
             chapterHref: session.chapters[index].href,
             resourceProvider: resourceAdapter,
-            styleResolver: styleResolver,
-            source: source
+            styleResolver: styleResolver
         )
         cssInputCache[index] = input
         return input
