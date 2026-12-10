@@ -88,6 +88,37 @@ enum EPUBStylesheetIngestion {
             }
             linkedHrefCount = linkedHrefs.count
 
+            // Read linked stylesheet resources concurrently before processing any of them.
+            // A linked sheet may also be imported by another sheet (for example fonts.css
+            // imported by main.css); the collection-scoped resource cache coalesces those
+            // reads. Processing and inlining remain sequential below, preserving source and
+            // @import cascade order exactly as before.
+            let linkedPrefetchStarted = ProcessInfo.processInfo.systemUptime
+            if !linkedHrefs.isEmpty {
+                let resourceURLs = linkedHrefs.map { resourceProvider.resourceURL(for: $0) }
+                await withTaskGroup(of: Void.self) { group in
+                    var nextIndex = 0
+                    let workerCount = min(4, resourceURLs.count)
+                    for _ in 0..<workerCount {
+                        let url = resourceURLs[nextIndex]
+                        nextIndex += 1
+                        group.addTask {
+                            _ = try? await resourceDataCache.read(url, using: resourceProvider)
+                        }
+                    }
+                    while await group.next() != nil {
+                        guard nextIndex < resourceURLs.count else { continue }
+                        let url = resourceURLs[nextIndex]
+                        nextIndex += 1
+                        group.addTask {
+                            _ = try? await resourceDataCache.read(url, using: resourceProvider)
+                        }
+                    }
+                }
+            }
+            let linkedPrefetchMs = Int(((ProcessInfo.processInfo.systemUptime - linkedPrefetchStarted) * 1000).rounded())
+            AppLogger.parse("reader.css.linkedPrefetch count=\(linkedHrefCount) concurrency=4 elapsedMs=\(linkedPrefetchMs)")
+
             // Capture the exact old processedCSS array before authored-node
             // processing. Remove this replay only after Current is retired.
             func appendCompatibility(_ text: String, source: AuthorStylesheet.Source) {
