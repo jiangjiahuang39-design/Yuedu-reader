@@ -118,6 +118,10 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         cssInputCache[index] ?? EPUBBookService.shared.cachedCSSInput(for: session, spine: index)
     }
 
+    func cssFrontendInput(forChapter index: Int, html: String) async -> CSSFrontendInput {
+        await cssFrontendInput(forChapter: index, html: html, source: "browser.layout")
+    }
+
     func cssFrontendInput(forChapter index: Int, html: String, source: String = "browser.layout") async -> CSSFrontendInput {
         if let cached = cssInputCache[index], cached.html == html {
             AppLogger.parse("reader.css.localCacheHit source=\(source) spine=\(index)")
