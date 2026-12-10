@@ -862,17 +862,28 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             let html = try await resource.chapterHTML(at: spineIndex, source: "reader.browserLayout")
             SourcePerfTrace.record("browser.input.html", "spine=\(spineIndex) bytes=\(html.utf8.count)", since: stageStart, thresholdMs: 0)
             guard isCurrentWork(generation) else { return }
+            // DOM image references depend only on the chapter HTML, not on the
+            // stylesheet cascade or registered fonts. Start their read/decode now
+            // so that the EPUB resource I/O can overlap CSS ingestion and font
+            // preparation. We still await the complete image set before building
+            // the box tree: intrinsic image dimensions must remain available to
+            // layout exactly as before.
+            let imagePrefetchStart = SourcePerfTrace.now
+            SourcePerfTrace.event("browser.image.prefetch.begin", "spine=\(spineIndex)")
+            async let prefetchedImagesTask = resource.prefetchImages(
+                forChapter: spineIndex, html: html, renderWidth: contentWidth
+            )
+
             stageStart = SourcePerfTrace.now
             let input = await styleInput(forChapter: spineIndex, html: html)
             SourcePerfTrace.record("browser.input.css", "spine=\(spineIndex) stylesheets=\(input.productionStylesheetTexts.count)", since: stageStart, thresholdMs: 0)
             guard isCurrentWork(generation) else { return }
             await prepareBrowserFonts(at: spineIndex)
             guard isCurrentWork(generation) else { return }
-            stageStart = SourcePerfTrace.now
-            let prefetchedImages = await resource.prefetchImages(
-                forChapter: spineIndex, html: html, renderWidth: contentWidth
-            )
-            SourcePerfTrace.record("browser.image.prefetch", "spine=\(spineIndex) count=\(prefetchedImages.count)", since: stageStart, thresholdMs: 0)
+
+            let prefetchedImages = await prefetchedImagesTask
+            SourcePerfTrace.record("browser.image.prefetch", "spine=\(spineIndex) count=\(prefetchedImages.count)", since: imagePrefetchStart, thresholdMs: 0)
+            SourcePerfTrace.event("browser.image.prefetch.end", "spine=\(spineIndex) count=\(prefetchedImages.count)")
             let store = BrowserLayoutImageStore(prefetchedImages)
             guard isCurrentWork(generation) else { return }
 
