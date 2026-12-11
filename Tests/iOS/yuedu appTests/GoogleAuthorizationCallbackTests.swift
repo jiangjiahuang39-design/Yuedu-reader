@@ -1,3 +1,4 @@
+#if canImport(GoogleSignIn)
 import AppAuth
 import Foundation
 import GoogleSignIn
@@ -130,3 +131,4 @@ private nonisolated final class ImmediateExternalUserAgent: NSObject, OIDExterna
         completion()
     }
 }
+#endif
