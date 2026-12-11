@@ -1,4 +1,3 @@
-import FirebaseAuth
 import Foundation
 import Testing
 @testable import yuedu_app
