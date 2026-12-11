@@ -315,7 +315,16 @@ final class ReadiumBookResourceAdapter: BookResourceProvider {
     }
 
     func response(for requestURL: URL) async throws -> PublicationResourceResponse {
-        try await session.response(for: requestURL)
+        let ext = URL(fileURLWithPath: requestURL.path).pathExtension.lowercased()
+        let isImage = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"].contains(ext)
+        if isImage {
+            SourcePerfTrace.event("reader.image.adapter.enter", "href=\(requestURL.lastPathComponent)")
+        }
+        let response = try await session.response(for: requestURL)
+        if isImage {
+            SourcePerfTrace.event("reader.image.adapter.exit", "href=\(requestURL.lastPathComponent) bytes=\(response.data.count)")
+        }
+        return response
     }
 }
 
@@ -1090,15 +1099,36 @@ final class PublicationSession: Sendable {
     }
 
     func response(for requestURL: URL) async throws -> PublicationResourceResponse {
+        let requestExtension = URL(fileURLWithPath: requestURL.path).pathExtension.lowercased()
+        let isImageRequest = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"].contains(requestExtension)
+        if isImageRequest {
+            SourcePerfTrace.event("reader.image.session.enter", "href=\(requestURL.lastPathComponent)")
+        }
         guard requestURL.scheme == Self.scheme, requestURL.host == id else {
+            if isImageRequest {
+                SourcePerfTrace.event("reader.image.session.invalidURL", "href=\(requestURL.lastPathComponent)")
+            }
             throw PublicationSessionError.resourceNotFound(requestURL.absoluteString)
         }
-        let href = Self.normalizedHREF(resolvedHREF(from: requestURL))
+        if isImageRequest {
+            SourcePerfTrace.event("reader.image.session.schemeValidated", "href=\(requestURL.lastPathComponent)")
+        }
+        let resolvedHref = resolvedHREF(from: requestURL)
+        if isImageRequest {
+            SourcePerfTrace.event("reader.image.session.hrefResolved", "href=\(requestURL.lastPathComponent)")
+        }
+        let href = Self.normalizedHREF(resolvedHref)
         let isImageResource = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
             .contains(URL(fileURLWithPath: href).pathExtension.lowercased())
         let responseStart = SourcePerfTrace.now
         guard let resource = resource(for: href) else {
+            if isImageRequest {
+                SourcePerfTrace.event("reader.image.session.resourceMiss", "href=\(URL(fileURLWithPath: href).lastPathComponent)")
+            }
             throw PublicationSessionError.resourceNotFound(href)
+        }
+        if isImageRequest {
+            SourcePerfTrace.event("reader.image.session.resourceFound", "href=\(URL(fileURLWithPath: href).lastPathComponent)")
         }
         if isImageResource {
             SourcePerfTrace.record(
