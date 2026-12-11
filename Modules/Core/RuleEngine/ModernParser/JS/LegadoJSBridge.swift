@@ -504,6 +504,7 @@ struct LegadoHTTPResult {
     func digestBase64Str(_ content: String, _ algorithm: String) -> String
     func strToBytes(_ str: String, _ charset: JSValue) -> [Int]
     func bytesToStr(_ bytes: JSValue, _ charset: JSValue) -> String
+    func extractEPUBChapter(_ bytes: JSValue) -> String?
     func base64DecodeToByteArray(_ str: String) -> [Int]
     func hexDecodeToByteArray(_ hex: String) -> [Int]
     func md5Encode(_ str: String) -> String
@@ -2223,10 +2224,183 @@ struct LegadoHTTPResult {
 
     func bytesToStr(_ bytes: JSValue, _ charset: JSValue) -> String {
         let data = Data(Self.byteArray(from: bytes))
-        return String(
-            data: data,
-            encoding: Self.stringEncoding(Self.optionalString(charset) ?? "UTF-8")
-        ) ?? ""
+        let encoding = Self.stringEncoding(Self.optionalString(charset) ?? "UTF-8")
+        if encoding == .utf8, let epubText = Self.extractEPUBChapterText(from: data) {
+            return epubText
+        }
+        return String(data: data, encoding: encoding) ?? ""
+    }
+
+    func extractEPUBChapter(_ bytes: JSValue) -> String? {
+        let data = Data(Self.byteArray(from: bytes))
+        return Self.extractEPUBChapterText(from: data)
+    }
+
+    /// Decodes a single-chapter EPUB ZIP payload (e.g. Qimao's encrypted `application/epub+zip`
+    /// chapter response) directly from raw decrypted bytes before UTF-8 decoding corrupts the
+    /// compressed stream with U+FFFD replacement characters.
+    private static func extractEPUBChapterText(from data: Data) -> String? {
+        guard data.count >= 46,
+              data[0] == 0x50, data[1] == 0x4B, data[2] == 0x03, data[3] == 0x04,
+              data.prefix(128).range(of: Data("application/epub+zip".utf8)) != nil
+        else {
+            return nil
+        }
+
+        func u16(_ offset: Int) -> Int {
+            Int(data[offset]) | (Int(data[offset + 1]) << 8)
+        }
+        func u32(_ offset: Int) -> Int {
+            Int(data[offset])
+                | (Int(data[offset + 1]) << 8)
+                | (Int(data[offset + 2]) << 16)
+                | (Int(data[offset + 3]) << 24)
+        }
+
+        // Locate End of Central Directory (PK\x05\x06).
+        let minEOCD = max(0, data.count - 65_557)
+        var eocdOffset: Int?
+        var idx = data.count - 22
+        while idx >= minEOCD {
+            if data[idx] == 0x50, data[idx + 1] == 0x4B, data[idx + 2] == 0x05, data[idx + 3] == 0x06 {
+                eocdOffset = idx
+                break
+            }
+            idx -= 1
+        }
+        guard let eocd = eocdOffset, eocd + 22 <= data.count else { return nil }
+        let cdSize = u32(eocd + 12)
+        let cdOffset = u32(eocd + 16)
+        guard cdOffset >= 0, cdSize > 0, cdOffset + cdSize <= data.count else { return nil }
+
+        struct EntryMeta {
+            let method: Int
+            let compSize: Int
+            let localOffset: Int
+        }
+
+        var entries: [String: EntryMeta] = [:]
+        var cursor = cdOffset
+        let cdEnd = cdOffset + cdSize
+        while cursor + 46 <= cdEnd {
+            guard data[cursor] == 0x50, data[cursor + 1] == 0x4B,
+                  data[cursor + 2] == 0x01, data[cursor + 3] == 0x02
+            else { break }
+            let method = u16(cursor + 10)
+            let compSize = u32(cursor + 20)
+            let nameLen = u16(cursor + 28)
+            let extraLen = u16(cursor + 30)
+            let commentLen = u16(cursor + 32)
+            let localOffset = u32(cursor + 42)
+            let nameStart = cursor + 46
+            let nameEnd = nameStart + nameLen
+            guard nameEnd <= cdEnd else { break }
+            if let name = String(data: data[nameStart..<nameEnd], encoding: .utf8) {
+                entries[name] = EntryMeta(method: method, compSize: compSize, localOffset: localOffset)
+            }
+            cursor = nameEnd + extraLen + commentLen
+        }
+
+        func readEntryData(_ path: String) -> Data? {
+            guard let meta = entries[path], meta.localOffset + 30 <= data.count else { return nil }
+            let lh = meta.localOffset
+            guard data[lh] == 0x50, data[lh + 1] == 0x4B,
+                  data[lh + 2] == 0x03, data[lh + 3] == 0x04
+            else { return nil }
+            let lhNameLen = u16(lh + 26)
+            let lhExtraLen = u16(lh + 28)
+            let payloadStart = lh + 30 + lhNameLen + lhExtraLen
+            let payloadEnd = payloadStart + meta.compSize
+            guard payloadStart >= 0, payloadEnd <= data.count else { return nil }
+            let slice = Data(data[payloadStart..<payloadEnd])
+            if meta.method == 0 {
+                return slice
+            } else if meta.method == 8 {
+                return try? Self.inflate(slice, windowBits: -MAX_WBITS).output
+            }
+            return nil
+        }
+
+        // Resolve chapter XHTML/HTML order via container.xml -> OPF spine, with filename fallback.
+        var opfPath: String?
+        if let containerData = readEntryData("META-INF/container.xml"),
+           let containerXML = String(data: containerData, encoding: .utf8),
+           let regex = try? NSRegularExpression(pattern: #"full-path\s*=\s*["']([^"']+)["']"#),
+           let match = regex.firstMatch(in: containerXML, range: NSRange(containerXML.startIndex..., in: containerXML)),
+           let range = Range(match.range(at: 1), in: containerXML) {
+            opfPath = String(containerXML[range])
+        } else {
+            opfPath = entries.keys.sorted().first(where: { $0.lowercased().hasSuffix(".opf") })
+        }
+
+        var orderedPaths: [String] = []
+        if let opfPath,
+           let opfData = readEntryData(opfPath),
+           let opfXML = String(data: opfData, encoding: .utf8) {
+            let opfDir = (opfPath as NSString).deletingLastPathComponent
+            var manifest: [String: String] = [:]
+            if let itemRegex = try? NSRegularExpression(pattern: #"<item\b([^>]+)>"#, options: [.caseInsensitive]),
+               let idRegex = try? NSRegularExpression(pattern: #"\bid\s*=\s*["']([^"']+)["']"#),
+               let hrefRegex = try? NSRegularExpression(pattern: #"\bhref\s*=\s*["']([^"']+)["']"#) {
+                for m in itemRegex.matches(in: opfXML, range: NSRange(opfXML.startIndex..., in: opfXML)) {
+                    guard let attrRange = Range(m.range(at: 1), in: opfXML) else { continue }
+                    let attrs = String(opfXML[attrRange])
+                    let nsAttrs = NSRange(attrs.startIndex..., in: attrs)
+                    guard let idM = idRegex.firstMatch(in: attrs, range: nsAttrs),
+                          let idR = Range(idM.range(at: 1), in: attrs),
+                          let hrefM = hrefRegex.firstMatch(in: attrs, range: nsAttrs),
+                          let hrefR = Range(hrefM.range(at: 1), in: attrs)
+                    else { continue }
+                    let href = String(attrs[hrefR]).removingPercentEncoding ?? String(attrs[hrefR])
+                    let fullPath = opfDir.isEmpty ? href : "\(opfDir)/\(href)"
+                    manifest[String(attrs[idR])] = fullPath
+                }
+            }
+            if let refRegex = try? NSRegularExpression(pattern: #"<itemref\b[^>]*\bidref\s*=\s*["']([^"']+)["']"#, options: [.caseInsensitive]) {
+                for m in refRegex.matches(in: opfXML, range: NSRange(opfXML.startIndex..., in: opfXML)) {
+                    guard let r = Range(m.range(at: 1), in: opfXML) else { continue }
+                    if let path = manifest[String(opfXML[r])], entries[path] != nil {
+                        orderedPaths.append(path)
+                    }
+                }
+            }
+        }
+
+        if orderedPaths.isEmpty {
+            let htmlKeys = entries.keys.sorted().filter {
+                let lower = $0.lowercased()
+                return lower.hasSuffix(".xhtml") || lower.hasSuffix(".html") || lower.hasSuffix(".htm")
+            }
+            let filtered = htmlKeys.filter {
+                let name = ($0 as NSString).lastPathComponent.lowercased()
+                return !name.hasPrefix("toc.") && !name.hasPrefix("nav.")
+            }
+            orderedPaths = filtered.isEmpty ? htmlKeys : filtered
+        }
+
+        let bodyRegex = try? NSRegularExpression(
+            pattern: #"<body[^>]*>([\s\S]*?)</body>"#,
+            options: [.caseInsensitive]
+        )
+        var chunks: [String] = []
+        for path in orderedPaths {
+            guard let xhtmlData = readEntryData(path),
+                  let xhtml = String(data: xhtmlData, encoding: .utf8)
+            else { continue }
+            var body = xhtml
+            if let bodyRegex,
+               let m = bodyRegex.firstMatch(in: xhtml, range: NSRange(xhtml.startIndex..., in: xhtml)),
+               let r = Range(m.range(at: 1), in: xhtml) {
+                body = String(xhtml[r])
+            }
+            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                chunks.append(trimmed)
+            }
+        }
+
+        guard !chunks.isEmpty else { return nil }
+        return chunks.joined(separator: "\n")
     }
 
     /// `android.util.Base64.decode(str, DEFAULT)` (`LegadoBase64.androidDecode`). Text it calls
