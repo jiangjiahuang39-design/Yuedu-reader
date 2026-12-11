@@ -1,4 +1,3 @@
-import FirebaseFunctions
 import SwiftUI
 
 /// Collects an email from users who want to join the TestFlight beta. The
@@ -225,7 +224,7 @@ struct TestFlightApplyView: View {
             return gatewayError.grpcCode
         }
         let nsError = error as NSError
-        guard nsError.domain == FunctionsErrorDomain else { return nil }
+        guard nsError.domain == "com.firebase.functions" else { return nil }
         return nsError.code
     }
 
