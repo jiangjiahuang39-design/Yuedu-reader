@@ -1,7 +1,7 @@
 import CoreText
 import Foundation
 
-struct UserFontInfo: Codable, Equatable, Identifiable {
+struct UserFontInfo: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let fileName: String
     let displayName: String
