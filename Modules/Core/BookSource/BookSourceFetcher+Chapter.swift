@@ -322,7 +322,11 @@ extension BookSourceFetcher {
                 ruleUrl: ref.url, runtimeVariables: ref.runtimeVariables, contentStage: true
             )
         }
-        guard let firstURL = URL(string: finalUrl) else { throw FetchError.invalidURL(finalUrl) }
+        let strippedFinalURL = AnalyzeUrl.stripOptions(from: finalUrl)
+        guard let firstURL = URL(string: finalUrl)
+            ?? URL(string: strippedFinalURL)
+            ?? safeURL(string: strippedFinalURL)
+        else { throw FetchError.invalidURL(finalUrl) }
         // The chapter's pages go through `buildChapterPackage`, as on the native path: this path
         // used to read the first page only, so a runtime source's `nextContentUrl` was never read.
         let runtimeBox = RuntimeVariableBox(ref.runtimeVariables)
