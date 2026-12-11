@@ -1113,15 +1113,32 @@ final class PublicationSession: Sendable {
         if isImageRequest {
             SourcePerfTrace.event("reader.image.session.schemeValidated", "href=\(requestURL.lastPathComponent)")
         }
+        let hrefResolveStart = SourcePerfTrace.now
         let resolvedHref = resolvedHREF(from: requestURL)
+        let href = Self.normalizedHREF(resolvedHref)
         if isImageRequest {
             SourcePerfTrace.event("reader.image.session.hrefResolved", "href=\(requestURL.lastPathComponent)")
+            SourcePerfTrace.record(
+                "reader.image.response.hrefNormalize",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent)",
+                since: hrefResolveStart,
+                thresholdMs: 0
+            )
         }
-        let href = Self.normalizedHREF(resolvedHref)
         let isImageResource = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
             .contains(URL(fileURLWithPath: href).pathExtension.lowercased())
         let responseStart = SourcePerfTrace.now
-        guard let resource = resource(for: href) else {
+        let resourceLookupStart = SourcePerfTrace.now
+        let resolvedResource = resource(for: href)
+        if isImageResource {
+            SourcePerfTrace.record(
+                "reader.image.response.resourceLookup",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(resolvedResource != nil)",
+                since: resourceLookupStart,
+                thresholdMs: 0
+            )
+        }
+        guard let resource = resolvedResource else {
             if isImageRequest {
                 SourcePerfTrace.event("reader.image.session.resourceMiss", "href=\(URL(fileURLWithPath: href).lastPathComponent)")
             }
@@ -1150,9 +1167,28 @@ final class PublicationSession: Sendable {
             )
         }
         let data: Data
-        let encryptionAlgorithm = link(for: href)?.properties.encryption?.algorithm
+        let encryptionLinkStart = SourcePerfTrace.now
+        let encryptionLink = link(for: href)
+        if isImageResource {
+            SourcePerfTrace.record(
+                "reader.image.response.encryptionLink",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(encryptionLink != nil)",
+                since: encryptionLinkStart,
+                thresholdMs: 0
+            )
+        }
+        let encryptionAlgorithmStart = SourcePerfTrace.now
+        let encryptionAlgorithm = encryptionLink?.properties.encryption?.algorithm
             ?? encryptionAlgorithmsByHref[href]
             ?? algorithmForHref(href)
+        if isImageResource {
+            SourcePerfTrace.record(
+                "reader.image.response.encryptionResolve",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(encryptionAlgorithm != nil)",
+                since: encryptionAlgorithmStart,
+                thresholdMs: 0
+            )
+        }
         let archiveReadStart = SourcePerfTrace.now
         switch await resource.read() {
         case .success(let value):
@@ -1205,10 +1241,29 @@ final class PublicationSession: Sendable {
             throw PublicationSessionError.resourceNotFound(href)
         }
 
+        let mimeLinkStart = SourcePerfTrace.now
+        let mimeLink = link(for: href)
+        if isImageResource {
+            SourcePerfTrace.record(
+                "reader.image.response.mimeLink",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(mimeLink != nil)",
+                since: mimeLinkStart,
+                thresholdMs: 0
+            )
+        }
+        let mimeTypeStart = SourcePerfTrace.now
         let mimeType =
-            link(for: href)?.mediaType?.string
+            mimeLink?.mediaType?.string
             ?? properties?.mediaType?.string
             ?? fallbackMimeType(for: href)
+        if isImageResource {
+            SourcePerfTrace.record(
+                "reader.image.response.mimeType",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) type=\(mimeType)",
+                since: mimeTypeStart,
+                thresholdMs: 0
+            )
+        }
         let isText =
             mimeType.contains("html")
             || mimeType.contains("xml")
