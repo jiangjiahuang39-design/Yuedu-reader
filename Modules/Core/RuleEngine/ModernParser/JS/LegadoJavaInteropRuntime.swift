@@ -128,6 +128,12 @@ enum LegadoJavaInteropRuntime {
                 return out;
             }
             if (name !== 'UTF-8' && name !== 'UTF8') return String(java.bytesToStr(bytes, name));
+            if (bytes.length >= 46
+                && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04
+                && typeof java.extractEPUBChapter === 'function') {
+                var epubChapter = java.extractEPUBChapter(bytes);
+                if (epubChapter != null) return String(epubChapter);
+            }
             return utf8String(bytes);
         }
         function JavaString(value, a, b, c) {
