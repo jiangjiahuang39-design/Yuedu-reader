@@ -903,8 +903,12 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             // Every layout step below runs on the chapter's owner, never on the main
             // thread: building the box tree of a 2.5 MB chapter took 3–5 s, and while it
             // ran here the reader froze (Crashlytics db641b67).
+            let ownerStart = SourcePerfTrace.now
+            SourcePerfTrace.event("browser.owner.create.begin", "spine=\(spineIndex)")
             let owner = try Self.makePageLayoutOwner(evaluation, store: store, generation: generation,
                                                      spine: spineIndex)
+            SourcePerfTrace.record("browser.owner.create", "spine=\(spineIndex)", since: ownerStart, thresholdMs: 0)
+            SourcePerfTrace.event("browser.owner.create.end", "spine=\(spineIndex)")
 
             // Build the style/box tree first, then fetch the root
             // background-image the COMPUTED tree actually resolved. Paint-only,
