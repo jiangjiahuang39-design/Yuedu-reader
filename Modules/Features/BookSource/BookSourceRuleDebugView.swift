@@ -550,7 +550,7 @@ struct BookSourceRuleDebugView: View {
                 Button(localized("測詳情")) {
                     detailURL = book.bookUrl
                     selectedTab = .detail
-                    Task { await engine.runBookInfo(url: book.bookUrl) }
+                    Task { await engine.runBookInfo(url: book.bookUrl, runtimeVariables: book.runtimeVariables) }
                 }
                 .font(DSFont.caption.weight(.semibold))
                 .buttonStyle(.borderedProminent)
@@ -1063,7 +1063,7 @@ struct BookSourceRuleDebugView: View {
             Button(localized("測正文")) {
                 contentURL = ch.url
                 selectedTab = .content
-                Task { await engine.runContent(url: ch.url) }
+                Task { await engine.runContent(url: ch.url, runtimeVariables: ch.runtimeVariables) }
             }
             .font(DSFont.caption.weight(.medium))
             .buttonStyle(.bordered)
