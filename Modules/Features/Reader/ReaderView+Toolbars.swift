@@ -178,7 +178,7 @@ extension ReaderView {
         // A blank popover here, without `preferredColorScheme`, measured the same.
         // Until the dismissal finishes `showModernBookCard` is still true; see
         // `openModernBookCard` for what a tap in that window does.
-        .popover(isPresented: $showModernBookCard, arrowEdge: .bottom) {
+        .popover(isPresented: $showModernBookCard, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             modernBookCard
                 // Keep it a popover on iPhone too — the card belongs to the cover it
                 // hangs off, which a sheet would break.
