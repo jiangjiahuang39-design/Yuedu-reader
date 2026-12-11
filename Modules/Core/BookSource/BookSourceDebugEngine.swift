@@ -144,6 +144,19 @@ final class BookSourceDebugEngine: ObservableObject {
     private var host: SourceScriptHost<ModernParserBridge>
     private let requestSession: URLSession
     private var activeStage: DebugStageKey = .search
+    private var activeRuntimeVariables: [String: String]?
+
+    private static func mergedRuntimeVariables(
+        _ base: [String: String]?, _ overlay: [String: String]?
+    ) -> [String: String]? {
+        var merged = base ?? [:]
+        if let overlay {
+            for (k, v) in overlay where !v.isEmpty {
+                merged[k] = v
+            }
+        }
+        return merged.isEmpty ? nil : merged
+    }
     private let stageLabelBox = NetworkStageLabelBox()
 
     init(source: BookSource, requestSession: URLSession = LegadoJSBridge.requestSession) {
@@ -286,10 +299,13 @@ final class BookSourceDebugEngine: ObservableObject {
         }
     }
 
-    func runBookInfo(url: String) async {
+    func runBookInfo(url: String, runtimeVariables: [String: String]? = nil) async {
         activeStage = .detail
         guard !url.trimmingCharacters(in: .whitespaces).isEmpty else {
             appendLog(.warning, step: "詳情", summary: "URL 不能為空"); return
+        }
+        if let runtimeVariables {
+            activeRuntimeVariables = Self.mergedRuntimeVariables(activeRuntimeVariables, runtimeVariables)
         }
         resetStage(.detail)
         stageLabelBox.set("詳情請求")
@@ -298,7 +314,8 @@ final class BookSourceDebugEngine: ObservableObject {
 
             let t0 = Date()
             do {
-                let book = try await host.getBookInfo(url: url)
+                let book = try await host.getBookInfo(url: url, runtimeVariables: activeRuntimeVariables)
+                activeRuntimeVariables = Self.mergedRuntimeVariables(activeRuntimeVariables, book.runtimeVariables)
                 let duration = Date().timeIntervalSince(t0)
                 let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.detail] ?? DebugStageSnapshot()
@@ -327,11 +344,13 @@ final class BookSourceDebugEngine: ObservableObject {
         }
     }
 
-    func runTOC(url: String) async {
+    func runTOC(url: String, runtimeVariables: [String: String]? = nil) async {
         activeStage = .toc
         guard !url.trimmingCharacters(in: .whitespaces).isEmpty else {
             appendLog(.warning, step: "目錄", summary: "URL 不能為空"); return
         }
+        let effectiveVars = Self.mergedRuntimeVariables(activeRuntimeVariables, runtimeVariables)
+        activeRuntimeVariables = effectiveVars
         resetStage(.toc)
         stageLabelBox.set("目錄請求")
         await observing(stage: "目錄", key: .toc, isListStage: true) {
@@ -339,7 +358,7 @@ final class BookSourceDebugEngine: ObservableObject {
 
             let t0 = Date()
             do {
-                let chapters = try await host.getChapterList(url: url)
+                let chapters = try await host.getChapterList(url: url, runtimeVariables: effectiveVars)
                 let duration = Date().timeIntervalSince(t0)
                 let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.toc] ?? DebugStageSnapshot()
@@ -368,11 +387,12 @@ final class BookSourceDebugEngine: ObservableObject {
         }
     }
 
-    func runContent(url: String) async {
+    func runContent(url: String, runtimeVariables: [String: String]? = nil) async {
         activeStage = .content
         guard !url.trimmingCharacters(in: .whitespaces).isEmpty else {
             appendLog(.warning, step: "正文", summary: "URL 不能為空"); return
         }
+        let effectiveVars = Self.mergedRuntimeVariables(activeRuntimeVariables, runtimeVariables)
         resetStage(.content)
         stageLabelBox.set("正文請求")
         await observing(stage: "正文", key: .content, isListStage: false) {
@@ -380,7 +400,7 @@ final class BookSourceDebugEngine: ObservableObject {
 
             let t0 = Date()
             do {
-                let content = try await host.getContent(url: url)
+                let content = try await host.getContent(url: url, runtimeVariables: effectiveVars)
                 let duration = Date().timeIntervalSince(t0)
                 let elapsed = String(format: "%.2fs", duration)
                 var snap = snapshots[.content] ?? DebugStageSnapshot()
@@ -436,11 +456,14 @@ final class BookSourceDebugEngine: ObservableObject {
                 updateBadges(badges, for: .fullPipeline)
                 appendLog(.success, step: "搜索結果", summary: "共 \(books.count) 本書，取第一本")
                 let book = books[0]
+                var runtimeVars = book.runtimeVariables
                 appendLog(.pipeline, step: "流程", summary: "→ 詳情頁: \(book.bookUrl)")
 
                 stageLabelBox.set("詳情請求")
                 let tDetail = Date()
-                let info = try await host.getBookInfo(url: book.bookUrl)
+                let info = try await host.getBookInfo(url: book.bookUrl, runtimeVariables: runtimeVars)
+                runtimeVars = Self.mergedRuntimeVariables(runtimeVars, info.runtimeVariables)
+                activeRuntimeVariables = runtimeVars
                 let detailElapsed = String(format: "%.2fs", Date().timeIntervalSince(tDetail))
                 badges.append(DebugStageBadge(title: "詳情", durationText: detailElapsed, status: .success))
                 var snap = snapshots[.fullPipeline] ?? DebugStageSnapshot()
@@ -454,7 +477,7 @@ final class BookSourceDebugEngine: ObservableObject {
 
                 stageLabelBox.set("目錄請求")
                 let tToc = Date()
-                let chapters = try await host.getChapterList(url: info.tocUrl)
+                let chapters = try await host.getChapterList(url: info.tocUrl, runtimeVariables: runtimeVars)
                 let tocElapsed = String(format: "%.2fs", Date().timeIntervalSince(tToc))
                 if chapters.isEmpty {
                     badges.append(DebugStageBadge(title: "目錄", durationText: tocElapsed, status: .warning))
@@ -474,7 +497,8 @@ final class BookSourceDebugEngine: ObservableObject {
 
                 stageLabelBox.set("正文請求")
                 let tContent = Date()
-                let content = try await host.getContent(url: first.url)
+                let contentVars = Self.mergedRuntimeVariables(runtimeVars, first.runtimeVariables)
+                let content = try await host.getContent(url: first.url, runtimeVariables: contentVars)
                 let contentElapsed = String(format: "%.2fs", Date().timeIntervalSince(tContent))
                 if content.isEmpty {
                     badges.append(DebugStageBadge(title: "正文", durationText: contentElapsed, status: .warning))
