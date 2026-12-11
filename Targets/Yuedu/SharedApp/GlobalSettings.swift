@@ -1,6 +1,5 @@
 import YueduCoreText
 import Combine
-import FirebaseAuth
 import Foundation
 import SwiftUI
 import UIKit
@@ -4164,15 +4163,6 @@ class GlobalSettings {
         accountProvider = provider
         accountUserIdentifier = trimmedIdentifier
         isLoggedIn = true
-    }
-
-    @MainActor
-    func applyFirebaseUser(_ user: User?, providerOverride: String? = nil) {
-        guard let user else {
-            clearAccountState()
-            return
-        }
-        applyAccountUser(AccountUser(firebaseUser: user), providerOverride: providerOverride)
     }
 
     /// Single entry point for both auth routes. Keeping the mapping here means
