@@ -1129,16 +1129,19 @@ final class PublicationSession: Sendable {
             .contains(URL(fileURLWithPath: href).pathExtension.lowercased())
         let responseStart = SourcePerfTrace.now
         let resourceLookupStart = SourcePerfTrace.now
-        let resolvedResource = resource(for: href)
+        // Resolve the publication Resource and its manifest Link together. The
+        // lookup helper already checks Link -> Resource for each normalized URL
+        // candidate, so a second Link lookup would repeat that candidate walk.
+        let resolvedResourceAndLink = resourceAndLink(for: href)
         if isImageResource {
             SourcePerfTrace.record(
                 "reader.image.response.resourceLookup",
-                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(resolvedResource != nil)",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(resolvedResourceAndLink != nil) linkFound=\(resolvedResourceAndLink?.link != nil)",
                 since: resourceLookupStart,
                 thresholdMs: 0
             )
         }
-        guard let resource = resolvedResource else {
+        guard let (resource, responseLink) = resolvedResourceAndLink else {
             if isImageRequest {
                 SourcePerfTrace.event("reader.image.session.resourceMiss", "href=\(URL(fileURLWithPath: href).lastPathComponent)")
             }
@@ -1167,12 +1170,13 @@ final class PublicationSession: Sendable {
             )
         }
         let data: Data
+        // `responseLink` came from the same candidate pass as `resource`.
         let encryptionLinkStart = SourcePerfTrace.now
-        let encryptionLink = link(for: href)
+        let encryptionLink = responseLink
         if isImageResource {
             SourcePerfTrace.record(
                 "reader.image.response.encryptionLink",
-                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(encryptionLink != nil)",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(encryptionLink != nil) reused=true",
                 since: encryptionLinkStart,
                 thresholdMs: 0
             )
@@ -1354,13 +1358,27 @@ final class PublicationSession: Sendable {
     /// Keeping the Link alongside the Resource avoids repeating URL normalization
     /// and publication lookup just to determine the chapter's declared text encoding.
     private func resourceAndLink(for href: String) -> (resource: Resource, link: Link?)? {
+        var resolvedResource: Resource?
+        var resolvedLink: Link?
+
         for candidate in readiumURLs(for: href) {
-            let link = publication.linkWithHREF(candidate)
-            if let resource = link.flatMap({ publication.get($0) }) ?? publication.get(candidate) {
-                return (resource, link)
+            let candidateLink = publication.linkWithHREF(candidate)
+            if resolvedLink == nil {
+                resolvedLink = candidateLink
+            }
+            if resolvedResource == nil,
+               let resource = candidateLink.flatMap({ publication.get($0) }) ?? publication.get(candidate)
+            {
+                resolvedResource = resource
+            }
+            // Match the old independent lookups exactly: the Resource and Link
+            // may be found through different normalized candidates. Keep walking
+            // only until both have been resolved, rather than doing two full passes.
+            if let resolvedResource, let resolvedLink {
+                return (resolvedResource, resolvedLink)
             }
         }
-        return nil
+        return resolvedResource.map { ($0, resolvedLink) }
     }
 
     private func link(for href: String) -> Link? {
