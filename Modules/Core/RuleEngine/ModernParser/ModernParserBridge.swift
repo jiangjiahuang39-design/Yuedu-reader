@@ -2168,24 +2168,42 @@ class ModernParserBridge {
         return LegadoJSBridge.hexString(data)
     }
 
-    func getBookInfo(url: String, on host: isolated SourceScriptHost<ModernParserBridge>) async throws -> OnlineBook {
+    func getBookInfo(
+        url: String,
+        runtimeVariables: [String: String]? = nil,
+        on host: isolated SourceScriptHost<ModernParserBridge>
+    ) async throws -> OnlineBook {
         let source = sourceRuleData.source
-        let (body, finalUrl) = try await fetch(ruleUrl: url, on: host)
-        return try parseBookInfo(html: body, bookUrl: url, baseURL: finalUrl, source: source)
+        let (body, finalUrl) = try await fetch(ruleUrl: url, runtimeVariables: runtimeVariables, on: host)
+        return try parseBookInfo(
+            html: body, bookUrl: url, baseURL: finalUrl, source: source, runtimeVariables: runtimeVariables
+        )
     }
 
     func getChapterList(
-        url: String, on host: isolated SourceScriptHost<ModernParserBridge>
+        url: String,
+        runtimeVariables: [String: String]? = nil,
+        on host: isolated SourceScriptHost<ModernParserBridge>
     ) async throws -> [OnlineChapterRef] {
         let source = sourceRuleData.source
-        let (body, finalUrl) = try await fetch(ruleUrl: url, on: host)
-        return try parseTOC(html: body, baseURL: finalUrl, ruleURL: url, source: source)
+        let (body, finalUrl) = try await fetch(ruleUrl: url, runtimeVariables: runtimeVariables, on: host)
+        return try parseTOC(
+            html: body, baseURL: finalUrl, ruleURL: url, source: source, runtimeVariables: runtimeVariables
+        )
     }
 
-    func getContent(url: String, on host: isolated SourceScriptHost<ModernParserBridge>) async throws -> String {
+    func getContent(
+        url: String,
+        runtimeVariables: [String: String]? = nil,
+        on host: isolated SourceScriptHost<ModernParserBridge>
+    ) async throws -> String {
         let source = sourceRuleData.source
-        let (body, finalUrl) = try await fetch(ruleUrl: url, contentStage: true, on: host)
-        return try parseChapterResult(html: body, baseURL: finalUrl, ruleURL: url, source: source).content
+        let (body, finalUrl) = try await fetch(
+            ruleUrl: url, runtimeVariables: runtimeVariables, contentStage: true, on: host
+        )
+        return try parseChapterResult(
+            html: body, baseURL: finalUrl, ruleURL: url, source: source, runtimeVariables: runtimeVariables
+        ).content
     }
 
     // MARK: - Explore / Discover
