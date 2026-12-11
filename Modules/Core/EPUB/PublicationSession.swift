@@ -611,7 +611,10 @@ final class PublicationSession: Sendable {
             let package = try await retrievePackage(sourceURL: sourceURL, httpClient: DefaultHTTPClient())
             AppLogger.info("⟐ reader.direction.packageDone elapsedMs=\(Int((CACurrentMediaTime() - packageStartedAt) * 1000)) totalElapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000)) file=\(sourceURL.lastPathComponent)")
             let resources = package.resources
+            let metadataStartedAt = CACurrentMediaTime()
             let metadata = parseOPFMetadataXML(resources.opfXML, opfPath: resources.opfPath)
+            let directionCSSCount = metadata.manifestItemsByID.values.filter { $0.mediaType?.lowercased() == "text/css" }.count
+            AppLogger.info("⟐ reader.direction.metadataDone elapsedMs=\(Int((CACurrentMediaTime() - metadataStartedAt) * 1000)) cssCount=\(directionCSSCount) spineCount=\(metadata.spineReferences.count)")
             // A declared progression is the direction (`BookWritingModeFacts.direction`): no stylesheet to read.
             switch metadata.pageProgressionDirection {
             case .rtl:
@@ -622,18 +625,28 @@ final class PublicationSession: Sendable {
                 return false
             case .default: break
             }
+            let factsStartedAt = CACurrentMediaTime()
             let facts = await writingModeFacts(
                 resources: resources, writingMode: metadata.writingMode,
                 pageProgression: metadata.pageProgressionDirection,
                 manifestItemsByID: metadata.manifestItemsByID, spineReferences: metadata.spineReferences
             )
+            AppLogger.info("⟐ reader.direction.factsDone elapsedMs=\(Int((CACurrentMediaTime() - factsStartedAt) * 1000)) declares=\(facts.declaresWritingModeInCSS) leadingCount=\(facts.leadingDocumentHrefs.count)")
             let provider = PackageResourcesBookResourceProvider(
                 resources: resources, spineReferences: metadata.spineReferences
             )
+            let resolveStartedAt = CACurrentMediaTime()
             let modes = await BookWritingModes.resolve(
                 facts: facts, spineIndex: { provider.chapterIndex(for: $0) },
-                styleInput: { try await provider.cssFrontendInput(forChapter: $0) }
+                styleInput: { spine in
+                    AppLogger.info("⟐ reader.direction.styleInput.begin spine=\(spine)")
+                    let startedAt = CACurrentMediaTime()
+                    let input = try await provider.cssFrontendInput(forChapter: spine)
+                    AppLogger.info("⟐ reader.direction.styleInput.end spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) htmlBytes=\(input.html.utf8.count) stylesheetCount=\(input.productionStylesheetTexts.count)")
+                    return input
+                }
             )
+            AppLogger.info("⟐ reader.direction.resolveDone elapsedMs=\(Int((CACurrentMediaTime() - resolveStartedAt) * 1000))")
             let isRTL = modes.direction.isRTL
             AppLogger.info("⟐ reader.direction.inspect.end path=writingMode elapsedMs=\(Int((CACurrentMediaTime() - inspectionStartedAt) * 1000)) isRTL=\(isRTL)")
             if let sig = directionCacheSignature(for: sourceURL) {
@@ -677,19 +690,33 @@ final class PublicationSession: Sendable {
             .map(\.href)
             .sorted()
         let leadingSpineHrefs = spineReferences.filter(\.linear).prefix(3).map(\.href)
+        let scanStartedAt = CACurrentMediaTime()
+        AppLogger.info("⟐ reader.direction.scan.begin cssCount=\(stylesheetHrefs.count) leadingCount=\(leadingSpineHrefs.count)")
         var declares = false
         var inspected = Set<String>()
-        for href in stylesheetHrefs + leadingSpineHrefs where !declares {
+        var readCount = 0
+        for (index, href) in (stylesheetHrefs + leadingSpineHrefs).enumerated() where !declares {
             guard inspected.insert(href).inserted else { continue }
+            let isStylesheet = index < stylesheetHrefs.count
+            let itemStartedAt = CACurrentMediaTime()
+            var foundDeclaration = false
+            var byteCount = 0
             do {
                 if let source = try await resources.optionalText(href) {
-                    declares = BookWritingModeFacts.containsWritingModeDeclaration(in: source)
+                    byteCount = source.utf8.count
+                    foundDeclaration = BookWritingModeFacts.containsWritingModeDeclaration(in: source)
+                    declares = foundDeclaration
+                    readCount += 1
                 }
             } catch {
                 AppLogger.parse("Writing mode: a stylesheet or leading document could not be read",
                                 error: error, context: ["href": href])
             }
+            let itemKind = isStylesheet ? "css" : "spine"
+            let itemIndex = isStylesheet ? index : index - stylesheetHrefs.count
+            AppLogger.info("⟐ reader.direction.scan.item kind=\(itemKind) index=\(itemIndex) elapsedMs=\(Int((CACurrentMediaTime() - itemStartedAt) * 1000)) bytes=\(byteCount) declares=\(foundDeclaration) href=\(URL(fileURLWithPath: href).lastPathComponent)")
         }
+        AppLogger.info("⟐ reader.direction.scan.end elapsedMs=\(Int((CACurrentMediaTime() - scanStartedAt) * 1000)) cssCount=\(stylesheetHrefs.count) leadingCount=\(leadingSpineHrefs.count) readCount=\(readCount) uniqueCount=\(inspected.count) declares=\(declares)")
         return BookWritingModeFacts(
             opfWritingMode: writingMode, pageProgression: pageProgression,
             declaresWritingModeInCSS: declares, leadingDocumentHrefs: Array(leadingSpineHrefs)
