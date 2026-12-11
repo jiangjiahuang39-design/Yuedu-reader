@@ -1,4 +1,3 @@
-import FirebaseAuth
 import Foundation
 
 /// Route-neutral account model. Both the Firebase SDK path and the Gateway path
@@ -68,16 +67,4 @@ struct AccountUser: Equatable, Codable {
         emailVerified = (try? container.decodeIfPresent(Bool.self, forKey: .emailVerified)) ?? false
     }
 
-    /// Maps the Firebase SDK user into the shared model (direct route).
-    @MainActor
-    init(firebaseUser user: User) {
-        self.init(
-            uid: user.uid,
-            email: user.email ?? "",
-            displayName: user.displayName ?? "",
-            photoURL: user.photoURL?.absoluteString,
-            providerIds: user.providerData.map(\.providerID),
-            emailVerified: user.isEmailVerified
-        )
-    }
 }
