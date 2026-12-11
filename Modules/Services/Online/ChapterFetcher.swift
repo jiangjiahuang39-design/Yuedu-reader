@@ -586,7 +586,7 @@ struct ChapterFetcher {
         fetchNextPageHTML: @escaping @Sendable (_ link: String) async throws -> String
     ) async throws -> ChapterPaginatedResult {
         let firstRuleURL = initialRuleURL ?? initialURL.absoluteString
-        var parsed = try await parsePage(initialHTML, initialURL.absoluteString, firstRuleURL)
+        var parsed = try await parsePage(initialHTML, initialBaseURL, firstRuleURL)
         var rawHTMLPages: [String] = [initialHTML]
         let firstLinks = await extractNextURLs(initialHTML, initialBaseURL, firstRuleURL)
 
