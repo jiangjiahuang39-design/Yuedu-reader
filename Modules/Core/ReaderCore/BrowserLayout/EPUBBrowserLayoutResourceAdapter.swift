@@ -219,10 +219,13 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
             }
             return image
         }
+        SourcePerfTrace.event("browser.image.requestURL.begin", "spine=\(index)")
         guard let url = requestURL(forSource: src, chapterHref: chapterHref) else {
+            SourcePerfTrace.event("browser.image.requestURL.failed", "spine=\(index)")
             AppLogger.render("[BrowserLayout] loadImage: unresolvable source spine=\(index) prefix=\(src.prefix(60))")
             return nil
         }
+        SourcePerfTrace.event("browser.image.requestURL.end", "spine=\(index) href=\(url.lastPathComponent)")
         let cacheKey = url.absoluteString as NSString
         if let cached = imageCache.object(forKey: cacheKey) {
             AppLogger.parse("browser.image.cacheHit spine=\(index) url=\(url.lastPathComponent)")
@@ -230,7 +233,9 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         }
         do {
             let readStart = SourcePerfTrace.now
+            SourcePerfTrace.event("browser.image.adapterCall.begin", "spine=\(index) href=\(url.lastPathComponent)")
             let response = try await resourceAdapter.response(for: url)
+            SourcePerfTrace.event("browser.image.adapterCall.end", "spine=\(index) href=\(url.lastPathComponent) bytes=\(response.data.count)")
             SourcePerfTrace.record(
                 "browser.image.resourceRead",
                 "spine=\(index) bytes=\(response.data.count) url=\(url.lastPathComponent)",
