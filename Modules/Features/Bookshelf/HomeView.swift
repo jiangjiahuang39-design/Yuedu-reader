@@ -409,7 +409,7 @@ struct HomeView: View {
                       !book.isOnline,
                       book.remoteSource == nil {
                 let prewarmStore = store
-                Task { @MainActor in
+                Task(priority: .userInitiated) { @MainActor in
                     await EPUBBookService.shared.prewarmTargetChapter(for: book, using: prewarmStore)
                 }
             }
@@ -826,8 +826,8 @@ struct HomeView: View {
                         handleDebugOpenBookIfNeeded()
                     }
                     #endif
-                    .task {
-                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    .task(priority: .userInitiated) {
+                        try? await Task.sleep(nanoseconds: 300_000_000)
                         let localEPUBs = store.books
                             .filter({ !$0.isOnline && $0.remoteSource == nil && $0.resolvedPipelineKind == .epub })
                             .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
