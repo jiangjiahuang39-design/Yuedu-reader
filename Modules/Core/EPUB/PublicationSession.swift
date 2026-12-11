@@ -642,7 +642,7 @@ final class PublicationSession: Sendable {
                     AppLogger.info("⟐ reader.direction.styleInput.begin spine=\(spine)")
                     let startedAt = CACurrentMediaTime()
                     let input = try await provider.cssFrontendInput(forChapter: spine)
-                    AppLogger.info("⟐ reader.direction.styleInput.end spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) htmlBytes=\(input.html.utf8.count) stylesheetCount=\(input.productionStylesheetTexts.count)")
+                    AppLogger.info("⟐ reader.direction.styleInput.end spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
                     return input
                 }
             )
