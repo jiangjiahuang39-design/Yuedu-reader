@@ -1,4 +1,3 @@
-import FirebaseAuth
 import Foundation
 
 enum AuthRoute: String, Equatable {
