@@ -1241,12 +1241,14 @@ final class PublicationSession: Sendable {
             throw PublicationSessionError.resourceNotFound(href)
         }
 
+        // The publication manifest is unchanged during this response, so reuse
+        // the Link already resolved for encryption instead of looking it up again.
         let mimeLinkStart = SourcePerfTrace.now
-        let mimeLink = link(for: href)
+        let mimeLink = encryptionLink
         if isImageResource {
             SourcePerfTrace.record(
                 "reader.image.response.mimeLink",
-                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(mimeLink != nil)",
+                "href=\(URL(fileURLWithPath: href).lastPathComponent) found=\(mimeLink != nil) reused=true",
                 since: mimeLinkStart,
                 thresholdMs: 0
             )
