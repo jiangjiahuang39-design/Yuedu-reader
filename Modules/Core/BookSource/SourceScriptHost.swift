@@ -67,16 +67,16 @@ extension SourceScriptHost where Resident == ModernParserBridge {
         try await resident.searchBooksStreaming(keyword: keyword, page: page, onBatch: onBatch, on: self)
     }
 
-    func getBookInfo(url: String) async throws -> OnlineBook {
-        try await resident.getBookInfo(url: url, on: self)
+    func getBookInfo(url: String, runtimeVariables: [String: String]? = nil) async throws -> OnlineBook {
+        try await resident.getBookInfo(url: url, runtimeVariables: runtimeVariables, on: self)
     }
 
-    func getChapterList(url: String) async throws -> [OnlineChapterRef] {
-        try await resident.getChapterList(url: url, on: self)
+    func getChapterList(url: String, runtimeVariables: [String: String]? = nil) async throws -> [OnlineChapterRef] {
+        try await resident.getChapterList(url: url, runtimeVariables: runtimeVariables, on: self)
     }
 
-    func getContent(url: String) async throws -> String {
-        try await resident.getContent(url: url, on: self)
+    func getContent(url: String, runtimeVariables: [String: String]? = nil) async throws -> String {
+        try await resident.getContent(url: url, runtimeVariables: runtimeVariables, on: self)
     }
 
     func exploreBooks(ruleUrl: String, page: Int = 1) async throws -> [OnlineBook] {
