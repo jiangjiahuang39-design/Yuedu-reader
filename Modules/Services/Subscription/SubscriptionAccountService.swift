@@ -1,5 +1,3 @@
-import FirebaseCore
-import FirebaseFunctions
 import Foundation
 import StoreKit
 import os
@@ -32,7 +30,7 @@ final class SubscriptionAccountService {
     /// verified here. An expired subscription reads as `false` through
     /// `isActive()`, so this cannot keep a lapsed monthly plan alive offline.
     func cachedEntitlement() -> Bool? {
-        guard FirebaseApp.app() != nil, let uid = FirebaseAuthManager.shared.uid else { return nil }
+        guard let uid = FirebaseAuthManager.shared.uid else { return nil }
         return SubscriptionEntitlementCache.load(uid: uid)?.isActive()
     }
 
@@ -40,7 +38,7 @@ final class SubscriptionAccountService {
     /// never seen the backend name them. Used to tell a lifetime purchase from a
     /// subscription without a round-trip; `nil` must stay "unknown".
     func cachedEntitlementProductIDs() -> [String]? {
-        guard FirebaseApp.app() != nil, let uid = FirebaseAuthManager.shared.uid else { return nil }
+        guard let uid = FirebaseAuthManager.shared.uid else { return nil }
         return SubscriptionEntitlementCache.load(uid: uid)?.productIDs
     }
 
@@ -58,7 +56,7 @@ final class SubscriptionAccountService {
         }
         let nsError = error as NSError
         return SubscriptionBindRetryPolicy.shouldRetry(
-            isFunctionsError: nsError.domain == FunctionsErrorDomain,
+            isFunctionsError: nsError.domain == "com.firebase.functions",
             code: nsError.code
         )
     }
