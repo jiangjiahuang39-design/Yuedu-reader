@@ -1,7 +1,4 @@
 import Combine
-import FirebaseAuth
-import FirebaseCore
-import FirebaseFirestore
 import Foundation
 import StoreKit
 import SwiftUI
@@ -758,55 +755,7 @@ final class SubscriptionStore: ObservableObject {
     /// never affect the reader, and Firebase may not be configured yet at
     /// early launch — guarded.
     private func reportEntitlementDrop(storeKit: Bool, account: Bool, iCloud: Bool) {
-        let now = Date()
-        if let last = lastDropReportDate, now.timeIntervalSince(last) < 300 { return }
-        lastDropReportDate = now
-        guard FirebaseApp.app() != nil else { return }
-        let info = Bundle.main.infoDictionary
-        let ownedProducts = purchasedProductIDs.sorted().joined(separator: ",")
-        let revokedCount = lastRevokedCount
-        let uid = FirebaseAuthManager.shared.uid ?? ""
-        let appVersion = info?["CFBundleShortVersionString"] as? String ?? ""
-        let build = info?["CFBundleVersion"] as? String ?? ""
-        // Storefront (App Store region) is async; fold it in after the read so
-        // the report shows whether Apple resolved the entitlement against the
-        // user's home region or the VPN exit region.
-        Task {
-            let storefrontID = await Storefront.current?.id ?? ""
-            // Distinguishes "iCloud signed out, mirror could never help" from
-            // "iCloud available and the mirror still had nothing" — the evidence
-            // for whether users switch only the App Store account or the whole
-            // Apple ID.
-            let iCloudAccountStatus = await self.iCloudMirror.accountStatusDescription()
-            // Built here, after the reads, so the dictionary handed to Firestore is a fresh
-            // value rather than a variable this task shares with the code that started it.
-            let data: [String: Any] = [
-                "storeKit": storeKit,
-                "account": account,
-                "iCloud": iCloud,
-                "ownedProducts": ownedProducts,
-                "revokedCount": revokedCount,
-                "uid": uid,
-                "appVersion": appVersion,
-                "build": build,
-                "createdAt": FieldValue.serverTimestamp(),
-                "storefront": storefrontID,
-                "iCloudAccountStatus": iCloudAccountStatus
-            ]
-            Self.subscriptionLog.notice("Reporting entitlement drop diagnostic to Firestore")
-            do {
-                _ = try await Firestore.firestore()
-                    .collection("entitlementDiagnostics")
-                    .addDocument(data: data)
-            } catch {
-                // Still best-effort (the reader must not care), but a silent failure
-                // means the diagnostic the developer is waiting on never arrives —
-                // and "no documents" would read as "no entitlement drops".
-                Self.subscriptionLog.error(
-                    "Entitlement drop diagnostic write failed: \(error.localizedDescription, privacy: .public)"
-                )
-            }
-        }
+        // Personal local edition: Firestore diagnostic reporting is disabled.
     }
 
     // MARK: - Transaction listener
