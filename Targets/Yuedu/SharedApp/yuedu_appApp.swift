@@ -1,6 +1,5 @@
 import YueduCoreText
 import SwiftUI
-import GoogleSignIn
 
 @main
 struct yuedu_appApp: App {
@@ -16,16 +15,8 @@ struct yuedu_appApp: App {
     @StateObject private var subscriptionStore = SubscriptionStore.shared
     @StateObject private var bookSourceDeepLinkHandler = BookSourceDeepLinkHandler()
     @Environment(\.scenePhase) private var scenePhase
-    /// Set when the scene reaches the background, consumed by the next `.active`: only a
-    /// return from the background merges with the cloud. `.active` also follows every
-    /// `.inactive` — Control Center, a system alert, the app switcher left open — and none of
-    /// those is a time another device can have moved the reading on.
-    @State private var resumesFromBackground = false
-    /// Set by launch, whose own sync-then-refresh (`syncThenRefreshChapters`) owns the first
-    /// chapter check; consumed by the first `.active`, which would otherwise start the check
-    /// at once — beside the launch sync, while it is still on its way — and take the
-    /// throttle's allowance from the one ordered after it.
-    @State private var launchOwnsChapterRefresh = false
+    nonisolated private static let launchCacheCleanupDefaultsKey = "yd_last_launch_cache_cleanup"
+    nonisolated private static let launchCacheCleanupInterval: TimeInterval = 24 * 60 * 60
 
     #if DEBUG
     /// UI-test hook: imports the Documents-relative EPUB named by
@@ -194,7 +185,10 @@ struct yuedu_appApp: App {
                 + "browserEnabled=\(BrowserLayoutFeature.browserEnabled)"
         )
         #endif
-        UserFontStorageManager.shared.removeSupersededCopies(keeping: GlobalSettings.shared.userFonts)
+        let keptUserFonts = GlobalSettings.shared.userFonts
+        Task.detached(priority: .utility) {
+            UserFontStorageManager.shared.removeSupersededCopies(keeping: keptUserFonts)
+        }
         UserFontStorageManager.shared.registerAllOnLaunch()
         GlobalSettings.shared.validateGlobalFontSelection()
         GlobalSettings.shared.loadInitialReaderStyleAssetRevision()
@@ -250,14 +244,6 @@ struct yuedu_appApp: App {
                         Task { await importer.openFile(incomingURL) }
                         return
                     }
-                    // Google Sign-In OAuth callback: hand off first so a Google
-                    // sign-in round-trip completes. `handle(_:)` returns false
-                    // for non-Google URLs, in which case we route to book-source
-                    // import. Routing one concern per URL keeps a deep link from
-                    // accidentally invoking both handlers.
-                    if GIDSignIn.sharedInstance.handle(incomingURL) {
-                        return
-                    }
                     handleImportLink(incomingURL)
                 }
                 // A source script's `java.openUrl(legado://…)` (legado-E opens its importer
@@ -271,70 +257,68 @@ struct yuedu_appApp: App {
                     BookSourceImportConfirmSheet(handler: bookSourceDeepLinkHandler)
                 }
                 .onAppear {
-                    CoreTextFontRegistrationService.cleanupStaleTemporaryFonts()
-                    // Remove the retired discover-page cache directory written by
-                    // earlier test builds; nothing reads it anymore. No-op once gone.
-                    Task.detached(priority: .background) {
-                        let dir = FileManager.default
-                            .urls(for: .documentDirectory, in: .userDomainMask)[0]
-                            .appendingPathComponent("discover_cache")
-                        try? FileManager.default.removeItem(at: dir)
-                    }
-                    // Bind the book store before the auth listener fires, so the
-                    // first post-launch sync (triggered by the listener) sees it.
+                    // Bind stores synchronously so on-demand sync, imports, and cache writes
+                    // always see an initialized store without blocking first-frame / EPUB prewarm.
                     FirestoreSyncManager.shared.bind(bookStore: bookStore)
                     ICloudSyncManager.shared.bind(bookStore: bookStore)
                     SharedImportQueueDrainer.shared.bind(bookStore: bookStore)
                     WebDAVManager.shared.bind(bookStore: bookStore)
                     DiagnosticScale.publish(bookStore: bookStore, reason: "launch")
-                    // What an earlier 清除封面快取 deleted, or a cover download that failed then
-                    // (feedback #116).
-                    Task(priority: .utility) { await bookStore.restoreMissingCovers() }
-                    // Caches over the cap in 快取管理 lose their least recently used first
-                    // (feedback #47, #129): checked now, then as cache writes add up.
                     CacheAutoCleaner.shared.bind(
                         CacheManagementService(coverOwner: bookStore, retentionOwner: bookStore)
                     )
-                    CacheAutoCleaner.shared.requestCheck(reason: "launch")
-                    _ = FirebaseAuthManager.shared
-                    Task {
-                        await AppDependencies.live.offlineDownloadManager
-                            .reconcileInterruptedDownloads(store: bookStore)
-                    }
                     // Before anything runs a source: `java.startBrowser(Await)` opens its page
                     // through this from any script — search, a chapter, 書源驗證.
                     SourceBrowserPresenter.install()
                     // Prime the WebView cookie mirror before the first source request
                     // needs it, so no fetch pays a cold WebKit round trip.
                     WebViewCookieMirror.shared.start()
-                    // Finish any book-source imports the Share Extension queued
-                    // (it can only stash the payload; the merge must happen here).
-                    Task { await SharedImportQueueDrainer.shared.drain() }
-                    // The download Live Activity's pause button records a request rather than
-                    // calling the downloader; this is the end that applies it.
-                    DownloadActivityCommandApplier.start(
-                        store: bookStore,
-                        manager: AppDependencies.live.offlineDownloadManager
-                    )
                     #if DEBUG
                     DownloadActivityDebugHarness.startIfRequested()
                     #endif
-                    // Unified library 2d: WebDAV libraries index in the foreground, on Wi-Fi.
-                    NetworkPathMonitor.shared.start()
-                    // The phase is set here, now, and by every change below; never after the
-                    // attach below, which awaits and would overwrite a newer phase with this one.
+
+                    // Record initial scenePhase synchronously before any async sleep so a
+                    // later `.onChange(of: scenePhase)` is never overwritten by a stale snapshot.
                     WebDAVIndexCoordinator.shared.setActive(scenePhase == .active)
-                    Task { await WebDAVIndexCoordinator.shared.attach(store: bookStore.remoteRecords) }
-                    // Unified library 3d: empty covers and descriptions fill in the foreground, on Wi-Fi.
                     bookStore.metadataFill.setActive(scenePhase == .active)
-                    // The image reader follows the source's declared type; books an image-only
-                    // chapter moved there through 3.0.2 go back (feedback #251).
-                    BookSourceStore.shared.whenLoaded { [bookStore] _ in
-                        Task { await bookStore.returnTextDeclaredComicsToTextReader() }
+
+                    // Defer non-essential maintenance and background indexing past the initial
+                    // shelf render & local EPUB prewarm window so they do not compete for CPU/I/O.
+                    Task.detached(priority: .background) {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        CoreTextFontRegistrationService.cleanupStaleTemporaryFonts()
+                        let dir = FileManager.default
+                            .urls(for: .documentDirectory, in: .userDomainMask)[0]
+                            .appendingPathComponent("discover_cache")
+                        try? FileManager.default.removeItem(at: dir)
+                        let now = Date()
+                        let lastCleanup = UserDefaults.standard.object(
+                            forKey: Self.launchCacheCleanupDefaultsKey
+                        ) as? Date
+                        if lastCleanup == nil || lastCleanup! > now
+                            || now.timeIntervalSince(lastCleanup!) >= Self.launchCacheCleanupInterval {
+                            UserDefaults.standard.set(now, forKey: Self.launchCacheCleanupDefaultsKey)
+                            CacheAutoCleaner.shared.requestCheck(reason: "launch")
+                        }
                     }
-                    // Seamless iCloud: merge with the cloud on launch, then look for new chapters.
-                    launchOwnsChapterRefresh = true
-                    syncThenRefreshChapters(syncReason: GlobalSettings.shared.iCloudAutoSync ? "launch" : nil)
+                    Task(priority: .utility) {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        await bookStore.restoreMissingCovers()
+                        await AppDependencies.live.offlineDownloadManager
+                            .reconcileInterruptedDownloads(store: bookStore)
+                        await SharedImportQueueDrainer.shared.drain()
+                        DownloadActivityCommandApplier.start(
+                            store: bookStore,
+                            manager: AppDependencies.live.offlineDownloadManager
+                        )
+                        NetworkPathMonitor.shared.start()
+                        await WebDAVIndexCoordinator.shared.attach(store: bookStore.remoteRecords)
+                        BookSourceStore.shared.whenLoaded { [bookStore] _ in
+                            Task(priority: .utility) {
+                                await bookStore.returnTextDeclaredComicsToTextReader()
+                            }
+                        }
+                    }
                 }
         }
         // On the scene, not on the window's content: SwiftUI does not update a view out of the
@@ -357,7 +341,6 @@ struct yuedu_appApp: App {
                 // reliable moment to get buffered log lines onto disk.
                 switch newPhase {
                 case .background:
-                    resumesFromBackground = true
                     DiagnosticLog.shared.noteEnteredBackground()
                     // Book-source persistence moved off the main thread to stop iCloud
                     // sync blowing the scene-update watchdog; the cost is that a save
@@ -391,21 +374,8 @@ struct yuedu_appApp: App {
                         await AppDependencies.live.offlineDownloadManager
                             .reconcileInterruptedDownloads(store: bookStore)
                     }
-                    // Back from the background, merge with the cloud before the book on
-                    // screen is read on: another device may have moved it on while this
-                    // one was suspended, unaware (feedback #6: read to 15% on an
-                    // iPhone, the iPad that had only been suspended opened chapter 1).
-                    // Returning to the foreground also checks online books for new
-                    // chapters (throttled). Cold launch already kicked one off in
-                    // onAppear, after its sync; the first `.active` leaves it to that.
-                    let syncReason = resumesFromBackground && GlobalSettings.shared.iCloudAutoSync
-                        ? "foreground" : nil
-                    resumesFromBackground = false
-                    let launchRefreshes = launchOwnsChapterRefresh
-                    launchOwnsChapterRefresh = false
-                    if syncReason != nil || !launchRefreshes {
-                        syncThenRefreshChapters(syncReason: syncReason)
-                    }
+                    // Automatic iCloud sync and chapter refresh on foreground are disabled
+                    // in favor of on-demand sync/refresh so shelf & EPUB prewarm stay responsive.
                 }
                 // Seamless iCloud: push/merge when leaving the app, in background time.
                 if newPhase == .background, GlobalSettings.shared.iCloudAutoSync {
@@ -426,29 +396,7 @@ struct yuedu_appApp: App {
         bookSourceDeepLinkHandler.handle(url: url)
     }
 
-    /// The iCloud sync named by `syncReason` (none when nil), and the automatic chapter check
-    /// after it — never side by side. The sync applies the shelf it merged only if the shelf
-    /// did not change during the round trip (`BookStore.snapshotForSync`), and the check
-    /// changes every online book it finds new chapters for: run together, it voided the very
-    /// merge that brings another device's reading progress, which then waited for a later
-    /// sync. `metadataFill` changes the shelf in the foreground too and is not ordered here.
-    private func syncThenRefreshChapters(syncReason: String?) {
-        Task {
-            if let syncReason {
-                do {
-                    try await ICloudSyncManager.shared.sync(reason: syncReason)
-                } catch {
-                    AppLogger.sync("sync(\(syncReason)) ended: \(error.localizedDescription)", level: .notice)
-                }
-            }
-            // `.utility`: this walks every online book's table of contents through
-            // its source's bridge, and a chapter the reader opens meanwhile must
-            // not wait behind it (`BookSourceSession`'s turn queue).
-            Task(priority: .utility) {
-                await ChapterUpdater.refreshAll(bookStore: bookStore, auto: true)
-            }
-        }
-    }
+
 }
 
 // MARK: - Auto-Update Latest Chapters
