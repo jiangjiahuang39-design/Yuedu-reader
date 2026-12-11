@@ -338,7 +338,7 @@ final class EPUBBookService: @unchecked Sendable {
         // same PublicationSession and shared image cache as the reader adapter.
         // The reader still waits for images before constructing its layout owner,
         // so intrinsic image dimensions and pagination semantics remain unchanged.
-        let imagePrewarmTask = Task { @MainActor in
+        let imagePrewarmTask = Task(priority: .userInitiated) { @MainActor in
             let imageStartedAt = CACurrentMediaTime()
             AppLogger.parse("reader.prewarm.imageBegin spine=\(spine)")
             let images = await adapter.prefetchImages(
