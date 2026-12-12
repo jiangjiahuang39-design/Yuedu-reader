@@ -8,7 +8,7 @@ enum CrashContext {
 
     /// A random id for this install, kept across launches.
     static var installID: String {
-        let key = "yd_diagnostic_install_id"
+        let key = "yd_diagnostics_install_id"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
             return existing
         }
@@ -41,7 +41,7 @@ enum CrashContext {
             severity: .error,
             category: .general,
             message: "⚠️ non-fatal [\(domain)#\(code)] \(message)",
-            context: extra
+            detail: extra.isEmpty ? nil : extra.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "\n")
         )
     }
 
