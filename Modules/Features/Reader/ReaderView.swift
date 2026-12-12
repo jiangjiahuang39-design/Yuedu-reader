@@ -2269,7 +2269,21 @@ struct ReaderView: View {
                     autoReadRevealPage: autoReadRevealPage,
                     autoReadRevealHandle: autoReadRevealHandle,
                     onPageChanged: { newPage, visiblePosition in
-                        epubRenderer.recordOpeningPageShown(newPage, visible: visiblePosition, engine: ctEngine)
+                        let activeNavigator = readerNavigator
+                        let shouldDeferByteScan = activeNavigator?.isOpeningTransitionActive == true
+                        let didRecordOpeningShown = epubRenderer.recordOpeningPageShown(
+                            newPage,
+                            visible: visiblePosition,
+                            engine: ctEngine,
+                            deferByteScan: shouldDeferByteScan
+                        )
+                        if didRecordOpeningShown, shouldDeferByteScan, let activeNavigator {
+                            let renderer = epubRenderer
+                            Task { @MainActor in
+                                _ = await activeNavigator.awaitOpeningTransitionEnd()
+                                renderer.resumeOpeningByteScan(on: ctEngine)
+                            }
+                        }
                         scheduleCoreTextPageChanged(newPage, engine: ctEngine, visiblePosition: visiblePosition)
                     },
                     onTapZone: handleTouchAction,
