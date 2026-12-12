@@ -257,13 +257,25 @@ extension ReaderView {
             ensureChapterReady(chapterIndex: position.spineIndex, priority: .jump)
         }
         if usesCoreTextEPUB, let engine = epubRenderer.engine {
-            // 在线书需先触发/等待章节下载入缓存，再触发 CoreText 排版，避免空等 5 秒超时后才开始下载
-            var didTriggerLayout = false
-            if !isOnline || isChapterContentAvailable(at: position.spineIndex) {
-                didTriggerLayout = true
+            // 在线书需先触发/等待章节下载入缓存，再触发 CoreText 排版，避免空等 5 秒超时后才开始下载；
+            // 若期间被邻章预加载挤出缓存，则允许补排一次。
+            final class TOCLayoutRetryState: @unchecked Sendable {
+                var inFlight = false
+                var attempts = 0
+            }
+            let layoutState = TOCLayoutRetryState()
+            @MainActor
+            func triggerLayoutIfNeeded() {
+                guard !layoutState.inFlight, layoutState.attempts < 2 else { return }
+                layoutState.inFlight = true
+                layoutState.attempts += 1
                 Task { @MainActor in
-                    await engine.preloadChapter(at: position.spineIndex)
+                    _ = await engine.preloadChapter(at: position.spineIndex)
+                    layoutState.inFlight = false
                 }
+            }
+            if !isOnline || isChapterContentAvailable(at: position.spineIndex) {
+                triggerLayoutIfNeeded()
             }
             let deadline = ProcessInfo.processInfo.systemUptime + 5.0
             while ProcessInfo.processInfo.systemUptime < deadline,
@@ -273,12 +285,11 @@ extension ReaderView {
                     if case .failed = readerViewModel.chapterState(for: position.spineIndex) {
                         break
                     }
-                    if !didTriggerLayout, isChapterContentAvailable(at: position.spineIndex) {
-                        didTriggerLayout = true
-                        Task { @MainActor in
-                            await engine.preloadChapter(at: position.spineIndex)
-                        }
+                    if isChapterContentAvailable(at: position.spineIndex) {
+                        triggerLayoutIfNeeded()
                     }
+                } else {
+                    triggerLayoutIfNeeded()
                 }
                 try? await Task.sleep(for: .milliseconds(20))
             }
