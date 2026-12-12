@@ -337,7 +337,12 @@ struct BrowserLayoutConfigInputs: Sendable {
             cjkTypographyStyle: cjkTypographyStyle,
             // Scroll settings always carry false: a scroll column has no page bottom.
             bottomJustify: settings.bottomJustify,
-            centersSinglePage: centresSinglePage
+            centersSinglePage: centresSinglePage,
+            onPerformanceDiagnostic: { message in
+                #if DEBUG
+                AppLogger.parse("⏱ coretext.layout \(message)")
+                #endif
+            }
         )
     }
 }
