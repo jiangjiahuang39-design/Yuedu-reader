@@ -1936,6 +1936,7 @@ struct ReaderView: View {
         guard pendingTOCSelection == nil else { return }
         setReaderChromeVisible(false)
         sideDrawerController.open()
+        warmUpOnlineConnectionForTOC()
     }
 
     private func closeTOCDrawer() {
