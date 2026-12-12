@@ -593,8 +593,6 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         delegateStarted = true
         let targetSpine = (0..<resource.chapterCount).contains(initialSpineIndex) ? initialSpineIndex : 0
         await preloadChapter(at: targetSpine)
-        // Covers fallback pages and hosts which never deliver a matching visible callback.
-        delegate.resumeOpeningByteScan(reason: "targetPreloadFinished")
         #if DEBUG
         // Diagnostics hook: `-warmup-chapters <N>` preloads chapters 0..<N at
         // launch so a run covers gallery/album chapters without manual page
