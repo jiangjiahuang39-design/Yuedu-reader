@@ -286,20 +286,40 @@ extension ReaderView {
 
     func warmUpOnlineConnectionForTOC() {
         guard let currentBook = book, currentBook.isOnline else { return }
-        let chapterHostURL = currentBook.onlineChapters?
-            .lazy
-            .map(\.url)
-            .first { url in
-                let lower = url.lowercased()
-                return lower.hasPrefix("http://") || lower.hasPrefix("https://")
-            }
-        let sourceURL = currentBook.bookSourceId.flatMap { id in
-            BookSourceStore.shared.source(id: id)?.bookSourceUrl
+        let source = currentBook.bookSourceId.flatMap { id in
+            BookSourceStore.shared.source(id: id)
         }
-        let targetURL = chapterHostURL ?? sourceURL
-        guard let targetURL, !targetURL.isEmpty else { return }
+        // The hosts the source really talks to — learned from its own requests, then the
+        // literals in its rules. A `@js:` URL rule (七猫's `data:;base64,…` + `java.ajax`) names
+        // its host nowhere a guess could reach it, which is why this used to warm the source's
+        // own URL and the first jump still paid the handshake: 376 ms of `chapter.jsNet`
+        // against ~110 ms warm (diagnostics 2026-12-12).
+        var hosts = source.map { SourceWarmHosts.hosts(for: $0) } ?? []
+        let chapterOrigin = currentBook.onlineChapters?
+            .lazy
+            .compactMap { SourceWarmHosts.origin(of: $0.url) }
+            .first
+        if let chapterOrigin, !hosts.contains(chapterOrigin) {
+            hosts.insert(chapterOrigin, at: 0)
+        }
+        guard !hosts.isEmpty else { return }
+        // Built here so the task captures the session, not the source: creating one costs
+        // nothing until a rule runs JS.
+        let session = source.map { BookSourceSession.session(for: $0) }
+        AppLogger.parse("⟐ warm.hosts", context: [
+            "source": source?.bookSourceName ?? "?",
+            "hosts": hosts.joined(separator: " "),
+            "js": session == nil ? "none" : "warm"
+        ])
         Task.detached(priority: .utility) {
-            await WebFetcher.shared.warmUpConnectionIfNeeded(for: targetURL)
+            await withTaskGroup(of: Void.self) { group in
+                for host in hosts {
+                    group.addTask { await WebFetcher.shared.warmUpConnectionIfNeeded(for: host) }
+                }
+                if let session {
+                    group.addTask { await session.host.run { $0.warmUpScriptRuntime() } }
+                }
+            }
         }
     }
 
