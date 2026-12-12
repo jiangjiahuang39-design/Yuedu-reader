@@ -85,9 +85,11 @@ enum SourceWarmHosts {
         list.removeAll { $0 == origin }
         list.insert(origin, at: 0)
         if list.count > maxHosts { list.removeLast(list.count - maxHosts) }
-        learnedCache.withLock { $0[sourceUrl] = list }
+        // `withLock`'s body runs concurrently: it gets the finished value, not the `var`.
+        let updated = list
+        learnedCache.withLock { $0[sourceUrl] = updated }
         BookSourceRuntimeStateStore.shared.setSourceValue(
-            list.joined(separator: "\n"), for: sourceUrl, key: storeKey
+            updated.joined(separator: "\n"), for: sourceUrl, key: storeKey
         )
     }
 
