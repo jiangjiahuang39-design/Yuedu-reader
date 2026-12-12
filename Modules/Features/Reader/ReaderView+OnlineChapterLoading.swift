@@ -284,6 +284,25 @@ extension ReaderView {
         ensureChapterReady(chapterIndex: currentChapterIndex, priority: .jump)
     }
 
+    func warmUpOnlineConnectionForTOC() {
+        guard let currentBook = book, currentBook.isOnline else { return }
+        let chapterHostURL = currentBook.onlineChapters?
+            .lazy
+            .map(\.url)
+            .first { url in
+                let lower = url.lowercased()
+                return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+            }
+        let sourceURL = currentBook.bookSourceId.flatMap { id in
+            BookSourceStore.shared.source(id: id)?.bookSourceUrl
+        }
+        let targetURL = chapterHostURL ?? sourceURL
+        guard let targetURL, !targetURL.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            await WebFetcher.shared.warmUpConnectionIfNeeded(for: targetURL)
+        }
+    }
+
     // MARK: - 目錄's cache marks
 
     /// The chapters 目錄 marks as needing the network (回饋 #88): the cache as read when it
