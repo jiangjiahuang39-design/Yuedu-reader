@@ -21,7 +21,7 @@ final class LayoutCache<Value> {
     func set(_ key: Int, _ value: Value) {
         storage[key] = value
         if storage.count > capacity {
-            evictOne()
+            evictOne(excluding: key)
         }
     }
 
@@ -52,8 +52,11 @@ final class LayoutCache<Value> {
         }
     }
 
-    private func evictOne() {
-        guard let farthest = storage.keys.max(by: { distance($0) < distance($1) }) else { return }
+    private func evictOne(excluding excludedKey: Int? = nil) {
+        let candidates = storage.keys.filter { $0 != excludedKey }
+        guard let farthest = candidates.max(by: { distance($0) < distance($1) })
+            ?? storage.keys.max(by: { distance($0) < distance($1) })
+        else { return }
         storage[farthest] = nil
     }
 
