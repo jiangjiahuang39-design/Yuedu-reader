@@ -135,9 +135,9 @@ enum AuthRouteErrorClassifier {
             return gatewayError.isConnectivityFailure
         }
         let nsError = error as NSError
-        if nsError.domain == AuthErrorDomain {
-            return nsError.code == AuthErrorCode.networkError.rawValue
-                || nsError.code == AuthErrorCode.webNetworkRequestFailed.rawValue
+        if nsError.domain == "FIRAuthErrorDomain" {
+            // FirebaseAuth AuthErrorCode.networkError (17020) / webNetworkRequestFailed (17056)
+            return nsError.code == 17020 || nsError.code == 17056
         }
         return nsError.domain == NSURLErrorDomain
     }
