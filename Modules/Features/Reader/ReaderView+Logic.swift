@@ -220,12 +220,17 @@ extension ReaderView {
     /// out itself as they come into view.
     func preloadTOCChapterTarget(_ chapter: BookChapter) {
         let position = tocPosition(for: chapter, engine: epubRenderer.engine)
+        let isOnline = book?.isOnline == true
+        if isOnline, spineChapters.indices.contains(position.spineIndex) {
+            ensureChapterReady(chapterIndex: position.spineIndex, priority: .jump)
+        }
         if usesCoreTextEPUB, let engine = epubRenderer.engine {
             Task { @MainActor in
+                if isOnline, !isChapterContentAvailable(at: position.spineIndex) {
+                    return
+                }
                 await engine.preloadChapter(at: position.spineIndex)
             }
-        } else if spineChapters.indices.contains(position.spineIndex) {
-            ensureChapterReady(chapterIndex: position.spineIndex, priority: .jump)
         }
     }
 
@@ -247,26 +252,46 @@ extension ReaderView {
     func awaitTOCChapterTargetReady(_ chapter: BookChapter) async {
         if isTOCChapterTargetReady(chapter) { return }
         let position = tocPosition(for: chapter, engine: epubRenderer.engine)
+        let isOnline = book?.isOnline == true
+        if isOnline, spineChapters.indices.contains(position.spineIndex) {
+            ensureChapterReady(chapterIndex: position.spineIndex, priority: .jump)
+        }
         if usesCoreTextEPUB, let engine = epubRenderer.engine {
-            // 触发/复用预加载任务，但不死等整章分页结束：一旦首屏（或目标锚点）就绪立即放行
-            let preloadTask = Task { @MainActor in
-                await engine.preloadChapter(at: position.spineIndex)
+            // 在线书需先触发/等待章节下载入缓存，再触发 CoreText 排版，避免空等 5 秒超时后才开始下载
+            var didTriggerLayout = false
+            if !isOnline || isChapterContentAvailable(at: position.spineIndex) {
+                didTriggerLayout = true
+                Task { @MainActor in
+                    await engine.preloadChapter(at: position.spineIndex)
+                }
             }
             let deadline = ProcessInfo.processInfo.systemUptime + 5.0
             while ProcessInfo.processInfo.systemUptime < deadline,
                   !Task.isCancelled,
                   !isTOCChapterTargetReady(chapter) {
+                if isOnline {
+                    if case .failed = readerViewModel.chapterState(for: position.spineIndex) {
+                        break
+                    }
+                    if !didTriggerLayout, isChapterContentAvailable(at: position.spineIndex) {
+                        didTriggerLayout = true
+                        Task { @MainActor in
+                            await engine.preloadChapter(at: position.spineIndex)
+                        }
+                    }
+                }
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            _ = preloadTask
             return
         }
         if spineChapters.indices.contains(position.spineIndex) {
-            ensureChapterReady(chapterIndex: position.spineIndex, priority: .jump)
             let deadline = ProcessInfo.processInfo.systemUptime + 4.0
             while ProcessInfo.processInfo.systemUptime < deadline,
                   !Task.isCancelled,
                   !isChapterContentAvailable(at: position.spineIndex) {
+                if case .failed = readerViewModel.chapterState(for: position.spineIndex) {
+                    break
+                }
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
