@@ -39,8 +39,39 @@ actor WebFetcher {
     /// Nonisolated so the request/response path can run off the actor's executor.
     nonisolated private let session: URLSession
 
+    private var warmedHosts: Set<String> = []
+
     init(session: URLSession? = nil) {
         self.session = session ?? URLSession.sourceSites(Self.defaultSessionConfiguration())
+    }
+
+    /// Pre-warms DNS + TLS for a host on both `WebFetcher`'s session and `LegadoJSBridge.requestSession`
+    /// once per session so the first TOC jump doesn't pay cold-start handshake latency.
+    func warmUpConnectionIfNeeded(for urlString: String) async {
+        guard let components = URLComponents(string: urlString),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host, !host.isEmpty else {
+            return
+        }
+        let hostKey = "\(scheme)://\(host)\(components.port.map { ":\($0)" } ?? "")"
+        guard warmedHosts.insert(hostKey).inserted,
+              let probeURL = URL(string: "\(hostKey)/") else {
+            return
+        }
+        var request = URLRequest(url: probeURL)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 2.0
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+
+        let webSession = self.session
+        async let webWarmup: Void = {
+            _ = try? await webSession.data(for: request)
+        }()
+        async let jsWarmup: Void = {
+            _ = try? await LegadoJSBridge.requestSession.data(for: request)
+        }()
+        _ = await (webWarmup, jsWarmup)
     }
 
     /// How long a source's request may take: Legado's OkHttp client (`HttpHelper.okHttpClient`,
