@@ -884,10 +884,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
             readerTransform: readerTransform,
             readerCornerRadius: readerCornerRadius,
             readerMasksToBounds: cardCornerRadius > 0,
-            readerAlpha: ReaderCardTransitionMath.phase(
-                p,
-                in: ReaderCardTransitionMath.contentRevealPhase
-            ),
+            readerAlpha: 1,
             backdropAlpha: 0,
             shadowViewAlpha: 1,
             shadowFrame: visual.frame,
