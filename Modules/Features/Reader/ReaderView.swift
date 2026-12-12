@@ -1981,19 +1981,19 @@ struct ReaderView: View {
                 return
             }
 
-            // 抽屉 ~280ms 收回尾段同步让纸张遮罩淡入（~130ms），两者在 ~290ms 对齐收尾
-            try? await Task.sleep(for: .milliseconds(165))
+            // 抽屉收回途中（~65ms）即同步启动纸张遮罩淡入（~190ms），与抽屉退场在 ~255ms 对齐收尾，消除旧章静止暴露感
+            try? await Task.sleep(for: .milliseconds(65))
             guard !Task.isCancelled, readerIsOnScreen else {
                 if pendingTOCSelection == token { pendingTOCSelection = nil }
                 tocJumpWaitingForContent = false
                 tocJumpPaperVeilOpacity = 0
                 return
             }
-            withAnimation(.easeInOut(duration: 0.13)) {
+            withAnimation(.easeInOut(duration: 0.19)) {
                 tocJumpPaperVeilOpacity = 1
             }
 
-            try? await Task.sleep(for: .milliseconds(125))
+            try? await Task.sleep(for: .milliseconds(195))
             if pendingTOCSelection == token {
                 pendingTOCSelection = nil
             }
@@ -2003,7 +2003,9 @@ struct ReaderView: View {
                 return
             }
 
+            var didWaitForContent = false
             if !isTOCChapterTargetReady(chapter) {
+                didWaitForContent = true
                 withAnimation(.easeIn(duration: 0.10)) {
                     tocJumpWaitingForContent = true
                 }
@@ -2016,13 +2018,14 @@ struct ReaderView: View {
             }
 
             jumpToTOCEntry(chapter)
-            try? await Task.sleep(for: .milliseconds(32))
+            // 已就绪章节保留 ~110ms 纯纸面留白呼吸感；刚经历网络等待的章节仅留 32ms 提交首帧
+            try? await Task.sleep(for: .milliseconds(didWaitForContent ? 32 : 110))
             guard !Task.isCancelled else {
                 tocJumpWaitingForContent = false
                 tocJumpPaperVeilOpacity = 0
                 return
             }
-            withAnimation(.easeOut(duration: 0.20)) {
+            withAnimation(.easeInOut(duration: 0.22)) {
                 tocJumpWaitingForContent = false
                 tocJumpPaperVeilOpacity = 0
             }
