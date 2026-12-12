@@ -39,14 +39,16 @@ actor WebFetcher {
     /// Nonisolated so the request/response path can run off the actor's executor.
     nonisolated private let session: URLSession
 
-    private var warmedHosts: Set<String> = []
+    private var warmedHosts: [String: Date] = [:]
+    /// An idle connection does not stay open for the whole run, so a warm-up expires.
+    private static let warmUpLifetime: TimeInterval = 60
 
     init(session: URLSession? = nil) {
         self.session = session ?? URLSession.sourceSites(Self.defaultSessionConfiguration())
     }
 
     /// Pre-warms DNS + TLS for a host on both `WebFetcher`'s session and `LegadoJSBridge.requestSession`
-    /// once per session so the first TOC jump doesn't pay cold-start handshake latency.
+    /// at most once per `warmUpLifetime` so a TOC jump doesn't pay cold-start handshake latency.
     func warmUpConnectionIfNeeded(for urlString: String) async {
         guard let components = URLComponents(string: urlString),
               let scheme = components.scheme?.lowercased(),
@@ -55,10 +57,12 @@ actor WebFetcher {
             return
         }
         let hostKey = "\(scheme)://\(host)\(components.port.map { ":\($0)" } ?? "")"
-        guard warmedHosts.insert(hostKey).inserted,
-              let probeURL = URL(string: "\(hostKey)/") else {
+        let now = Date()
+        if let warmedAt = warmedHosts[hostKey], now.timeIntervalSince(warmedAt) < Self.warmUpLifetime {
             return
         }
+        guard let probeURL = URL(string: "\(hostKey)/") else { return }
+        warmedHosts[hostKey] = now
         func makeHeadRequest() -> URLRequest {
             var req = URLRequest(url: probeURL)
             req.httpMethod = "HEAD"
