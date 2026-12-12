@@ -22,14 +22,27 @@ final class EPUBPageRenderer: ObservableObject {
     // Consumed by the paged host, not by a layout completion or an estimated page.
     private var pendingPageShownTrace: (bookID: String, target: CoreTextReadingPosition, start: TimeInterval, ready: TimeInterval)?
 
-    func recordOpeningPageShown(_ page: Int, visible: CoreTextReadingPosition?, engine host: any PageRenderingProvider) {
+    @discardableResult
+    func recordOpeningPageShown(
+        _ page: Int,
+        visible: CoreTextReadingPosition?,
+        engine host: any PageRenderingProvider,
+        deferByteScan: Bool = false
+    ) -> Bool {
         guard let trace = pendingPageShownTrace, engine === host,
               let visible, visible.spineIndex == trace.target.spineIndex,
-              let targetPage = host.pageIndex(for: trace.target), targetPage == page else { return }
+              let targetPage = host.pageIndex(for: trace.target), targetPage == page else { return false }
         pendingPageShownTrace = nil
         let gap = Int(((SourcePerfTrace.now - trace.ready) * 1000).rounded())
         SourcePerfTrace.event("targetPageShown", "bookID=\(trace.bookID) spine=\(visible.spineIndex) targetOffset=\(trace.target.charOffset) page=\(page)")
         SourcePerfTrace.record("reader.open.targetPageShown", "signal=visiblePageCallback spine=\(visible.spineIndex) targetOffset=\(trace.target.charOffset) page=\(page) readyToShownMs=\(gap)", since: trace.start, thresholdMs: 0)
+        if !deferByteScan {
+            (host as? BrowserLayoutPageEngine)?.openingTargetWasShown()
+        }
+        return true
+    }
+
+    func resumeOpeningByteScan(on host: any PageRenderingProvider) {
         (host as? BrowserLayoutPageEngine)?.openingTargetWasShown()
     }
 
