@@ -85,6 +85,11 @@ class ModernParserBridge {
     }
     private var _jsEngine: JSCoreEngine?
 
+    /// Stands the JS runtime (and jsLib) up ahead of the first rule that needs it.
+    func warmUpScriptRuntime() {
+        _ = jsEngine
+    }
+
     private let loginManager: LoginManager
     private let runtimeStateStore: BookSourceRuntimeStateStore
     /// Where the source's own JS requests go (`java.ajax`, `java.connect`, …). Production
@@ -685,6 +690,8 @@ class ModernParserBridge {
         // networkHandler runs on the jsEngine serial queue thread — blocking via
         // semaphore here is intentional and safe (dedicated thread, not the global pool).
         engine.networkHandler = { [weak self] request, declaredCharset in
+            // The host a script really calls (`java.ajax`, URLs with options), for TOC warm-up.
+            SourceWarmHosts.record(urlString: request.url?.absoluteString ?? "", sourceUrl: sourceUrl)
             let reviewSummaryCacheKey = self.map { "\(sourceUrl)#\($0.sourceRuleData.source.lastUpdateTime)" }
             let isReviewSummaryRequest = Self.isChapterReviewSummaryRequest(request)
             var ownsReviewRequest = false
@@ -2916,6 +2923,11 @@ class ModernParserBridge {
         // every cacheable page to `URLCache.shared`'s Cache.db, and capped a host at 6
         // connections.
         let requestSession = self.requestSession
+        // Remember where this source's requests really go, so the next TOC open can warm them.
+        SourceWarmHosts.record(
+            urlString: request.url?.absoluteString ?? "",
+            sourceUrl: sourceRuleData.source.bookSourceUrl
+        )
         do {
             // Honor the source's `concurrentRate` budget (per-source anti-ban
             // throttle) around the actual network round-trip only.
