@@ -59,17 +59,22 @@ actor WebFetcher {
               let probeURL = URL(string: "\(hostKey)/") else {
             return
         }
-        var request = URLRequest(url: probeURL)
-        request.httpMethod = "HEAD"
-        request.timeoutInterval = 2.0
-        request.cachePolicy = .reloadIgnoringLocalCacheData
+        func makeHeadRequest() -> URLRequest {
+            var req = URLRequest(url: probeURL)
+            req.httpMethod = "HEAD"
+            req.timeoutInterval = 2.0
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            return req
+        }
 
         let webSession = self.session
+        let webRequest = makeHeadRequest()
+        let jsRequest = makeHeadRequest()
         async let webWarmup: Void = {
-            _ = try? await webSession.data(for: request)
+            _ = try? await webSession.data(for: webRequest)
         }()
         async let jsWarmup: Void = {
-            _ = try? await LegadoJSBridge.requestSession.data(for: request)
+            _ = try? await LegadoJSBridge.requestSession.data(for: jsRequest)
         }()
         _ = await (webWarmup, jsWarmup)
     }
