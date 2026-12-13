@@ -155,7 +155,9 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         let extractionStart = SourcePerfTrace.now
         let sources: Set<String>
         do {
-            sources = try HTMLResourceReferences.imageSources(in: html)
+            sources = try await Task.detached(priority: .userInitiated) {
+                try HTMLResourceReferences.imageSources(in: html)
+            }.value
             SourcePerfTrace.record(
                 "browser.image.extract",
                 "spine=\(index) count=\(sources.count) htmlBytes=\(html.utf8.count)",
@@ -243,7 +245,10 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
                 thresholdMs: 0
             )
             let decodeStart = SourcePerfTrace.now
-            guard let image = UIImage(data: response.data) else {
+            let imageData = response.data
+            guard let image = await Task.detached(priority: .userInitiated, operation: {
+                UIImage(data: imageData)
+            }).value else {
                 SourcePerfTrace.record(
                     "browser.image.decode",
                     "spine=\(index) result=miss bytes=\(response.data.count) url=\(url.lastPathComponent)",
