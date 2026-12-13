@@ -88,14 +88,30 @@ enum EPUBStylesheetIngestion {
             }
             linkedHrefCount = linkedHrefs.count
 
-            // Read linked stylesheet resources concurrently before processing any of them.
+            // Reuse already-processed book-wide linked stylesheets across chapters of the same book
+            // before touching the publication archive, avoiding redundant ZIP reads and regex transforms.
+            var linkedResults: [String: EPUBStyleResolver.ProcessedStylesheet] = [:]
+            var uncachedLinkedHrefs: [String] = []
+            for href in linkedHrefs {
+                if let cachedOutcome = await coordinator.cachedOutcome(forCacheKey: href) {
+                    linkedResults[href] = cachedOutcome.result
+                    if outcomeByCacheKey[href] == nil {
+                        outcomeByCacheKey[href] = cachedOutcome
+                        collectedOutcomes.append(cachedOutcome)
+                    }
+                } else {
+                    uncachedLinkedHrefs.append(href)
+                }
+            }
+
+            // Read only uncached linked stylesheet resources concurrently before processing them.
             // A linked sheet may also be imported by another sheet (for example fonts.css
             // imported by main.css); the collection-scoped resource cache coalesces those
             // reads. Processing and inlining remain sequential below, preserving source and
             // @import cascade order exactly as before.
             let linkedPrefetchStarted = ProcessInfo.processInfo.systemUptime
-            if !linkedHrefs.isEmpty {
-                let resourceURLs = linkedHrefs.map { resourceProvider.resourceURL(for: $0) }
+            if !uncachedLinkedHrefs.isEmpty {
+                let resourceURLs = uncachedLinkedHrefs.map { resourceProvider.resourceURL(for: $0) }
                 await withTaskGroup(of: Void.self) { group in
                     var nextIndex = 0
                     let workerCount = min(4, resourceURLs.count)
@@ -117,7 +133,7 @@ enum EPUBStylesheetIngestion {
                 }
             }
             let linkedPrefetchMs = Int(((ProcessInfo.processInfo.systemUptime - linkedPrefetchStarted) * 1000).rounded())
-            AppLogger.parse("reader.css.linkedPrefetch count=\(linkedHrefCount) concurrency=4 elapsedMs=\(linkedPrefetchMs)")
+            AppLogger.parse("reader.css.linkedPrefetch count=\(linkedHrefCount) uncached=\(uncachedLinkedHrefs.count) concurrency=4 elapsedMs=\(linkedPrefetchMs)")
 
             // Capture the exact old processedCSS array before authored-node
             // processing. Remove this replay only after Current is retired.
@@ -141,7 +157,6 @@ enum EPUBStylesheetIngestion {
             }
             // Per-collection memo avoids reading a linked resource twice for
             // the two order projections; the adapter owns the chapter cache.
-            var linkedResults: [String: EPUBStyleResolver.ProcessedStylesheet] = [:]
             var loadFailures: [String: String] = [:]
             func load(_ href: String) async -> EPUBStyleResolver.ProcessedStylesheet? {
                 if let result = linkedResults[href] { return result }
