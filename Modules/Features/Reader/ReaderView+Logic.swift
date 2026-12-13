@@ -433,10 +433,14 @@ extension ReaderView {
             if case .notifyChapterDataChanged = entryAction {
                 submitChapterContentRefresh(chapterIndex: idx, update: .available)
             }
+            chapterJumpPreloadTask?.cancel()
             let jumpGen = chapterJumpGeneration
-            Task(priority: .utility) { @MainActor in
+            chapterJumpPreloadTask = Task { @MainActor in
                 // Stagger neighbor pagination after a chapter jump so active page rendering,
                 // HUD updates, and rapid consecutive TOC jumps settle without contention.
+                // Run at default/userInitiated priority after the sleep so CoreText layout
+                // stays on performance cores (~45ms) instead of stalling on efficiency cores
+                // (~160ms) if the user quickly jumps into that neighbor.
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled,
                       jumpGen == chapterJumpGeneration,
