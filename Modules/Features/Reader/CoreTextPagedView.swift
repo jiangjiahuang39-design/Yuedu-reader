@@ -1618,25 +1618,37 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             let replacesHeldPlaceholder = spineIndex.map {
                 placeholderNeighbours.layoutLanded(forChapter: $0)
             } ?? false
-            if let spineIndex,
-               !replacesHeldPlaceholder,
+            if !replacesHeldPlaceholder,
                pendingNavigation == nil,
                externalTargetPosition == nil,
                let visible = readingPage(of: pageViewController),
-               let visiblePosition = committedReadingPosition(of: visible),
-               visiblePosition.spineIndex != spineIndex,
-               // Around a mid spine the spread's other page is on screen too, and can
-               // be the 載入中 page of the chapter that just landed.
-               !(usesMidSpine && (pageViewController.viewControllers ?? []).contains {
-                   committedReadingPosition(of: $0)?.spineIndex == spineIndex
-               }) {
-                // Another chapter landed; the reader's page is untouched, and so is where on it
-                // they are. Its start would overwrite a restored place mid-page (回饋中心 #247).
-                let position = settledPosition(of: visible, readerDriven: false) ?? visiblePosition
-                if let page = currentEngine.pageIndex(for: position) {
-                    publishCurrentPage(page, position: position, notify: true)
+               let visiblePosition = committedReadingPosition(of: visible) {
+                let isOtherChapterReady: Bool
+                if let spineIndex {
+                    isOtherChapterReady = visiblePosition.spineIndex != spineIndex
+                        && !(usesMidSpine && (pageViewController.viewControllers ?? []).contains {
+                            committedReadingPosition(of: $0)?.spineIndex == spineIndex
+                        })
+                } else {
+                    let hasPlaceholderInSpread = usesMidSpine && (pageViewController.viewControllers ?? []).contains {
+                        isPlaceholderDisplay($0)
+                    }
+                    let visiblePageIndex = (visible as? (any PageIndexProviding & UIViewController))
+                        .map { currentPageIndex(of: $0) }
+                    isOtherChapterReady = !hasPlaceholderInSpread
+                        && (currentCoreTextPosition == nil || currentCoreTextPosition == visiblePosition)
+                        && visiblePageIndex != nil
+                        && currentEngine.pageIndex(for: visiblePosition) == visiblePageIndex
                 }
-                return
+                if isOtherChapterReady {
+                    // Another chapter landed (or global rebuild left the visible page unchanged);
+                    // the reader's page is untouched, and so is where on it they are.
+                    let position = settledPosition(of: visible, readerDriven: false) ?? visiblePosition
+                    if let page = currentEngine.pageIndex(for: position) {
+                        publishCurrentPage(page, position: position, notify: true)
+                    }
+                    return
+                }
             }
             guard stackWriteGate.request(.chapterReady) == .performNow else { return }
             let engine = currentEngine
