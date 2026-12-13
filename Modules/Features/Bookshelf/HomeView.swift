@@ -826,6 +826,41 @@ struct HomeView: View {
                         handleDebugOpenBookIfNeeded()
                     }
                     #endif
+                    // Shelf-idle prewarm: readers usually tap a book ~1s after the
+                    // shelf appears, and the cold session parse alone is ~690ms.
+                    // Warm the most recently read local books now so the tap
+                    // finds the session / target chapter / CSS / images ready.
+                    // Runs before the direction inspection below, most recent
+                    // book first; repeated appears are cheap (cache hits).
+                    .task(priority: .utility) {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        if Task.isCancelled || readerCoordinator.isReaderPresented { return }
+                        if ProcessInfo.processInfo.isLowPowerModeEnabled { return }
+                        let candidates = store.books
+                            .filter { !$0.isOnline && $0.remoteSource == nil }
+                            .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
+                            .prefix(2)
+                        let prewarmStore = store
+                        for book in candidates {
+                            if Task.isCancelled || readerCoordinator.isReaderPresented { return }
+                            switch book.resolvedPipelineKind {
+                            case .epub:
+                                AppLogger.info("⟐ shelf.prewarm epub bookID=\(book.id)")
+                                await EPUBBookService.shared.prewarmTargetChapter(for: book, using: prewarmStore)
+                            case .txt:
+                                let name = book.contentFilename.lowercased()
+                                guard !name.hasSuffix(".md"), !name.hasSuffix(".markdown") else { continue }
+                                AppLogger.info("⟐ shelf.prewarm txt bookID=\(book.id)")
+                                TXTReaderPreparationService.prewarm(
+                                    url: StorageLocations.bookFile(book.contentFilename),
+                                    bookId: book.id,
+                                    bookTitle: book.title
+                                )
+                            default:
+                                continue
+                            }
+                        }
+                    }
                     .task(priority: .utility) {
                         try? await Task.sleep(nanoseconds: 300_000_000)
                         let localEPUBs = store.books
