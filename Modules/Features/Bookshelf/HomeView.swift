@@ -833,7 +833,10 @@ struct HomeView: View {
                     // Runs before the direction inspection below, most recent
                     // book first; repeated appears are cheap (cache hits).
                     .task(priority: .utility) {
-                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        // Just yield so the shelf's first frame is not starved; the
+                        // EPUB session parse is the long pole of a cold open, so it
+                        // should start as early as the shelf exists.
+                        await Task.yield()
                         if Task.isCancelled || readerCoordinator.isReaderPresented { return }
                         if ProcessInfo.processInfo.isLowPowerModeEnabled { return }
                         let candidates = Array(
