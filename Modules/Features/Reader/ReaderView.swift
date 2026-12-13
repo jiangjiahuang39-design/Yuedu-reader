@@ -2145,13 +2145,14 @@ struct ReaderView: View {
         let holdStart = ProcessInfo.processInfo.systemUptime
         // A paged open whose first page is (or is about to be) laid out can replace
         // the loading chrome once the opening cover hides the inner page, instead
-        // of waiting out the whole transition (~0.7s). Eligible: TXT and online
-        // books (their engine start lays out the target page, then flips
-        // `isCoreTextReady`) and warm-engine EPUB reuse. A cold EPUB keeps the old
-        // hold: its first view creation costs 400ms+ on the main thread.
+        // of waiting out the whole transition (~0.7s). Eligible: every paged
+        // CoreText open (TXT, online, and EPUB warm or cold) — the engine's start
+        // lays out the target page and then flips `isCoreTextReady`. Cold EPUB was
+        // once excluded on the belief that first view creation costs 400ms+, but
+        // the log's `readyToShownMs` is ready->shown INCLUDING the hold wait
+        // (it tracks contentHold + ~40ms), so the view itself is cheap.
         let canSwapEarly = !effectiveScrollMode
             && !usesFixedLayoutRenderer
-            && (!isEPUB || epubRenderer.reusedLaidOutWarmEngine)
         Task { @MainActor in
             var released = false
             if canSwapEarly {
