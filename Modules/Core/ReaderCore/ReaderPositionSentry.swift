@@ -313,7 +313,7 @@ final class ReaderPositionSentry {
         // threshold is meant to be **deleted** once there are numbers rather than
         // re-guessed. It is `notice`, so it survives with verbose off.
         let spineDelta = position.spineIndex - previous.spineIndex
-        if !readerDriven {
+        if !readerDriven, position != previous {
             report(
                 localized("位置變動沒有來源"),
                 english: "the reading position changed with nothing accounting for it",
