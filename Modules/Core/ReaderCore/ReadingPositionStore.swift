@@ -16,6 +16,46 @@ extension ReadingPositionStore {
     func countsPictures(for bookId: String) -> Bool { true }
 }
 
+private final class ReadingPositionMemoryCache: @unchecked Sendable {
+    static let shared = ReadingPositionMemoryCache()
+
+    struct Key: Hashable {
+        let basePath: String
+        let bookId: String
+    }
+
+    struct Entry {
+        let position: CoreTextReadingPosition
+        let textVersion: Int?
+        let modifiedAt: Date?
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: Entry] = [:]
+
+    func get(basePath: String, bookId: String, modifiedAt: Date?) -> Entry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[Key(basePath: basePath, bookId: bookId)],
+              entry.modifiedAt == modifiedAt else {
+            return nil
+        }
+        return entry
+    }
+
+    func set(_ entry: Entry, basePath: String, bookId: String) {
+        lock.lock()
+        entries[Key(basePath: basePath, bookId: bookId)] = entry
+        lock.unlock()
+    }
+
+    func invalidate(basePath: String, bookId: String) {
+        lock.lock()
+        entries.removeValue(forKey: Key(basePath: basePath, bookId: bookId))
+        lock.unlock()
+    }
+}
+
 final class JSONFileReadingPositionStore: ReadingPositionStore {
     private let baseURL: URL
     private let encoder = JSONEncoder()
@@ -23,6 +63,10 @@ final class JSONFileReadingPositionStore: ReadingPositionStore {
 
     init(baseURL: URL = StorageLocations.readingPosition) {
         self.baseURL = baseURL
+    }
+
+    private var cacheBasePath: String {
+        baseURL.standardizedFileURL.path
     }
 
     private func fileURL(for bookId: String) -> URL {
@@ -35,6 +79,12 @@ final class JSONFileReadingPositionStore: ReadingPositionStore {
         guard let data = try? encoder.encode(StoredPosition(position, textVersion: textVersion)) else { return }
         let url = fileURL(for: bookId)
         try? data.write(to: url, options: .atomic)
+        let modifiedAt = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        ReadingPositionMemoryCache.shared.set(
+            ReadingPositionMemoryCache.Entry(position: position, textVersion: textVersion, modifiedAt: modifiedAt),
+            basePath: cacheBasePath,
+            bookId: bookId
+        )
         // Debounce the cloud push: positions save on every page turn, so writing
         // each one directly would flood Firestore.
         Task { @MainActor in
@@ -49,15 +99,46 @@ final class JSONFileReadingPositionStore: ReadingPositionStore {
 
     func loadSync(for bookId: String) -> CoreTextReadingPosition? {
         let url = fileURL(for: bookId)
+        let basePath = cacheBasePath
+        let modifiedAt = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        if let modifiedAt,
+           let cached = ReadingPositionMemoryCache.shared.get(basePath: basePath, bookId: bookId, modifiedAt: modifiedAt) {
+            if ConvertedTextVersions.shared.version(for: bookId) != nil {
+                guard ConvertedTextVersions.shared.indexesReadText(cached.textVersion, bookId: bookId) else {
+                    AppLogger.cache("[ConvertedText] position of another text version not restored bookId=\(bookId) stamp=\(cached.textVersion.map(String.init) ?? "none")", level: .notice)
+                    return nil
+                }
+            }
+            return cached.position
+        }
         guard FileManager.default.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url) else {
+            ReadingPositionMemoryCache.shared.invalidate(basePath: basePath, bookId: bookId)
             AppLogger.cache("[ProgressTrace][PositionStore] load bookId=\(bookId) result=miss")
             return nil
         }
-        let position = try? decoder.decode(CoreTextReadingPosition.self, from: data)
+        let stored = try? decoder.decode(StoredPosition.self, from: data)
+        let position = stored.map {
+            CoreTextReadingPosition(
+                spineIndex: $0.spineIndex,
+                charOffset: $0.charOffset,
+                translationOffset: $0.translationOffset
+            )
+        } ?? (try? decoder.decode(CoreTextReadingPosition.self, from: data))
+        if let position {
+            ReadingPositionMemoryCache.shared.set(
+                ReadingPositionMemoryCache.Entry(
+                    position: position,
+                    textVersion: stored?.textVersion,
+                    modifiedAt: modifiedAt
+                ),
+                basePath: basePath,
+                bookId: bookId
+            )
+        }
         AppLogger.cache("[ProgressTrace][PositionStore] load bookId=\(bookId) spine=\(position?.spineIndex.description ?? "nil") charOffset=\(position?.charOffset.description ?? "nil")")
         if position != nil, ConvertedTextVersions.shared.version(for: bookId) != nil {
-            let stamp = (try? decoder.decode(StoredPosition.self, from: data))?.textVersion
+            let stamp = stored?.textVersion
             guard ConvertedTextVersions.shared.indexesReadText(stamp, bookId: bookId) else {
                 // Its offsets index another text. The reader's first save replaces it at this
                 // device's version: last writer wins, as across devices.
@@ -161,6 +242,7 @@ final class JSONFileReadingPositionStore: ReadingPositionStore {
             let stored = StoredPosition(item.position, countsPictures: item.countsPictures, textVersion: item.textVersion)
             do {
                 try encoder.encode(stored).write(to: url, options: .atomic)
+                ReadingPositionMemoryCache.shared.invalidate(basePath: cacheBasePath, bookId: item.bookId)
                 written += 1
                 AppLogger.cache("[ProgressTrace][PositionStore] synced bookId=\(item.bookId) spine=\(item.spineIndex) charOffset=\(item.charOffset)")
             } catch {
