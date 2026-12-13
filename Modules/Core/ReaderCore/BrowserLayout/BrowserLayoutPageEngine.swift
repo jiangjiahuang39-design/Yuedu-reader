@@ -528,7 +528,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
     }
     private var displayListCache: [Int: PageArtifacts] = [:]
     private var displayListCacheBytes: [Int: Int64] = [:]
-    private var cachedBookCJKStyle: (bookID: String, conversion: ReaderTextConversion, style: CJKTypographyStyle)?
+    private var cachedBookCJKStyle: [String: CJKTypographyStyle] = [:]
 
     /// Engine mode for THIS engine, fixed at construction.
     ///
@@ -1104,18 +1104,16 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         // reader will show, after 繁簡轉換. Reuse the book-wide resolved CJK typography style
         // across chapters of the same book and conversion mode instead of rescanning HTML tags.
         let cjkTypographyStyle: CJKTypographyStyle
-        if let bookID = settings.bookID,
-           let cached = cachedBookCJKStyle,
-           cached.bookID == bookID,
-           cached.conversion == settings.textConversion {
-            cjkTypographyStyle = cached.style
+        let cjkCacheKey = settings.bookID.map { "\($0)|\(settings.textConversion)" }
+        if let key = cjkCacheKey, let cached = cachedBookCJKStyle[key] {
+            cjkTypographyStyle = cached
         } else {
             let resolved = CJKTypographyStyleResolver.shared.style(
                 for: CJKTypographyStyleResolver.textSample(fromHTML: html).converted(to: settings.textConversion),
                 book: settings.bookID, conversion: settings.textConversion,
                 declaredLanguage: resource.declaredLanguage)
-            if let bookID = settings.bookID {
-                cachedBookCJKStyle = (bookID: bookID, conversion: settings.textConversion, style: resolved)
+            if let key = cjkCacheKey {
+                cachedBookCJKStyle[key] = resolved
             }
             cjkTypographyStyle = resolved
         }
