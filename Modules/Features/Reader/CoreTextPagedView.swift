@@ -1670,6 +1670,18 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 targetPage = fallbackPage
                 freshVC = displayViewController(at: targetPage)
             }
+            if !replacesHeldPlaceholder,
+               pendingNavigation == nil,
+               externalTargetPosition == nil,
+               let visible = readingPage(of: pageViewController),
+               !isPlaceholderDisplay(visible),
+               !isPlaceholderDisplay(freshVC),
+               let visiblePage = (visible as? (any PageIndexProviding & UIViewController)).map({ currentPageIndex(of: $0) }),
+               visiblePage == targetPage,
+               committedReadingPosition(of: visible) == committedReadingPosition(of: freshVC) {
+                return
+            }
+
             AppLogger.render(
                 "[StartupTrace][ReaderView.Coordinator] handleChapterReady targetPage=\(targetPage) fallbackPage=\(fallbackPage)"
             )
