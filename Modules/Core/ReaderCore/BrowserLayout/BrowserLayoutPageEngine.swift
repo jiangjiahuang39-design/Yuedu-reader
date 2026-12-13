@@ -659,7 +659,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             guard generation == layoutGeneration else { return .supersededByGeneration }
             return settledOutcome(spineIndex, laidOut: .laidOut)
         }
-        let task = Task { [weak self] in
+        let task = Task(priority: .userInitiated) { [weak self] in
             guard let self, self.isCurrentWork(generation) else { return }
             await self.preloadChapterInternal(spineIndex, generation: generation)
             // An older cancelled task must not erase a replacement preload.
@@ -927,7 +927,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             let prepareStart = SourcePerfTrace.now
             SourcePerfTrace.event("browser.layout.prepare.begin", "spine=\(spineIndex)")
             let facts = try await owner.prepare()
-            SourcePerfTrace.record("browser.prepare", "spine=\(spineIndex)", since: prepareStart, thresholdMs: 0)
+            SourcePerfTrace.record("browser.prepare", "spine=\(spineIndex)", since: prepareStart, thresholdMs: 0, mainThreadStallBreadcrumb: false)
             SourcePerfTrace.event("browser.layout.prepare.end", "spine=\(spineIndex)")
             guard isCurrentWork(generation) else { return }
             if let backgroundSource = facts.backgroundImageSource, store.image(for: backgroundSource) == nil {
@@ -1857,9 +1857,16 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             themeTextColor: themeTextColor,
             readerBackgroundImage: currentReaderBackgroundImage()
         )
+        if spine == 0,
+           let target = initialPageTarget,
+           target.spineIndex != 0,
+           browserChapters[target.spineIndex] == nil {
+            return placeholder
+        }
         Task { [weak self] in
             guard let self else { return }
-            await self.preloadChapter(at: spine)
+            let outcome = await self.preloadChapter(at: spine)
+            guard outcome == .alreadyLaidOut else { return }
             guard self.browserChapters[spine] != nil
                     || self.chapterLayoutStates[spine]?.isTerminal == true else { return }
             self.onChapterReady?(spine)
@@ -1915,7 +1922,8 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
             )
             Task { [weak self] in
                 guard let self else { return }
-                await self.preloadChapter(at: spine)
+                let outcome = await self.preloadChapter(at: spine)
+                guard outcome == .alreadyLaidOut else { return }
                 let stillBrowser: Bool
                 switch self.choices[spine] {
                 case .browser: stillBrowser = true
