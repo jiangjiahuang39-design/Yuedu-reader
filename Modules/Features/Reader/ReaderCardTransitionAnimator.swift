@@ -161,12 +161,11 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
             if toView.frame.isEmpty { toView.frame = container.bounds }
             container.insertSubview(toView, belowSubview: fromView)
             toView.layoutIfNeeded()
+            // On pop, the shelf destination must be inserted and laid out before
+            // resolving its live cover frame; recently-read sorting and rotation
+            // may have moved the card while the reader was open.
+            container.layoutIfNeeded()
         }
-
-        // On pop, the shelf destination must be inserted and laid out before
-        // resolving its live cover frame; recently-read sorting and rotation
-        // may have moved the card while the reader was open.
-        container.layoutIfNeeded()
         let closedFrame = resolvedClosedFrame(in: container, fullFrame: fullFrame)
 
         // The live reader view is the transition's paper. No snapshots: a
