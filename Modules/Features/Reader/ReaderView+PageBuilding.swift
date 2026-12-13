@@ -430,7 +430,7 @@ extension ReaderView {
         }
     }
 
-    func loadContent() {
+    func loadContent(refreshRestore: Bool = true) {
         // ⟐ infinite-loading probe: if reloads are being swallowed here, the
         // pipeline flag was left dangling by an earlier aborted load.
         guard !isLoadingPipeline else {
@@ -443,7 +443,9 @@ extension ReaderView {
         // 重試 on 「無法開啟書籍」 comes through here, back to the opening state.
         bookOpenFailure = nil
         isRestoringPosition = true
-        refreshInitialRestoreState()
+        if refreshRestore {
+            refreshInitialRestoreState()
+        }
 
         guard let b = book else {
             applyDocument(nil)
