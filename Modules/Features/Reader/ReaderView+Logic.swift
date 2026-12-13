@@ -434,14 +434,17 @@ extension ReaderView {
                 submitChapterContentRefresh(chapterIndex: idx, update: .available)
             }
             let jumpGen = chapterJumpGeneration
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(250))
+            Task(priority: .utility) { @MainActor in
+                // Stagger neighbor pagination after a chapter jump so active page rendering,
+                // HUD updates, and rapid consecutive TOC jumps settle without contention.
+                try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled,
                       jumpGen == chapterJumpGeneration,
                       engine === epubRenderer.engine else { return }
                 if idx < spineChapters.count - 1 {
                     await engine.preloadChapter(at: idx + 1)
                 }
+                try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled,
                       jumpGen == chapterJumpGeneration,
                       engine === epubRenderer.engine else { return }
