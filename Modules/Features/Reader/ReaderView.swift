@@ -2130,7 +2130,7 @@ struct ReaderView: View {
               !isHoldingContentForOpeningTransition,
               let navigator = readerNavigator,
               navigator.isOpeningTransitionActive,
-              navigator.isOpeningInnerPageExposed
+              navigator.openingStartedWithoutContent
         else { return }
 
         isHoldingContentForOpeningTransition = true
@@ -2138,6 +2138,11 @@ struct ReaderView: View {
         Task { @MainActor in
             await navigator.awaitOpeningTransitionEnd()
             isHoldingContentForOpeningTransition = false
+            if epubRenderer.isCoreTextReady {
+                syncCoreTextTextAnnotations()
+                applyInitialProgressIfNeeded()
+                relocateReadingStatsPosition()
+            }
             SourcePerfTrace.record(
                 "reader.open.contentHold",
                 since: holdStart,
@@ -3515,15 +3520,19 @@ struct ReaderView: View {
                 // tile so this chapter's CSS/font/pagination work does not land
                 // inside the animation window.
                 readerNavigator?.signalReaderContentReady()
-                syncCoreTextTextAnnotations()
-                applyInitialProgressIfNeeded()
-                relocateReadingStatsPosition()
+                holdContentForOpeningTransitionIfNeeded(contentIsEmpty: chapters.isEmpty)
+                if !isHoldingContentForOpeningTransition {
+                    syncCoreTextTextAnnotations()
+                    applyInitialProgressIfNeeded()
+                    relocateReadingStatsPosition()
+                }
             }
         }
         .onChanged(of: epubRenderer.fixedLayoutOrientation) { _ in
             updateFixedLayoutOrientationPreference()
         }
         .onChanged(of: allPages.count) { _ in
+            guard !isHoldingContentForOpeningTransition else { return }
             rebuildReaderOverlayLegacyContentIndex()
             applyInitialProgressIfNeeded()
             relocateReadingStatsPosition()
@@ -3622,7 +3631,7 @@ struct ReaderView: View {
         notifySourceStartRead()
         autoChangeSourceIfSourceMissing()
         guard let currentBook = book, currentBook.isOnline else {
-            loadContent()
+            loadContent(refreshRestore: false)
             return
         }
 
@@ -3643,14 +3652,14 @@ struct ReaderView: View {
             )
 
         guard needsRepair else {
-            loadContent()
+            loadContent(refreshRestore: false)
             return
         }
 
         // Bookshelf has chapters: open reader immediately, repair metadata in background —
         // at `.utility`, so the opening chapter's parse goes first on the source's bridge.
         if currentBook.onlineChapters?.isEmpty == false {
-            loadContent()
+            loadContent(refreshRestore: false)
             Task(priority: .utility) {
                 _ = try? await store.refreshOnlineBookMetadata(
                     bookId: currentBook.id,
