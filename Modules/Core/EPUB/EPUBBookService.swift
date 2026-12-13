@@ -157,12 +157,12 @@ final class EPUBBookService: @unchecked Sendable {
         let sessionID = ObjectIdentifier(session)
 
         if let cached = cachedCSSInput(for: session, spine: spine), cached.html == html {
-            AppLogger.parse("reader.css.sharedCacheHit spine=\\(spine)")
+            AppLogger.parse("reader.css.sharedCacheHit spine=\(spine)")
             return cached
         }
 
         if let existing = inFlightCSSInputs[sessionID]?[spine], existing.html == html {
-            AppLogger.parse("reader.css.sharedJoin spine=\\(spine)")
+            AppLogger.parse("reader.css.sharedJoin spine=\(spine)")
             let input = await existing.task.value
             storeCSSInput(input, for: session, spine: spine)
             if inFlightCSSInputs[sessionID]?[spine]?.token == existing.token {
@@ -172,7 +172,7 @@ final class EPUBBookService: @unchecked Sendable {
         }
 
         let token = UUID()
-        AppLogger.parse("reader.css.sharedCollect spine=\\(spine)")
+        AppLogger.parse("reader.css.sharedCollect spine=\(spine)")
         let task = Task { @MainActor in
             await EPUBStylesheetIngestion.collect(
                 html: html,
@@ -322,8 +322,6 @@ final class EPUBBookService: @unchecked Sendable {
         let shouldCollectCSS: Bool
         if let cachedInput {
             shouldCollectCSS = false
-            // A shared CSS hit still carries the chapter HTML. Reuse it so image
-            // prewarming is not skipped merely because stylesheet work is cached.
             AppLogger.parse("reader.chapter.htmlRequest v=1 source=shelf.prewarmTargetChapter spine=\(spine) path=sharedCSSCacheHit")
             html = cachedInput.html
         } else {
@@ -337,10 +335,6 @@ final class EPUBBookService: @unchecked Sendable {
             AppLogger.info("⟐ reader.prewarm.htmlDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - htmlStartedAt) * 1000)) htmlBytes=\(html.utf8.count) bookID=\(book.id)")
         }
 
-        // Start the image reads while CSS is being collected. Both paths use the
-        // same PublicationSession and shared image cache as the reader adapter.
-        // The reader still waits for images before constructing its layout owner,
-        // so intrinsic image dimensions and pagination semantics remain unchanged.
         let renderWidth = UIScreen.main.bounds.width
         let imagePrewarmTask = Task(priority: .userInitiated) {
             let imageStartedAt = CACurrentMediaTime()
