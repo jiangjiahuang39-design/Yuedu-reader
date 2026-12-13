@@ -567,6 +567,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         /// updateUIViewController runs on every SwiftUI render; the version check
         /// makes each command fire exactly once.
         fileprivate var lastExecutedTurnVersion: UInt = 0
+        private var lastPublishedPage: Int?
+        private var lastPublishedPosition: CoreTextReadingPosition?
         /// Rapid-tap speed-up: the faster consecutive page turns arrive, the faster
         /// the flip animation plays (Legado-style). `ReaderTurnBurstPacer` turns the
         /// tap rhythm into a speed; chained catch-up transitions inherit the last
@@ -1699,6 +1701,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 }
 
                 let didChange = self.currentPage != page
+                let pageChangedSinceLastPublish = self.lastPublishedPage != page
+                let positionChanged = position != nil && self.lastPublishedPosition != position
                 let publishTrace = self.pageTurnTrace.beginPublish(page: page, changed: didChange)
                 defer { self.pageTurnTrace.endStep(publishTrace) }
 
@@ -1706,7 +1710,11 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     self.currentPage = page
                 }
 
-                if notify, didChange || position != nil {
+                if notify, didChange || pageChangedSinceLastPublish || positionChanged {
+                    self.lastPublishedPage = page
+                    if let position {
+                        self.lastPublishedPosition = position
+                    }
                     self.onPageChanged(page, position)
                 }
             }
