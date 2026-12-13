@@ -2682,8 +2682,6 @@ struct ReaderView: View {
                     if let baseline = bookReadingBaseline { settings.setReadingBaseline(baseline) }
                 }
                 .onAppear {
-            ensureReaderOverlaySVGAssetStore()
-            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
             readerViewModel.configure(
                 chapterFetcher: dependencies.chapterFetcher,
                 offlineDownloadManager: dependencies.offlineDownloadManager
@@ -2705,11 +2703,18 @@ struct ReaderView: View {
                 pendingDetailTOCTarget = nil
                 jumpToTOCEntry(target.entry)
             }
-            rebuildReaderOverlayLegacyContentIndex()
-            beginReadingStatsSession()
             readerIsOnScreen = true
-            applyReadingScreenAwake()
-            syncCoreTextTextAnnotations()
+            Task { @MainActor in
+                guard readerIsOnScreen else { return }
+                ensureReaderOverlaySVGAssetStore()
+                UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+                rebuildReaderOverlayLegacyContentIndex()
+                beginReadingStatsSession()
+                applyReadingScreenAwake()
+                if epubRenderer.engine != nil || epubRenderer.scrollEngine != nil {
+                    syncCoreTextTextAnnotations()
+                }
+            }
             readerWindow.withWindow { window in
                 guard let screen = window.windowScene?.screen else { return }
                 applyReaderBrightness(on: screen)
