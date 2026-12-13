@@ -302,6 +302,7 @@ struct ReaderView: View {
     /// Bumped by every chapter jump: a 目錄 jump still waiting on its spine item's layout lands
     /// only if no other jump came since.
     @State var chapterJumpGeneration = 0
+    @State var chapterJumpPreloadTask: Task<Void, Never>?
     /// Scroll mode's 目錄 entry waiting for its anchor's spine item (`jumpToTOCEntry`).
     @State var pendingScrollTOCEntry: ReaderPendingTOCEntry?
     /// 現代 interface: the card hanging off the cover thumbnail in the top bar.
@@ -2704,7 +2705,11 @@ struct ReaderView: View {
                 jumpToTOCEntry(target.entry)
             }
             readerIsOnScreen = true
+            let navigator = readerNavigator
             Task { @MainActor in
+                if let navigator, navigator.isOpeningTransitionActive {
+                    _ = await navigator.awaitOpeningTransitionEnd()
+                }
                 guard readerIsOnScreen else { return }
                 ensureReaderOverlaySVGAssetStore()
                 UIDevice.current.beginGeneratingDeviceOrientationNotifications()
