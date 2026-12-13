@@ -111,6 +111,10 @@ final class EPUBStyleResolver {
         private var cachedOutcomes: [String: OffMainStylesheetOutcome] = [:]
         private var inFlightTasks: [String: Task<OffMainStylesheetOutcome, Never>] = [:]
 
+        func cachedOutcome(forCacheKey cacheKey: String) -> OffMainStylesheetOutcome? {
+            cachedOutcomes[cacheKey]
+        }
+
         func process(
             _ cssText: String,
             cssHref: String,
