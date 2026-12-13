@@ -615,6 +615,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
     }
 
     func openingTargetWasShown() {
+        initialPageTarget = nil
         delegate.resumeOpeningByteScan(reason: "visiblePageCallback")
     }
 
@@ -1859,8 +1860,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         )
         if spine == 0,
            let target = initialPageTarget,
-           target.spineIndex != 0,
-           browserChapters[target.spineIndex] == nil {
+           target.spineIndex != 0 {
             return placeholder
         }
         Task { [weak self] in
