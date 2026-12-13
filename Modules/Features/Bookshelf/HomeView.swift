@@ -826,15 +826,18 @@ struct HomeView: View {
                         handleDebugOpenBookIfNeeded()
                     }
                     #endif
-                    .task(priority: .userInitiated) {
+                    .task(priority: .utility) {
                         try? await Task.sleep(nanoseconds: 300_000_000)
                         let localEPUBs = store.books
-                            .filter({ !$0.isOnline && $0.remoteSource == nil && $0.resolvedPipelineKind == .epub })
+                            .filter({ !$0.isOnline && $0.remoteSource == nil && $0.resolvedPipelineKind == .epub && $0.opensWithDeclaredEPUBFlow })
                             .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
-                            .prefix(3)
                         for book in localEPUBs {
                             if Task.isCancelled { return }
-                            await EPUBBookService.shared.prewarmLocalSessionIfNeeded(for: book, using: store)
+                            let url = store.localEPUBURL(for: book)
+                            guard EPUBOpeningDirectionCache.cachedIsRTL(for: url) == nil else { continue }
+                            let isRTL = await PublicationSession.inspectDirectionIsRTL(sourceURL: url)
+                            if Task.isCancelled { return }
+                            EPUBOpeningDirectionCache.store(isRTL: isRTL, for: url)
                         }
                     }
             }
