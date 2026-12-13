@@ -16,7 +16,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     private let imageCache: NSCache<NSString, UIImage>
     private var cssInputCache: [Int: CSSFrontendInput] = [:]
     private var inFlightHTMLTasks: [Int: Task<String, Error>] = [:]
-    private var cachedBookFontResolver: (fontCount: Int, resolver: BrowserDocumentFontResolver)?
+    private var cachedBookFontResolver: (faceCount: Int, variantCount: Int, resolver: BrowserDocumentFontResolver)?
 
     init(
         session: PublicationSession,
@@ -320,15 +320,18 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         // has not changed so consecutive chapters share resolved UIFont descriptors
         // instead of repeating CoreText descriptor matching across identical CSS cascades.
         let registered = styleResolver.registeredFonts
-        let fontCount = registered.count
+        let faceCount = registered.faces.count
+        let variantCount = registered.variants.count
         let documentResolver: BrowserDocumentFontResolver
-        if let cached = cachedBookFontResolver, cached.fontCount == fontCount {
+        if let cached = cachedBookFontResolver,
+           cached.faceCount == faceCount,
+           cached.variantCount == variantCount {
             documentResolver = cached.resolver
         } else {
             let fresh = BrowserDocumentFontResolver(capacity: 512) { @Sendable families, weight, italic, size in
                 registered.resolve(families: families, weight: weight, italic: italic, size: size)
             }
-            cachedBookFontResolver = (fontCount: fontCount, resolver: fresh)
+            cachedBookFontResolver = (faceCount: faceCount, variantCount: variantCount, resolver: fresh)
             documentResolver = fresh
         }
         return { @Sendable families, weight, italic, size in
