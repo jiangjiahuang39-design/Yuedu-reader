@@ -836,29 +836,32 @@ struct HomeView: View {
                         try? await Task.sleep(nanoseconds: 100_000_000)
                         if Task.isCancelled || readerCoordinator.isReaderPresented { return }
                         if ProcessInfo.processInfo.isLowPowerModeEnabled { return }
-                        let candidates = store.books
-                            .filter { !$0.isOnline && $0.remoteSource == nil }
-                            .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
-                            .prefix(2)
+                        let candidates = Array(
+                            store.books
+                                .filter { !$0.isOnline && $0.remoteSource == nil }
+                                .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
+                                .prefix(2)
+                        )
                         let prewarmStore = store
-                        for book in candidates {
+                        // Serial and EPUB-first. The cold EPUB session parse
+                        // (~0.7s) is what the tap waits on, and a concurrent TXT
+                        // preparation measurably slowed it (0.7s -> 1.5s+ on the
+                        // device log), so TXT warms only after every EPUB is done.
+                        for book in candidates where book.resolvedPipelineKind == .epub {
                             if Task.isCancelled || readerCoordinator.isReaderPresented { return }
-                            switch book.resolvedPipelineKind {
-                            case .epub:
-                                AppLogger.info("⟐ shelf.prewarm epub bookID=\(book.id)")
-                                await EPUBBookService.shared.prewarmTargetChapter(for: book, using: prewarmStore)
-                            case .txt:
-                                let name = book.contentFilename.lowercased()
-                                guard !name.hasSuffix(".md"), !name.hasSuffix(".markdown") else { continue }
-                                AppLogger.info("⟐ shelf.prewarm txt bookID=\(book.id)")
-                                TXTReaderPreparationService.prewarm(
-                                    url: StorageLocations.bookFile(book.contentFilename),
-                                    bookId: book.id,
-                                    bookTitle: book.title
-                                )
-                            default:
-                                continue
-                            }
+                            AppLogger.info("⟐ shelf.prewarm epub bookID=\(book.id)")
+                            await EPUBBookService.shared.prewarmTargetChapter(for: book, using: prewarmStore)
+                        }
+                        for book in candidates where book.resolvedPipelineKind == .txt {
+                            if Task.isCancelled || readerCoordinator.isReaderPresented { return }
+                            let name = book.contentFilename.lowercased()
+                            guard !name.hasSuffix(".md"), !name.hasSuffix(".markdown") else { continue }
+                            AppLogger.info("⟐ shelf.prewarm txt bookID=\(book.id)")
+                            TXTReaderPreparationService.prewarm(
+                                url: StorageLocations.bookFile(book.contentFilename),
+                                bookId: book.id,
+                                bookTitle: book.title
+                            )
                         }
                     }
                     .task(priority: .utility) {
