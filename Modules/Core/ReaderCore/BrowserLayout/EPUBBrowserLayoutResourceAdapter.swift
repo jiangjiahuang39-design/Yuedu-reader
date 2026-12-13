@@ -16,6 +16,7 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     private let imageCache: NSCache<NSString, UIImage>
     private var cssInputCache: [Int: CSSFrontendInput] = [:]
     private var inFlightHTMLTasks: [Int: Task<String, Error>] = [:]
+    private var cachedBookFontResolver: (fontCount: Int, resolver: BrowserDocumentFontResolver)?
 
     init(
         session: PublicationSession,
@@ -155,9 +156,14 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
         let extractionStart = SourcePerfTrace.now
         let sources: Set<String>
         do {
-            sources = try await Task.detached(priority: .userInitiated) {
-                try HTMLResourceReferences.imageSources(in: html)
-            }.value
+            if !html.contains("<img") && !html.contains("<image")
+                && !html.contains("<IMG") && !html.contains("<IMAGE") {
+                sources = []
+            } else {
+                sources = try await Task.detached(priority: .userInitiated) {
+                    try HTMLResourceReferences.imageSources(in: html)
+                }.value
+            }
             SourcePerfTrace.record(
                 "browser.image.extract",
                 "spine=\(index) count=\(sources.count) htmlBytes=\(html.utf8.count)",
@@ -310,18 +316,20 @@ final class EPUBBrowserLayoutResourceAdapter: BrowserLayoutResourceProviding {
     }
 
     func fontResolver() -> BrowserFontResolver? {
-        // Continuous chapter preparation (including its current paged prerequisite)
-        // resolves the same CSS font tuple for many runs/lines. The Sep 19 scroll
-        // trace spends most of each 260–280 ms main-thread hang rebuilding those
-        // same authored cascades. Own bounded reuse at this existing resolver;
-        // do not change font choice, registration, or either mode's layout rules.
-        // Continuous layout runs off the main thread. It resolves from the faces
-        // registered after this chapter's capability scan and before layout;
-        // later registrations for other chapters happen on
-        // the main actor and never touch this value.
+        // Reuse the book-scoped font resolution cache while the registered font table
+        // has not changed so consecutive chapters share resolved UIFont descriptors
+        // instead of repeating CoreText descriptor matching across identical CSS cascades.
         let registered = styleResolver.registeredFonts
-        let documentResolver = BrowserDocumentFontResolver { @Sendable families, weight, italic, size in
-            registered.resolve(families: families, weight: weight, italic: italic, size: size)
+        let fontCount = registered.count
+        let documentResolver: BrowserDocumentFontResolver
+        if let cached = cachedBookFontResolver, cached.fontCount == fontCount {
+            documentResolver = cached.resolver
+        } else {
+            let fresh = BrowserDocumentFontResolver(capacity: 512) { @Sendable families, weight, italic, size in
+                registered.resolve(families: families, weight: weight, italic: italic, size: size)
+            }
+            cachedBookFontResolver = (fontCount: fontCount, resolver: fresh)
+            documentResolver = fresh
         }
         return { @Sendable families, weight, italic, size in
             documentResolver.resolve(families: families, weight: weight, italic: italic, size: size)
