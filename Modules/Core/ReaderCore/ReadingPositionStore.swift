@@ -76,13 +76,20 @@ final class JSONFileReadingPositionStore: ReadingPositionStore {
     func save(_ position: CoreTextReadingPosition, for bookId: String) async {
         // A converted book's text version, from its reader (`ConvertedTextVersions`).
         let textVersion = ConvertedTextVersions.shared.version(for: bookId)
-        guard let data = try? encoder.encode(StoredPosition(position, textVersion: textVersion)) else { return }
         let url = fileURL(for: bookId)
+        let basePath = cacheBasePath
+        if let modifiedAt = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+           let cached = ReadingPositionMemoryCache.shared.get(basePath: basePath, bookId: bookId, modifiedAt: modifiedAt),
+           cached.position == position,
+           cached.textVersion == textVersion {
+            return
+        }
+        guard let data = try? encoder.encode(StoredPosition(position, textVersion: textVersion)) else { return }
         try? data.write(to: url, options: .atomic)
         let modifiedAt = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
         ReadingPositionMemoryCache.shared.set(
             ReadingPositionMemoryCache.Entry(position: position, textVersion: textVersion, modifiedAt: modifiedAt),
-            basePath: cacheBasePath,
+            basePath: basePath,
             bookId: bookId
         )
         // Debounce the cloud push: positions save on every page turn, so writing
