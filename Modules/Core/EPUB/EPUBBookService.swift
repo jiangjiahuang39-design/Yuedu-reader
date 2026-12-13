@@ -212,6 +212,11 @@ final class EPUBBookService: @unchecked Sendable {
                 && $0.browserEngine.renderSize == renderSize
                 && $0.browserEngine.renderSettings == settings
         }) else {
+            // DIAGNOSTIC (P0): report which field differs for each stored engine.
+            let desc = warmEngines.map {
+                "[book=\($0.bookIdentifier == bookIdentifier) session=\($0.sessionID == sessionID) size=\($0.browserEngine.renderSize == renderSize)(\($0.browserEngine.renderSize)) settings=\($0.browserEngine.renderSettings == settings)]"
+            }.joined(separator: " ")
+            AppLogger.info("⟐ warmEngine.missDetail want=\(renderSize) stored=\(warmEngines.count) \(desc)")
             return nil
         }
         let entry = warmEngines.remove(at: idx)
@@ -278,6 +283,10 @@ final class EPUBBookService: @unchecked Sendable {
             return session
         }
         AppLogger.info("⟐ reader.session.open path=newOpen file=\(url.lastPathComponent)")
+        // DIAGNOSTIC (P0): why did the cache miss? Dump this key vs. what is cached.
+        let cachedDesc = cachedSessions.keys.map { "[\(URL(fileURLWithPath: $0.path).lastPathComponent) mtime=\($0.modified?.timeIntervalSince1970 ?? -1) size=\($0.fileSize ?? -1)]" }.joined(separator: " ")
+        let samePath = cachedSessions.keys.contains { $0.path == key.path }
+        AppLogger.info("⟐ reader.session.cacheMiss key=[mtime=\(key.modified?.timeIntervalSince1970 ?? -1) size=\(key.fileSize ?? -1)] pathMatchesCached=\(samePath) cachedCount=\(cachedSessions.count) cached=\(cachedDesc) order=\(cacheOrder.count)")
         let opening = Task { @MainActor in
             defer { openingSessions.removeValue(forKey: key) }
             let session = try await PublicationSession.open(sourceURL: url)
@@ -378,6 +387,7 @@ final class EPUBBookService: @unchecked Sendable {
     @MainActor
     private func storeSession(_ session: PublicationSession, for key: SessionCacheKey) {
         cachedSessions[key] = session
+        AppLogger.info("⟐ reader.session.stored mtime=\(key.modified?.timeIntervalSince1970 ?? -1) size=\(key.fileSize ?? -1) count=\(cachedSessions.count)")
         touchCacheKey(key)
         while cacheOrder.count > maxCachedSessions {
             let evicted = cacheOrder.removeFirst()
