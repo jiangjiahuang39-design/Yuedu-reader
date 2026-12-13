@@ -311,7 +311,10 @@ final class EPUBBookService: @unchecked Sendable {
             AppLogger.info("⟐ reader.prewarm.end path=sessionUnavailable elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
             return
         }
-        let savedSpine = JSONFileReadingPositionStore().loadSync(for: book.id.uuidString)?.spineIndex ?? 0
+        let bookIDString = book.id.uuidString
+        let savedSpine = await Task.detached(priority: .userInitiated) {
+            JSONFileReadingPositionStore().loadSync(for: bookIDString)?.spineIndex ?? 0
+        }.value
         let spine = min(max(0, savedSpine), session.chapters.count - 1)
         let cachedInput = cachedCSSInput(for: session, spine: spine)
         let adapter = EPUBBrowserLayoutResourceAdapter(session: session)
@@ -338,11 +341,12 @@ final class EPUBBookService: @unchecked Sendable {
         // same PublicationSession and shared image cache as the reader adapter.
         // The reader still waits for images before constructing its layout owner,
         // so intrinsic image dimensions and pagination semantics remain unchanged.
-        let imagePrewarmTask = Task(priority: .userInitiated) { @MainActor in
+        let renderWidth = UIScreen.main.bounds.width
+        let imagePrewarmTask = Task(priority: .userInitiated) {
             let imageStartedAt = CACurrentMediaTime()
             AppLogger.parse("reader.prewarm.imageBegin spine=\(spine)")
             let images = await adapter.prefetchImages(
-                forChapter: spine, html: html, renderWidth: UIScreen.main.bounds.width
+                forChapter: spine, html: html, renderWidth: renderWidth
             )
             AppLogger.parse("reader.prewarm.imageDone spine=\(spine) count=\(images.count) elapsedMs=\(Int((CACurrentMediaTime() - imageStartedAt) * 1000))")
             return images.count
