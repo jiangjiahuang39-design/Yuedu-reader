@@ -2110,7 +2110,9 @@ struct ReaderView: View {
 
     private var isOpeningContentHeldByTransition: Bool {
         guard let navigator = readerNavigator else { return false }
-        return navigator.isOpeningTransitionActive && navigator.openingStartedWithoutContent
+        return navigator.isOpeningTransitionActive
+            && navigator.openingStartedWithoutContent
+            && !navigator.isOpeningContentReleasedEarly
     }
 
     private var showsLoadingChrome: Bool {
@@ -2141,8 +2143,21 @@ struct ReaderView: View {
 
         isHoldingContentForOpeningTransition = true
         let holdStart = ProcessInfo.processInfo.systemUptime
+        // A warm-engine open already has its first page laid out, so it can
+        // replace the loading chrome once the opening cover hides the inner
+        // page, instead of waiting out the whole transition (~0.7s).
+        let canSwapEarly = epubRenderer.reusedLaidOutWarmEngine && epubRenderer.isCoreTextReady
         Task { @MainActor in
-            await navigator.awaitOpeningTransitionEnd()
+            if canSwapEarly {
+                let delay = navigator.remainingOpeningContentSwapDelay
+                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+                if navigator.isOpeningTransitionActive {
+                    SourcePerfTrace.event("contentHold.earlySwap", "delayMs=\(Int(delay * 1000))")
+                    navigator.releaseOpeningContentEarly()
+                }
+            } else {
+                await navigator.awaitOpeningTransitionEnd()
+            }
             isHoldingContentForOpeningTransition = false
             if epubRenderer.isCoreTextReady {
                 syncCoreTextTextAnnotations()
