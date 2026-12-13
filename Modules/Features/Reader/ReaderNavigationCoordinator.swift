@@ -78,6 +78,25 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// render pass — the exact hitch this whole change removes. A book that
     /// made the deadline never sets it, so fast opens are never held back.
     private(set) var openingStartedWithoutContent = false
+    /// Seconds after the animation starts at which an already laid-out first page
+    /// (warm engine reuse) may replace the loading chrome while the opening cover
+    /// still hides the inner page. Later than this, the page waits for the
+    /// transition to commit as before. NEEDS ON-DEVICE TUNING: compare
+    /// `reader.open.transition` stalls/worst with and without it.
+    static let openingContentSwapDelay: TimeInterval = 0.24
+    /// Set when the held first page was released before the transition ended.
+    private(set) var isOpeningContentReleasedEarly = false
+
+    /// Remaining seconds until the early swap point; 0 once reached.
+    var remainingOpeningContentSwapDelay: TimeInterval {
+        guard let startedAt = openingAnimationStartedAt else { return 0 }
+        return max(0, Self.openingContentSwapDelay - (ProcessInfo.processInfo.systemUptime - startedAt))
+    }
+
+    func releaseOpeningContentEarly() {
+        guard isOpeningTransitionActive, openingStartedWithoutContent else { return }
+        isOpeningContentReleasedEarly = true
+    }
     private var openingAnimationStartedAt: TimeInterval?
 
     /// Remaining seconds before the opening cover exposes the inner reading page (~240ms
@@ -239,6 +258,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
         // turning; the previous book's readiness says nothing about this one.
         isReaderContentReady = false
         openingStartedWithoutContent = false
+        isOpeningContentReleasedEarly = false
         openingAnimationStartedAt = nil
         pendingPushRetryTask?.cancel()
         pendingPushRetryTask = nil
