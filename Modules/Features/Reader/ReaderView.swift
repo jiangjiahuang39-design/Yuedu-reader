@@ -2107,8 +2107,13 @@ struct ReaderView: View {
         }
     }
 
+    private var isOpeningContentHeldByTransition: Bool {
+        guard let navigator = readerNavigator else { return false }
+        return navigator.isOpeningTransitionActive && navigator.openingStartedWithoutContent
+    }
+
     private var showsLoadingChrome: Bool {
-        chapters.isEmpty || isHoldingContentForOpeningTransition
+        chapters.isEmpty || isHoldingContentForOpeningTransition || isOpeningContentHeldByTransition
     }
 
     /// 「無法開啟書籍」 is on screen. The book has no engine and so nothing to page, scroll
