@@ -2143,19 +2143,34 @@ struct ReaderView: View {
 
         isHoldingContentForOpeningTransition = true
         let holdStart = ProcessInfo.processInfo.systemUptime
-        // A warm-engine open already has its first page laid out, so it can
-        // replace the loading chrome once the opening cover hides the inner
-        // page, instead of waiting out the whole transition (~0.7s).
-        let canSwapEarly = epubRenderer.reusedLaidOutWarmEngine && epubRenderer.isCoreTextReady
+        // A paged open whose first page is (or is about to be) laid out can replace
+        // the loading chrome once the opening cover hides the inner page, instead
+        // of waiting out the whole transition (~0.7s). Eligible: TXT and online
+        // books (their engine start lays out the target page, then flips
+        // `isCoreTextReady`) and warm-engine EPUB reuse. A cold EPUB keeps the old
+        // hold: its first view creation costs 400ms+ on the main thread.
+        let canSwapEarly = !effectiveScrollMode
+            && !usesFixedLayoutRenderer
+            && (!isEPUB || epubRenderer.reusedLaidOutWarmEngine)
         Task { @MainActor in
+            var released = false
             if canSwapEarly {
-                let delay = navigator.remainingOpeningContentSwapDelay
-                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
-                if navigator.isOpeningTransitionActive {
-                    SourcePerfTrace.event("contentHold.earlySwap", "delayMs=\(Int(delay * 1000))")
-                    navigator.releaseOpeningContentEarly()
+                // The page may still be laying out: wait for it, but never past the
+                // end of the transition (then the old path below takes over).
+                while !epubRenderer.isCoreTextReady, navigator.isOpeningTransitionActive {
+                    try? await Task.sleep(nanoseconds: 16_000_000)
                 }
-            } else {
+                if epubRenderer.isCoreTextReady, navigator.isOpeningTransitionActive {
+                    let delay = navigator.remainingOpeningContentSwapDelay
+                    if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+                    if navigator.isOpeningTransitionActive {
+                        SourcePerfTrace.event("contentHold.earlySwap", "delayMs=\(Int(delay * 1000)) txt=\(isTXT)")
+                        navigator.releaseOpeningContentEarly()
+                        released = true
+                    }
+                }
+            }
+            if !released {
                 await navigator.awaitOpeningTransitionEnd()
             }
             isHoldingContentForOpeningTransition = false
