@@ -97,11 +97,23 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             }
         }
 
-        // Prefer SwiftUI binding's currentPage to avoid jumping back to old coordinates when switching page styles.
-        let initialPage = engine.totalPages > 0
-            ? max(0, min(currentPage, engine.totalPages - 1))
-            : 0
-        let initialVC = context.coordinator.displayViewController(at: initialPage)
+        // Prefer SwiftUI binding's currentPage to avoid jumping back to old coordinates when switching page styles,
+        // but if the binding is still at 0 while the engine has already positioned onto a restored target,
+        // open directly on that target instead of building a throwaway spine-0 placeholder.
+        let initialVC: UIViewController
+        let initialPage: Int
+        if let externalTargetPosition {
+            initialVC = context.coordinator.displayViewController(for: externalTargetPosition)
+            initialPage = engine.pageIndex(for: externalTargetPosition)
+                ?? (initialVC as? any PageIndexProviding)?.globalPageIndex
+                ?? (engine.totalPages > 0 ? max(0, min(currentPage, engine.totalPages - 1)) : 0)
+        } else {
+            let candidatePage = currentPage == 0 && engine.currentPage > 0 ? engine.currentPage : currentPage
+            initialPage = engine.totalPages > 0
+                ? max(0, min(candidatePage, engine.totalPages - 1))
+                : 0
+            initialVC = context.coordinator.displayViewController(at: initialPage)
+        }
         context.coordinator.applyPlaybackHighlight(to: initialVC)
         context.coordinator.captureStablePosition(from: initialVC)
         pvc.setViewControllers(context.coordinator.viewControllerStack(startingWith: initialVC), direction: .forward, animated: false)
