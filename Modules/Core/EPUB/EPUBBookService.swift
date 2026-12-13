@@ -287,7 +287,10 @@ final class EPUBBookService: @unchecked Sendable {
         let cachedDesc = cachedSessions.keys.map { "[\(URL(fileURLWithPath: $0.path).lastPathComponent) mtime=\($0.modified?.timeIntervalSince1970 ?? -1) size=\($0.fileSize ?? -1)]" }.joined(separator: " ")
         let samePath = cachedSessions.keys.contains { $0.path == key.path }
         AppLogger.info("⟐ reader.session.cacheMiss key=[mtime=\(key.modified?.timeIntervalSince1970 ?? -1) size=\(key.fileSize ?? -1)] pathMatchesCached=\(samePath) cachedCount=\(cachedSessions.count) cached=\(cachedDesc) order=\(cacheOrder.count)")
-        let opening = Task { @MainActor in
+        // `.userInitiated` regardless of the caller: the shelf prewarm runs at
+        // `.utility`, but a tap waits on this very task (inFlightJoin), so a
+        // low-priority parse would be what the user is blocked behind.
+        let opening = Task(priority: .userInitiated) { @MainActor in
             defer { openingSessions.removeValue(forKey: key) }
             let session = try await PublicationSession.open(sourceURL: url)
             storeSession(session, for: key)
