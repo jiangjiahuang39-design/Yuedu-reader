@@ -152,6 +152,9 @@ final class EPUBPageRenderer: ObservableObject {
     private var scrollReadyCancellable: AnyCancellable?
 
     @Published var isCoreTextReady: Bool = false
+    /// True when this load reused a warm engine whose target chapter is already
+    /// laid out, so its first page can be shown without further layout work.
+    private(set) var reusedLaidOutWarmEngine = false
     @Published private(set) var pendingVisibleRefreshCommit: ReaderVisibleRefreshCommit?
 
     private struct RefreshRevisionSnapshot {
@@ -559,6 +562,7 @@ final class EPUBPageRenderer: ObservableObject {
         initialCharOffset: Int = 0,
         initialTranslationOffset: Int? = nil
     ) {
+        reusedLaidOutWarmEngine = false
         layoutMode = session.layoutMode
         pageProgressionDirection = session.pageProgressionDirection
         fixedLayoutSpread = session.fixedLayoutSpread
@@ -607,6 +611,7 @@ final class EPUBPageRenderer: ObservableObject {
             let targetSpine = (0..<session.chapters.count).contains(initialSpineIndex) ? initialSpineIndex : 0
             if warm.browserEngine.chapterPagination(forSpine: targetSpine, charOffset: 0) != nil {
                 SourcePerfTrace.event("warmEngine.targetChapterReady", "bookID=\(bookIdentifier) spine=\(targetSpine)")
+                renderer.reusedLaidOutWarmEngine = true
                 renderer.isCoreTextReady = true
             } else {
                 SourcePerfTrace.event("warmEngine.targetChapterNeedsPreload", "bookID=\(bookIdentifier) spine=\(targetSpine)")
