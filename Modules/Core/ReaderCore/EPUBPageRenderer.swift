@@ -619,8 +619,9 @@ final class EPUBPageRenderer: ObservableObject {
             }
             return true
         }
-        if reuseWarmEngine(self, at: effectiveSize, settings: settings, scrolling: continuousScrolling) { return }
-
+        let warmLookupSize = effectiveSize.width > 0 ? effectiveSize : UIScreen.main.bounds.size
+        if reuseWarmEngine(self, at: warmLookupSize, settings: settings, scrolling: continuousScrolling) { return }
+        
         guard session.layoutMode != .prePaginated else {
             let fixedEngine = FixedLayoutPageEngine(session: session, renderSize: effectiveSize)
             self.engine = fixedEngine
