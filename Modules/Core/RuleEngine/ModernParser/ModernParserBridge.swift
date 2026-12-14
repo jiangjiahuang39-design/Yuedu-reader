@@ -1438,8 +1438,33 @@ class ModernParserBridge {
         lastTOCRuntimeVariables = bookRuntimeVariables
 
         let formatJs = source.ruleToc.formatJs.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Most sources have no 更新時間 rule; skipping it spares every row an evaluation.
+        // Most sources have no 更新時間 / 卷標識 / VIP / 購買 rules; skipping empty ones
+        // spares every row unnecessary evaluations.
         let updateTimeRule = source.ruleToc.updateTime.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isVolumeRule = source.ruleToc.isVolume.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isVipRule = source.ruleToc.isVip.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isPayRule = source.ruleToc.isPay.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let chapterNameRules = engine.preparedRuleList(for: source.ruleToc.chapterName)
+        let chapterUrlRules = engine.preparedRuleList(for: source.ruleToc.chapterUrl)
+        let isVolumeRules = isVolumeRule.isEmpty ? [] : engine.preparedRuleList(for: source.ruleToc.isVolume)
+        let isVipRules = isVipRule.isEmpty ? [] : engine.preparedRuleList(for: source.ruleToc.isVip)
+        let isPayRules = isPayRule.isEmpty ? [] : engine.preparedRuleList(for: source.ruleToc.isPay)
+        let updateTimeRules = updateTimeRule.isEmpty ? [] : engine.preparedRuleList(for: updateTimeRule)
+
+        let allRowRules = chapterNameRules + chapterUrlRules + isVolumeRules + isVipRules + isPayRules + updateTimeRules
+        let needsPerRowContext = !formatJs.isEmpty || allRowRules.contains { sr in
+            sr.mode == .js || !sr.putMap.isEmpty || sr.paramSize > 0
+        }
+
+        let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
+        engine.setRedirectUrl(baseURL)
+        if !needsPerRowContext {
+            runtimeChapterScope = nil
+            engine.chapter = nil
+            setBookContext(runtimeVariables: bookRuntimeVariables)
+        }
 
         var chapters: [OnlineChapterRef] = []
         chapters.reserveCapacity(elements.count)
@@ -1449,36 +1474,44 @@ class ModernParserBridge {
             let batchEnd = min(batchStart + batchSize, elements.count)
             autoreleasepool {
                 for index in batchStart..<batchEnd {
-                    // Each chapter starts from the list rule's book scope. A put made
-                    // while parsing one row must not leak into the next row.
-                    let chapterScope = RuleData()
-                    runtimeChapterScope = chapterScope
-                    engine.chapter = chapterScope
-                    setBookContext(runtimeVariables: bookRuntimeVariables)
-                    jsEngine.setChapterBridge(LegadoChapterBridge(chapterScope: currentChapterScope))
-                    let chapterBaseline = dumpRuntimeVariables() ?? [:]
-                    let element = elements[index]
-                    setPage(element, on: engine, ruleURL: ruleURL, pageURL: baseURL)
+                    var chapterBaseline: [String: String]?
+                    if needsPerRowContext {
+                        // Each chapter starts from the list rule's book scope. A put made
+                        // while parsing one row must not leak into the next row.
+                        let chapterScope = RuleData()
+                        runtimeChapterScope = chapterScope
+                        engine.chapter = chapterScope
+                        setBookContext(runtimeVariables: bookRuntimeVariables)
+                        jsEngine.setChapterBridge(LegadoChapterBridge(chapterScope: currentChapterScope))
+                        chapterBaseline = dumpRuntimeVariables() ?? [:]
+                    }
 
-                    var title = ReaderHTMLUtilities.displayText(
-                        fromHTMLFragment: engine.getString(ruleStr: source.ruleToc.chapterName)
+                    let element = elements[index]
+                    if engine.debugObserver != nil {
+                        setPage(element, on: engine, ruleURL: ruleURL, pageURL: baseURL)
+                    } else {
+                        engine.setElementContent(element)
+                    }
+
+                    var title = chapterNameRules.isEmpty ? "" : ReaderHTMLUtilities.displayText(
+                        fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
                     )
-                    let url = engine.getChapterURL(ruleStr: source.ruleToc.chapterUrl)
+                    let url = engine.getChapterURL(ruleList: chapterUrlRules)
                     // Legado's `BookChapterList` adds a chapter only when its title is not empty.
                     // A URL alone is no chapter: a blank link reads as the TOC page itself
                     // (`bookChapter.url = baseUrl`), so 同人小说's title row (`<td><h1>…</h1></td>`,
                     // no link) became chapter one and its "content" was the TOC page.
                     guard !title.isEmpty else { continue }
 
-                    let isVolumeStr = engine.getString(ruleStr: source.ruleToc.isVolume)
-                    let isVipStr = engine.getString(ruleStr: source.ruleToc.isVip)
-                    let isPayStr = engine.getString(ruleStr: source.ruleToc.isPay)
-                    let isVolume = LegadoTruth.isTrue(isVolumeStr)
-                    let isVip = LegadoTruth.isTrue(isVipStr)
-                    let isPay = LegadoTruth.isTrue(isPayStr)
+                    let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
+                    let isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
+                    let isPayStr = isPayRules.isEmpty ? "" : engine.getString(ruleList: isPayRules)
+                    let isVolume = !isVolumeStr.isEmpty && LegadoTruth.isTrue(isVolumeStr)
+                    let isVip = !isVipStr.isEmpty && LegadoTruth.isTrue(isVipStr)
+                    let isPay = !isPayStr.isEmpty && LegadoTruth.isTrue(isPayStr)
                     // legado: `bookChapter.tag = analyzeRule.getString(upTimeRule)`.
-                    let updateTime = updateTimeRule.isEmpty ? "" : ReaderHTMLUtilities.displayText(
-                        fromHTMLFragment: engine.getString(ruleStr: updateTimeRule)
+                    let updateTime = updateTimeRules.isEmpty ? "" : ReaderHTMLUtilities.displayText(
+                        fromHTMLFragment: engine.getString(ruleList: updateTimeRules)
                     )
 
                     if !formatJs.isEmpty {
@@ -1498,9 +1531,14 @@ class ModernParserBridge {
                         }
                     }
 
-                    let chapterSnapshot = dumpRuntimeVariables() ?? [:]
-                    let chapterDelta = chapterSnapshot.filter {
-                        chapterBaseline[$0.key] != $0.value
+                    let chapterDelta: [String: String]
+                    if let baseline = chapterBaseline {
+                        let chapterSnapshot = dumpRuntimeVariables() ?? [:]
+                        chapterDelta = chapterSnapshot.filter {
+                            baseline[$0.key] != $0.value
+                        }
+                    } else {
+                        chapterDelta = [:]
                     }
                     let ref = OnlineChapterRef(
                         index: index,
