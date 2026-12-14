@@ -1476,8 +1476,9 @@ class ModernParserBridge {
         let batchSize = 200
         for batchStart in stride(from: 0, to: elements.count, by: batchSize) {
             let batchEnd = min(batchStart + batchSize, elements.count)
-            autoreleasepool {
-                for index in batchStart..<batchEnd {
+            let runBatch = {
+                autoreleasepool {
+                    for index in batchStart..<batchEnd {
                     var activeChapterScope: RuleData?
                     if needsPerRowContext {
                         // Each chapter starts from the list rule's book scope. Only re-inject
@@ -1589,7 +1590,13 @@ class ModernParserBridge {
                         ])
                     }
                     chapters.append(ref)
+                    }
                 }
+            }
+            if needsPerRowContext {
+                jsEngine.performBatch(runBatch)
+            } else {
+                runBatch()
             }
         }
 
