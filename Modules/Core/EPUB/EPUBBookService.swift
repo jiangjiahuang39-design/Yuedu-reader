@@ -311,10 +311,15 @@ final class EPUBBookService: @unchecked Sendable {
     }
 
     @MainActor
-    func prewarmTargetChapter(for book: ReadingBook, using store: BookStore) async {
+    func prewarmTargetChapter(
+        for book: ReadingBook,
+        using store: BookStore,
+        prewarmWarmEngine: Bool = false
+    ) async {
         guard !book.isOnline,
               book.remoteSource == nil,
               book.resolvedPipelineKind == .epub else { return }
+        guard !Task.isCancelled else { return }
         let startedAt = CACurrentMediaTime()
         let url = localURL(for: book, using: store)
         AppLogger.info("⟐ reader.prewarm.begin bookID=\(book.id) file=\(url.lastPathComponent)")
@@ -323,10 +328,19 @@ final class EPUBBookService: @unchecked Sendable {
             AppLogger.info("⟐ reader.prewarm.end path=sessionUnavailable elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
             return
         }
+        guard !Task.isCancelled else {
+            AppLogger.info("⟐ reader.prewarm.end path=cancelledAfterSession elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+            return
+        }
         let bookIDString = book.id.uuidString
-        let savedSpine = await Task.detached(priority: .userInitiated) {
-            JSONFileReadingPositionStore().loadSync(for: bookIDString)?.spineIndex ?? 0
+        let savedPosition = await Task.detached(priority: .userInitiated) {
+            JSONFileReadingPositionStore().loadSync(for: bookIDString)
         }.value
+        guard !Task.isCancelled else {
+            AppLogger.info("⟐ reader.prewarm.end path=cancelled elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+            return
+        }
+        let savedSpine = savedPosition?.spineIndex ?? 0
         let spine = min(max(0, savedSpine), session.chapters.count - 1)
         let cachedInput = cachedCSSInput(for: session, spine: spine)
         let adapter = EPUBBrowserLayoutResourceAdapter(session: session)
@@ -341,6 +355,10 @@ final class EPUBBookService: @unchecked Sendable {
             let htmlStartedAt = CACurrentMediaTime()
             guard let loadedHTML = try? await adapter.chapterHTML(at: spine, source: "shelf.prewarmTargetChapter") else {
                 AppLogger.info("⟐ reader.prewarm.end path=htmlFailed spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+                return
+            }
+            guard !Task.isCancelled else {
+                AppLogger.info("⟐ reader.prewarm.end path=cancelledAfterHTML spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
                 return
             }
             html = loadedHTML
@@ -361,10 +379,141 @@ final class EPUBBookService: @unchecked Sendable {
         if shouldCollectCSS {
             let cssStartedAt = CACurrentMediaTime()
             _ = await adapter.cssFrontendInput(forChapter: spine, html: html)
+            if Task.isCancelled {
+                imagePrewarmTask.cancel()
+                AppLogger.info("⟐ reader.prewarm.end path=cancelledAfterCSS spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+                return
+            }
             AppLogger.info("⟐ reader.prewarm.cssDone spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - cssStartedAt) * 1000)) totalElapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
         }
         _ = await imagePrewarmTask.value
+        guard !Task.isCancelled else {
+            AppLogger.info("⟐ reader.prewarm.end path=cancelledAfterImages spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+            return
+        }
+
+        if prewarmWarmEngine,
+           session.layoutMode != .prePaginated,
+           !GlobalSettings.shared.scrollMode,
+           UIDevice.current.userInterfaceIdiom == .phone {
+            await prewarmPagedWarmEngine(
+                book: book,
+                session: session,
+                adapter: adapter,
+                spine: spine,
+                charOffset: max(0, savedPosition?.charOffset ?? 0),
+                translationOffset: savedPosition?.translationOffset
+            )
+        }
+
         AppLogger.info("⟐ reader.prewarm.end path=completed spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+    }
+
+    @MainActor
+    private func prewarmPagedWarmEngine(
+        book: ReadingBook,
+        session: PublicationSession,
+        adapter: EPUBBrowserLayoutResourceAdapter,
+        spine: Int,
+        charOffset: Int,
+        translationOffset: Int?
+    ) async {
+        guard !Task.isCancelled else { return }
+        let windowScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
+        let keyWindow = windowScene?.windows.first(where: \.isKeyWindow) ?? windowScene?.windows.first
+        let renderSize = keyWindow?.bounds.size ?? UIScreen.main.bounds.size
+        guard renderSize.width > 0, renderSize.height > 0 else { return }
+        let safeInsets = keyWindow?.safeAreaInsets ?? .zero
+        let displayScale = keyWindow?.screen.scale ?? UIScreen.main.scale
+
+        var resolvedModes: BookWritingModes? = nil
+        if book.opensWithDeclaredEPUBFlow {
+            if let cached = cachedModes(for: session) {
+                resolvedModes = cached
+            } else if let diskCached = BookWritingModes.loadCached(session: session, resource: adapter) {
+                storeModes(diskCached, for: session)
+                resolvedModes = diskCached
+            } else {
+                let modes = await BookWritingModes.resolve(session: session, resource: adapter)
+                guard !Task.isCancelled else { return }
+                modes.storeToDiskCache(for: session.sourceURL)
+                storeModes(modes, for: session)
+                resolvedModes = modes
+            }
+        }
+
+        let settings = ReaderPrewarmSettingsBuilder.makePagedSettings(
+            book: book,
+            writingModes: resolvedModes,
+            renderSize: renderSize,
+            safeInsets: safeInsets,
+            displayScale: displayScale
+        )
+        let bookIdentifier = session.sourceURL.standardizedFileURL.path
+        if warmEngine(
+            bookIdentifier: bookIdentifier,
+            session: session,
+            renderSize: renderSize,
+            settings: settings
+        ) != nil {
+            return
+        }
+
+        let progressDir = StorageLocations.epubCharOffsets.appendingPathComponent(bookIdentifier)
+        let store = CharOffsetStore(directoryURL: progressDir)
+        let builder = EPUBAttributedStringBuilder(session: session, renderSize: renderSize)
+        let chapterDocumentStore = ChapterDocumentStore(builder: builder)
+        let newEngine = CoreTextPageEngine(
+            attributedBuilder: builder,
+            renderSettings: settings,
+            chapterDocumentStore: chapterDocumentStore,
+            offsetStore: store
+        )
+        let scrollEngine = CoreTextScrollEngine(
+            builder: builder,
+            renderSettings: settings,
+            chapterDocumentStore: chapterDocumentStore
+        )
+        newEngine.applyThemeChange(textColor: settings.textColor, backgroundColor: settings.backgroundColor)
+        let additions = BrowserChapterAdditions(base: adapter, source: nil)
+        let browserEngine = BrowserLayoutPageEngine(
+            resource: additions,
+            delegate: newEngine,
+            settings: settings,
+            mode: .browserAuto
+        )
+        browserEngine.initialSpineIndex = spine
+        additions.settings = { [weak browserEngine] in browserEngine?.renderSettings }
+        browserEngine.writingModes = resolvedModes
+        scrollEngine.writingModes = resolvedModes
+        browserEngine.usesViewportScrolling = false
+        scrollEngine.browserAutoEngine = browserEngine
+        browserEngine.initialPageTarget = CoreTextReadingPosition(
+            spineIndex: spine,
+            charOffset: charOffset,
+            translationOffset: translationOffset
+        )
+
+        let warmStartedAt = CACurrentMediaTime()
+        await browserEngine.start(renderSize: renderSize, bookId: bookIdentifier)
+        browserEngine.initialPageTarget = nil
+        guard !Task.isCancelled else { return }
+        let entry = WarmEngineEntry(
+            bookIdentifier: bookIdentifier,
+            sessionID: ObjectIdentifier(session),
+            renderSize: renderSize,
+            settings: browserEngine.renderSettings,
+            browserEngine: browserEngine,
+            coreTextEngine: newEngine,
+            scrollEngine: scrollEngine,
+            chapterDocumentStore: chapterDocumentStore,
+            epubBuilder: builder,
+            browserAdditions: additions
+        )
+        storeWarmEngine(entry)
+        AppLogger.info("⟐ reader.prewarm.warmEngineReady spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - warmStartedAt) * 1000)) bookID=\(book.id)")
     }
 
     func extractCoverImage(from sourceURL: URL) async -> UIImage? {
