@@ -481,6 +481,12 @@ class JSCoreEngine {
         }
     }
 
+    /// Runs a synchronous batch of rule/JS evaluations on the serial JS queue so
+    /// per-item calls see `isOnCurrentJSQueue == true` and skip per-call queue hops.
+    func performBatch<T>(_ work: () -> T) -> T {
+        onJSQueue(work)
+    }
+
     /// Like `onJSQueue` but with a timeout. Returns `.timedOut` when the JS
     /// evaluation takes longer than `Self.jsTimeout` seconds. On timeout the
     /// engine is reset so subsequent evaluations can proceed.
@@ -654,6 +660,35 @@ class JSCoreEngine {
     /// A rule step's script (`@js:` / `<js>`): `evaluateIsolated`, except that a jsoup
     /// `Element`/`Elements` the script returns stays elements for the next step, as in Legado
     /// (`AnalyzeRule.evalJS` returns the Rhino value). Every other value is its string.
+    private var compiledIsolatedFunctionsContext: ObjectIdentifier?
+    private var compiledIsolatedFunctions: [String: JSValue] = [:]
+
+    /// Compiles an isolated rule payload once per JSContext into a zero-arg function
+    /// so repeated per-chapter evaluations skip lexing and parsing the same script.
+    private func evaluateIsolatedScriptCached(_ isolated: String) -> JSValue? {
+        let ctxID = ObjectIdentifier(context)
+        if compiledIsolatedFunctionsContext != ctxID {
+            compiledIsolatedFunctions.removeAll(keepingCapacity: true)
+            compiledIsolatedFunctionsContext = ctxID
+        }
+        if let fn = compiledIsolatedFunctions[isolated] {
+            return fn.call(withArguments: [])
+        }
+        let prevError = lastError
+        if let fn = context.evaluateScript("(function(){\nreturn (\(isolated)\n);\n})"),
+           lastError == nil,
+           fn.isObject,
+           !fn.isUndefined {
+            if compiledIsolatedFunctions.count >= 512 {
+                compiledIsolatedFunctions.removeAll(keepingCapacity: true)
+            }
+            compiledIsolatedFunctions[isolated] = fn
+            return fn.call(withArguments: [])
+        }
+        lastError = prevError
+        return context.evaluateScript(isolated)
+    }
+
     func evaluateRuleStep(_ script: String, result: Any?, bindings: [String: Any] = [:]) -> Any? {
         let isolated = Self.isolatedSourceJS(script)
         switch onJSQueueWithTimeout({ [self] () -> Any? in
@@ -661,7 +696,7 @@ class JSCoreEngine {
             setResult(result)
             let restoreJava = bindGlobals(bindings, converting: true)
             defer { restoreJava() }
-            guard let value = context.evaluateScript(isolated) else { return nil }
+            guard let value = evaluateIsolatedScriptCached(isolated) else { return nil }
             if lastError == nil, let elements = LegadoJsoupElement.ruleValue(from: value) {
                 return elements
             }
@@ -782,17 +817,28 @@ class JSCoreEngine {
     /// Evaluate a rule snippet in a scope of its own (`isolatedSourceJS`), so nothing one
     /// Legado rule segment declares or assigns reaches later segments or jsLib.
     func evaluateIsolated(_ script: String, result: Any?, bindings: [String: Any] = [:]) -> String? {
-        evaluatePrepared(Self.isolatedSourceJS(script), result: result, bindings: bindings)
+        let isolated = Self.isolatedSourceJS(script)
+        switch onJSQueueWithTimeout({ [self] () -> String? in
+            lastError = nil
+            setResult(result)
+            let restoreJava = bindGlobals(bindings, converting: true)
+            defer { restoreJava() }
+            guard let value = evaluateIsolatedScriptCached(isolated) else { return nil }
+            return extractString(from: value)
+        }) {
+        case .completed(let r): return r
+        case .timedOut: return nil
+        }
     }
 
     func evaluateIsolated(_ script: String, bindings: [String: Any]) -> String? {
-        let prepared = Self.isolatedSourceJS(script)
+        let isolated = Self.isolatedSourceJS(script)
         switch onJSQueueWithTimeout({ [self] () -> String? in
             lastError = nil
             setResult(nil)
             let restoreJava = bindGlobals(bindings, converting: true)
             defer { restoreJava() }
-            guard let value = context.evaluateScript(prepared) else { return nil }
+            guard let value = evaluateIsolatedScriptCached(isolated) else { return nil }
             return extractString(from: value)
         }) {
         case .completed(let r): return r
@@ -2234,6 +2280,9 @@ class JSCoreEngine {
     /// `value` as polyfill jsoup objects when it is an engine element or a list of them.
     /// JS queue only.
     private func jsElements(_ value: Any) -> JSValue? {
+        if value is String || value is NSNumber || value is NSDictionary {
+            return nil
+        }
         let bridged = LegadoJsoupElement.bridged(value, trees: bridge.scriptTrees)
         let holdsElements = bridged is LegadoJsoupElement
             || ((bridged as? [Any]).map { !$0.isEmpty && $0.allSatisfy { $0 is LegadoJsoupElement } } ?? false)
