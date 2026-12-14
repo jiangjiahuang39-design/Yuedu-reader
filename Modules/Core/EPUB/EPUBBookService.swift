@@ -213,8 +213,10 @@ final class EPUBBookService: @unchecked Sendable {
                 && $0.browserEngine.renderSettings == settings
         }) else {
             // DIAGNOSTIC (P0): report which field differs for each stored engine.
-            let desc = warmEngines.map {
-                "[book=\($0.bookIdentifier == bookIdentifier) session=\($0.sessionID == sessionID) size=\($0.browserEngine.renderSize == renderSize)(\($0.browserEngine.renderSize)) settings=\($0.browserEngine.renderSettings == settings)]"
+            let desc = warmEngines.map { entry in
+                let settingsMatch = entry.browserEngine.renderSettings == settings
+                let diffSuffix = settingsMatch ? "" : " diff=[\(entry.browserEngine.renderSettings.diffFields(against: settings).joined(separator: ", "))]"
+                return "[book=\(entry.bookIdentifier == bookIdentifier) session=\(entry.sessionID == sessionID) size=\(entry.browserEngine.renderSize == renderSize)(\(entry.browserEngine.renderSize)) settings=\(settingsMatch)\(diffSuffix)]"
             }.joined(separator: " ")
             AppLogger.info("⟐ warmEngine.missDetail want=\(renderSize) stored=\(warmEngines.count) \(desc)")
             return nil
