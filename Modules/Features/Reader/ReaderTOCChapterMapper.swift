@@ -15,6 +15,27 @@ enum ReaderTOCChapterMapper {
         }
     }
 
+    static func chaptersAndSourceHrefs(from refs: [OnlineChapterRef]) -> (chapters: [BookChapter], sourceHrefs: [String?]) {
+        var mappedChapters: [BookChapter] = []
+        var sourceHrefs: [String?] = []
+        mappedChapters.reserveCapacity(refs.count)
+        sourceHrefs.reserveCapacity(refs.count)
+        for (offset, ref) in refs.enumerated() {
+            let sanitizedURL = ref.sanitizedContentURL
+            mappedChapters.append(
+                BookChapter(
+                    index: offset,
+                    title: ref.title,
+                    content: "",
+                    href: sanitizedURL,
+                    updateTime: ref.updateTime
+                )
+            )
+            sourceHrefs.append(sanitizedURL)
+        }
+        return (mappedChapters, sourceHrefs)
+    }
+
     static func chapters(from tocEntries: [EPUBTocEntry], session: PublicationSession) -> [BookChapter] {
         let spineIndexByHref: [String: Int] = Dictionary(
             session.chapters.map { ($0.href, $0.index) },
