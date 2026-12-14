@@ -1069,6 +1069,40 @@ struct ReaderRenderSettings: Equatable {
     /// layout. The reader passes its own (`ReaderRenderSettingsSnapshotInput.displayScale`);
     /// the default only serves tests and previews that lay a chapter out with no window.
     var displayScale: CGFloat = 1
+
+    func diffFields(against other: ReaderRenderSettings) -> [String] {
+        var diffs: [String] = []
+        if theme != other.theme { diffs.append("theme(\(theme) vs \(other.theme))") }
+        if textColor != other.textColor { diffs.append("textColor") }
+        if backgroundColor != other.backgroundColor { diffs.append("backgroundColor") }
+        if fontSize != other.fontSize { diffs.append("fontSize(\(fontSize) vs \(other.fontSize))") }
+        if lineHeightMultiple != other.lineHeightMultiple { diffs.append("lineHeightMultiple(\(lineHeightMultiple) vs \(other.lineHeightMultiple))") }
+        if lineSpacing != other.lineSpacing { diffs.append("lineSpacing(\(lineSpacing) vs \(other.lineSpacing))") }
+        if paragraphSpacing != other.paragraphSpacing { diffs.append("paragraphSpacing(\(paragraphSpacing) vs \(other.paragraphSpacing))") }
+        if letterSpacing != other.letterSpacing { diffs.append("letterSpacing(\(letterSpacing) vs \(other.letterSpacing))") }
+        if marginH != other.marginH { diffs.append("marginH(\(marginH) vs \(other.marginH))") }
+        if marginV != other.marginV { diffs.append("marginV(\(marginV) vs \(other.marginV))") }
+        if footerHeight != other.footerHeight { diffs.append("footerHeight(\(footerHeight) vs \(other.footerHeight))") }
+        if contentInsets != other.contentInsets { diffs.append("contentInsets(\(contentInsets) vs \(other.contentInsets))") }
+        if writingMode != other.writingMode { diffs.append("writingMode(\(writingMode) vs \(other.writingMode))") }
+        if fontPostScriptName != other.fontPostScriptName { diffs.append("fontPostScriptName(\(fontPostScriptName ?? "nil") vs \(other.fontPostScriptName ?? "nil"))") }
+        if isBold != other.isBold { diffs.append("isBold(\(isBold) vs \(other.isBold))") }
+        if chapterTitleStyle != other.chapterTitleStyle { diffs.append("chapterTitleStyle") }
+        if readerBackgroundImageURL != other.readerBackgroundImageURL { diffs.append("bgImage(\(readerBackgroundImageURL?.lastPathComponent ?? "nil") vs \(other.readerBackgroundImageURL?.lastPathComponent ?? "nil"))") }
+        if regexHighlightConfiguration != other.regexHighlightConfiguration { diffs.append("regexHighlight") }
+        if readerStyleAppearance != other.readerStyleAppearance { diffs.append("styleAppearance(\(readerStyleAppearance) vs \(other.readerStyleAppearance))") }
+        if readerStyleAssetRevision != other.readerStyleAssetRevision { diffs.append("styleAssetRev(\(readerStyleAssetRevision) vs \(other.readerStyleAssetRevision))") }
+        if dialogueBubbleStyle != other.dialogueBubbleStyle { diffs.append("dialogueBubble") }
+        if textConversion != other.textConversion { diffs.append("textConversion(\(textConversion) vs \(other.textConversion))") }
+        if translation != other.translation { diffs.append("translation(\(translation) vs \(other.translation))") }
+        if bookID != other.bookID { diffs.append("bookID") }
+        if bottomJustify != other.bottomJustify { diffs.append("bottomJustify(\(bottomJustify) vs \(other.bottomJustify))") }
+        if usesBookSpacing != other.usesBookSpacing { diffs.append("usesBookSpacing(\(usesBookSpacing) vs \(other.usesBookSpacing))") }
+        if firstLineIndentEm != other.firstLineIndentEm { diffs.append("firstLineIndentEm(\(firstLineIndentEm) vs \(other.firstLineIndentEm))") }
+        if bodyTextAlignment != other.bodyTextAlignment { diffs.append("bodyTextAlignment(\(bodyTextAlignment) vs \(other.bodyTextAlignment))") }
+        if displayScale != other.displayScale { diffs.append("displayScale(\(displayScale) vs \(other.displayScale))") }
+        return diffs
+    }
 }
 
 enum TOCLayoutMode {
