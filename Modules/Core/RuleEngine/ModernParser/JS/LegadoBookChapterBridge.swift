@@ -84,10 +84,13 @@ import JavaScriptCore
         var totalChapterNum = 0
         var reverseToc = false
         var variables: [String: String]
+        var didMutate = false
     }
 
     private let state: Locked<State>
     @objc let readConfig: LegadoReadConfigBridge
+
+    var didMutate: Bool { state.withLock { $0.didMutate } }
 
     init(
         durChapterIndex: Int = 0,
@@ -152,75 +155,75 @@ import JavaScriptCore
 
     @objc var durChapterIndex: Int {
         get { state.withLock { $0.durChapterIndex } }
-        set { state.withLock { $0.durChapterIndex = newValue } }
+        set { state.withLock { $0.durChapterIndex = newValue; $0.didMutate = true } }
     }
     @objc var durChapterTitle: String {
         get { state.withLock { $0.durChapterTitle } }
-        set { state.withLock { $0.durChapterTitle = newValue } }
+        set { state.withLock { $0.durChapterTitle = newValue; $0.didMutate = true } }
     }
     @objc var order: Int {
         get { state.withLock { $0.order } }
-        set { state.withLock { $0.order = newValue } }
+        set { state.withLock { $0.order = newValue; $0.didMutate = true } }
     }
     @objc var type: Int {
         get { state.withLock { $0.type } }
-        set { state.withLock { $0.type = newValue } }
+        set { state.withLock { $0.type = newValue; $0.didMutate = true } }
     }
     @objc var imageStyle: String {
         get { state.withLock { $0.imageStyle } }
-        set { state.withLock { $0.imageStyle = newValue } }
+        set { state.withLock { $0.imageStyle = newValue; $0.didMutate = true } }
     }
     @objc var name: String {
         get { state.withLock { $0.name } }
-        set { state.withLock { $0.name = newValue } }
+        set { state.withLock { $0.name = newValue; $0.didMutate = true } }
     }
     @objc var author: String {
         get { state.withLock { $0.author } }
-        set { state.withLock { $0.author = newValue } }
+        set { state.withLock { $0.author = newValue; $0.didMutate = true } }
     }
     @objc var coverUrl: String {
         get { state.withLock { $0.coverUrl } }
-        set { state.withLock { $0.coverUrl = newValue } }
+        set { state.withLock { $0.coverUrl = newValue; $0.didMutate = true } }
     }
     @objc var bookUrl: String {
         get { state.withLock { $0.bookUrl } }
-        set { state.withLock { $0.bookUrl = newValue } }
+        set { state.withLock { $0.bookUrl = newValue; $0.didMutate = true } }
     }
     @objc var tocUrl: String {
         get { state.withLock { $0.tocUrl } }
-        set { state.withLock { $0.tocUrl = newValue } }
+        set { state.withLock { $0.tocUrl = newValue; $0.didMutate = true } }
     }
     @objc var abstract: String {
         get { state.withLock { $0.abstract } }
-        set { state.withLock { $0.abstract = newValue } }
+        set { state.withLock { $0.abstract = newValue; $0.didMutate = true } }
     }
     @objc var intro: String {
         get { state.withLock { $0.intro } }
-        set { state.withLock { $0.intro = newValue } }
+        set { state.withLock { $0.intro = newValue; $0.didMutate = true } }
     }
     @objc var kind: String {
         get { state.withLock { $0.kind } }
-        set { state.withLock { $0.kind = newValue } }
+        set { state.withLock { $0.kind = newValue; $0.didMutate = true } }
     }
     @objc var wordCount: String {
         get { state.withLock { $0.wordCount } }
-        set { state.withLock { $0.wordCount = newValue } }
+        set { state.withLock { $0.wordCount = newValue; $0.didMutate = true } }
     }
     @objc var latestChapterTitle: String {
         get { state.withLock { $0.latestChapterTitle } }
-        set { state.withLock { $0.latestChapterTitle = newValue } }
+        set { state.withLock { $0.latestChapterTitle = newValue; $0.didMutate = true } }
     }
     @objc var origin: String {
         get { state.withLock { $0.origin } }
-        set { state.withLock { $0.origin = newValue } }
+        set { state.withLock { $0.origin = newValue; $0.didMutate = true } }
     }
     @objc var originName: String {
         get { state.withLock { $0.originName } }
-        set { state.withLock { $0.originName = newValue } }
+        set { state.withLock { $0.originName = newValue; $0.didMutate = true } }
     }
     @objc var totalChapterNum: Int {
         get { state.withLock { $0.totalChapterNum } }
-        set { state.withLock { $0.totalChapterNum = newValue } }
+        set { state.withLock { $0.totalChapterNum = newValue; $0.didMutate = true } }
     }
 
     func setUseReplaceRule(_ enabled: Bool) {
@@ -228,7 +231,7 @@ import JavaScriptCore
     }
 
     func setReverseToc(_ reverseToc: Bool) {
-        state.withLock { $0.reverseToc = reverseToc }
+        state.withLock { $0.reverseToc = reverseToc; $0.didMutate = true }
     }
 
     func getReverseToc() -> Bool {
@@ -240,12 +243,12 @@ import JavaScriptCore
     }
 
     func setVariable(_ key: String, _ value: String) {
-        state.withLock { $0.variables[key] = value }
+        state.withLock { $0.variables[key] = value; $0.didMutate = true }
     }
 
     func putVariable(_ key: String, _ value: JSValue) {
         if value.isNull || value.isUndefined {
-            state.withLock { _ = $0.variables.removeValue(forKey: key) }
+            state.withLock { _ = $0.variables.removeValue(forKey: key); $0.didMutate = true }
         } else {
             setVariable(key, value.toString() ?? "")
         }
@@ -338,9 +341,12 @@ import JavaScriptCore
         var order: Int
         var url: String
         var isVip: Bool
+        var didMutate = false
     }
 
     private let state: Locked<State>
+
+    var didMutate: Bool { state.withLock { $0.didMutate } }
     /// The chapter scope `java.put` writes at this moment (TOC row, content page, next-page
     /// rule); nil when no chapter is in scope, where Legado's `chapter` is null.
     private let chapterScope: (() -> RuleData?)?
@@ -370,23 +376,23 @@ import JavaScriptCore
 
     @objc var index: Int {
         get { state.withLock { $0.index } }
-        set { state.withLock { $0.index = newValue } }
+        set { state.withLock { $0.index = newValue; $0.didMutate = true } }
     }
     @objc var title: String {
         get { state.withLock { $0.title } }
-        set { state.withLock { $0.title = newValue } }
+        set { state.withLock { $0.title = newValue; $0.didMutate = true } }
     }
     @objc var order: Int {
         get { state.withLock { $0.order } }
-        set { state.withLock { $0.order = newValue } }
+        set { state.withLock { $0.order = newValue; $0.didMutate = true } }
     }
     @objc var url: String {
         get { state.withLock { $0.url } }
-        set { state.withLock { $0.url = newValue } }
+        set { state.withLock { $0.url = newValue; $0.didMutate = true } }
     }
     @objc var isVipValue: Bool {
         get { state.withLock { $0.isVip } }
-        set { state.withLock { $0.isVip = newValue } }
+        set { state.withLock { $0.isVip = newValue; $0.didMutate = true } }
     }
 
     @objc(isVip) func isVip() -> Bool {
