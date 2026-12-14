@@ -1460,11 +1460,15 @@ class ModernParserBridge {
         let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
         engine.setRedirectUrl(baseURL)
-        if !needsPerRowContext {
-            runtimeChapterScope = nil
-            engine.chapter = nil
-            setBookContext(runtimeVariables: bookRuntimeVariables)
+        runtimeChapterScope = nil
+        engine.chapter = nil
+        setBookContext(runtimeVariables: bookRuntimeVariables)
+        let bookBaseline = needsPerRowContext ? (dumpRuntimeVariables() ?? [:]) : [:]
+        if needsPerRowContext {
+            jsEngine.setChapterBridge(LegadoChapterBridge(chapterScope: currentChapterScope))
         }
+        var bookBridgeDirty = false
+        var chapterBridgeDirty = false
 
         var chapters: [OnlineChapterRef] = []
         chapters.reserveCapacity(elements.count)
@@ -1474,16 +1478,22 @@ class ModernParserBridge {
             let batchEnd = min(batchStart + batchSize, elements.count)
             autoreleasepool {
                 for index in batchStart..<batchEnd {
-                    var chapterBaseline: [String: String]?
+                    var activeChapterScope: RuleData?
                     if needsPerRowContext {
-                        // Each chapter starts from the list rule's book scope. A put made
-                        // while parsing one row must not leak into the next row.
+                        // Each chapter starts from the list rule's book scope. Only re-inject
+                        // the JS bridges when the previous row actually mutated them.
                         let chapterScope = RuleData()
+                        activeChapterScope = chapterScope
                         runtimeChapterScope = chapterScope
                         engine.chapter = chapterScope
-                        setBookContext(runtimeVariables: bookRuntimeVariables)
-                        jsEngine.setChapterBridge(LegadoChapterBridge(chapterScope: currentChapterScope))
-                        chapterBaseline = dumpRuntimeVariables() ?? [:]
+                        if bookBridgeDirty {
+                            setBookContext(runtimeVariables: bookRuntimeVariables)
+                            bookBridgeDirty = false
+                        }
+                        if chapterBridgeDirty {
+                            jsEngine.setChapterBridge(LegadoChapterBridge(chapterScope: currentChapterScope))
+                            chapterBridgeDirty = false
+                        }
                     }
 
                     let element = elements[index]
@@ -1501,7 +1511,13 @@ class ModernParserBridge {
                     // A URL alone is no chapter: a blank link reads as the TOC page itself
                     // (`bookChapter.url = baseUrl`), so 同人小说's title row (`<td><h1>…</h1></td>`,
                     // no link) became chapter one and its "content" was the TOC page.
-                    guard !title.isEmpty else { continue }
+                    guard !title.isEmpty else {
+                        if needsPerRowContext {
+                            if jsEngine.bookBridge.didMutate { bookBridgeDirty = true }
+                            if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
+                        }
+                        continue
+                    }
 
                     let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
                     let isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
@@ -1532,10 +1548,18 @@ class ModernParserBridge {
                     }
 
                     let chapterDelta: [String: String]
-                    if let baseline = chapterBaseline {
-                        let chapterSnapshot = dumpRuntimeVariables() ?? [:]
-                        chapterDelta = chapterSnapshot.filter {
-                            baseline[$0.key] != $0.value
+                    if needsPerRowContext {
+                        let bookMutated = jsEngine.bookBridge.didMutate
+                        if bookMutated { bookBridgeDirty = true }
+                        if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
+                        let hasChapterVars = activeChapterScope?.variableMap.isEmpty == false
+                        if bookMutated || hasChapterVars {
+                            let chapterSnapshot = dumpRuntimeVariables() ?? [:]
+                            chapterDelta = chapterSnapshot.filter {
+                                bookBaseline[$0.key] != $0.value
+                            }
+                        } else {
+                            chapterDelta = [:]
                         }
                     } else {
                         chapterDelta = [:]
