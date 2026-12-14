@@ -1476,7 +1476,7 @@ class ModernParserBridge {
         let batchSize = 200
         for batchStart in stride(from: 0, to: elements.count, by: batchSize) {
             let batchEnd = min(batchStart + batchSize, elements.count)
-            let runBatch = {
+            let runBatch = { [self] in
                 autoreleasepool {
                     for index in batchStart..<batchEnd {
                     var activeChapterScope: RuleData?
