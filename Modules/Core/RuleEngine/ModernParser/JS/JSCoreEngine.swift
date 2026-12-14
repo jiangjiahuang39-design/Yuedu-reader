@@ -633,12 +633,16 @@ class JSCoreEngine {
     /// are exposed to JS as objects so rules can use `result.book_id` after
     /// a `$.data` extraction, matching Legado's dynamic result semantics.
     func evaluate(_ script: String, result: Any?, bindings: [String: Any] = [:]) -> String? {
+        let prepared = Self.prepareSourceJS(script)
+        return evaluatePrepared(prepared, result: result, bindings: bindings)
+    }
+
+    private func evaluatePrepared(_ prepared: String, result: Any?, bindings: [String: Any] = [:]) -> String? {
         switch onJSQueueWithTimeout({ [self] () -> String? in
             lastError = nil
             setResult(result)
             let restoreJava = bindGlobals(bindings, converting: true)
             defer { restoreJava() }
-            let prepared = Self.prepareSourceJS(script)
             guard let value = context.evaluateScript(prepared) else { return nil }
             return extractString(from: value)
         }) {
@@ -703,8 +707,13 @@ class JSCoreEngine {
 
     /// Normalizes Android/Rhino-isms that JavaScriptCore rejects, so source rule JS authored for
     /// Legado-on-Android compiles on iOS. Applied to every rule-JS evaluation path.
+    private static let preparedScripts = IsolatedScriptTexts()
+
     private static func prepareSourceJS(_ script: String) -> String {
-        LegadoRhinoNormalizer.normalize(script).source
+        if let cached = preparedScripts.text(for: script) { return cached }
+        let prepared = LegadoRhinoNormalizer.normalize(script).source
+        preparedScripts.store(prepared, for: script)
+        return prepared
     }
 
     /// `prepareSourceJS` in a scope of its own (`LegadoRuleScope`), as Legado evaluates
@@ -773,11 +782,22 @@ class JSCoreEngine {
     /// Evaluate a rule snippet in a scope of its own (`isolatedSourceJS`), so nothing one
     /// Legado rule segment declares or assigns reaches later segments or jsLib.
     func evaluateIsolated(_ script: String, result: Any?, bindings: [String: Any] = [:]) -> String? {
-        evaluate(Self.isolatedSourceJS(script), result: result, bindings: bindings)
+        evaluatePrepared(Self.isolatedSourceJS(script), result: result, bindings: bindings)
     }
 
     func evaluateIsolated(_ script: String, bindings: [String: Any]) -> String? {
-        evaluate(Self.isolatedSourceJS(script), bindings: bindings)
+        let prepared = Self.isolatedSourceJS(script)
+        switch onJSQueueWithTimeout({ [self] () -> String? in
+            lastError = nil
+            setResult(nil)
+            let restoreJava = bindGlobals(bindings, converting: true)
+            defer { restoreJava() }
+            guard let value = context.evaluateScript(prepared) else { return nil }
+            return extractString(from: value)
+        }) {
+        case .completed(let r): return r
+        case .timedOut: return nil
+        }
     }
 
     /// `evaluateIsolated(_:bindings:)` with `overlay` read in place of the source's stored
