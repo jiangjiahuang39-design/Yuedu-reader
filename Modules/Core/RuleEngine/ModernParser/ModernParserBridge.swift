@@ -1414,9 +1414,7 @@ class ModernParserBridge {
 
         // Each page in its own order: the `-` reverses the whole TOC once every page is read
         // (`BookSourceFetcher.assembledTOC`).
-        let tListStart = CFAbsoluteTimeGetCurrent()
         let elements = engine.getElements(ruleStr: Self.tocListRule(listRule).rule)
-        let getElementsMs = Int((CFAbsoluteTimeGetCurrent() - tListStart) * 1000)
         guard !elements.isEmpty else {
             // Device-visible diagnostic: an empty chapter list almost always means the
             // chapterList rule's JS threw (e.g. a TDZ on `let result`, a failed java.ajax,
@@ -1474,13 +1472,6 @@ class ModernParserBridge {
 
         var chapters: [OnlineChapterRef] = []
         chapters.reserveCapacity(elements.count)
-        let trackBreakdown = elements.count >= 500
-        var setContentSec = 0.0
-        var nameSec = 0.0
-        var urlSec = 0.0
-        var extraSec = 0.0
-        var bookMutatedCount = 0
-        var chapterMutatedCount = 0
         // Drain autorelease pool every 200 elements to prevent OOM from SwiftSoup DOM accumulation
         let batchSize = 200
         for batchStart in stride(from: 0, to: elements.count, by: batchSize) {
@@ -1506,25 +1497,17 @@ class ModernParserBridge {
                         }
                     }
 
-                    let t0 = trackBreakdown ? CFAbsoluteTimeGetCurrent() : 0
                     let element = elements[index]
                     if engine.debugObserver != nil {
                         self.setPage(element, on: engine, ruleURL: ruleURL, pageURL: baseURL)
                     } else {
                         engine.setElementContent(element)
                     }
-                    let t1 = trackBreakdown ? CFAbsoluteTimeGetCurrent() : 0
-                    if trackBreakdown { setContentSec += t1 - t0 }
 
                     var title = chapterNameRules.isEmpty ? "" : ReaderHTMLUtilities.displayText(
                         fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
                     )
-                    let t2 = trackBreakdown ? CFAbsoluteTimeGetCurrent() : 0
-                    if trackBreakdown { nameSec += t2 - t1 }
-
                     let url = engine.getChapterURL(ruleList: chapterUrlRules)
-                    let t3 = trackBreakdown ? CFAbsoluteTimeGetCurrent() : 0
-                    if trackBreakdown { urlSec += t3 - t2 }
                     // Legado's `BookChapterList` adds a chapter only when its title is not empty.
                     // A URL alone is no chapter: a blank link reads as the TOC page itself
                     // (`bookChapter.url = baseUrl`), so 同人小说's title row (`<td><h1>…</h1></td>`,
@@ -1568,14 +1551,8 @@ class ModernParserBridge {
                     let chapterDelta: [String: String]
                     if needsPerRowContext {
                         let bookMutated = jsEngine.bookBridge.didMutate
-                        if bookMutated {
-                            bookBridgeDirty = true
-                            bookMutatedCount += 1
-                        }
-                        if jsEngine.chapterBridge.didMutate {
-                            chapterBridgeDirty = true
-                            chapterMutatedCount += 1
-                        }
+                        if bookMutated { bookBridgeDirty = true }
+                        if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
                         let hasChapterVars = activeChapterScope?.variableMap.isEmpty == false
                         if bookMutated || hasChapterVars {
                             let chapterSnapshot = dumpRuntimeVariables() ?? [:]
@@ -1612,9 +1589,6 @@ class ModernParserBridge {
                             "urlHead": String(ref.sanitizedContentURL.prefix(120))
                         ])
                     }
-                    if trackBreakdown {
-                        extraSec += CFAbsoluteTimeGetCurrent() - t3
-                    }
                     chapters.append(ref)
                     }
                 }
@@ -1624,31 +1598,6 @@ class ModernParserBridge {
             } else {
                 runBatch()
             }
-        }
-
-        if trackBreakdown {
-            let elemType: String
-            if let first = elements.first {
-                if first is String { elemType = "String" }
-                else if first is NSDictionary { elemType = "NSDictionary" }
-                else if first is RuleHTMLElement { elemType = "RuleHTMLElement" }
-                else { elemType = String(describing: type(of: first)) }
-            } else {
-                elemType = "none"
-            }
-            AppLogger.parse("⏱ toc.breakdown", context: [
-                "source": source.bookSourceName,
-                "count": elements.count,
-                "elemType": elemType,
-                "perRowCtx": needsPerRowContext,
-                "getElementsMs": getElementsMs,
-                "setContentMs": Int(setContentSec * 1000),
-                "nameMs": Int(nameSec * 1000),
-                "urlMs": Int(urlSec * 1000),
-                "extraMs": Int(extraSec * 1000),
-                "bookMut": bookMutatedCount,
-                "chapMut": chapterMutatedCount
-            ])
         }
 
         runtimeChapterScope = nil
