@@ -159,7 +159,8 @@ enum BookContentProviderFactory {
     @MainActor
     static func makeOnlineReaderBundle(
         book: ReadingBook,
-        store: BookStore?
+        store: BookStore?,
+        precomputedSourceHrefs: [String?]? = nil
     ) -> OnlineReaderProviderBundle? {
         guard book.isOnline, let refs = book.onlineChapters, !refs.isEmpty else {
             return nil
@@ -167,7 +168,7 @@ enum BookContentProviderFactory {
         let service = OnlineChapterContentService(book: book, store: store)
         return OnlineReaderProviderBundle(
             provider: OnlineBookContentProvider(service: service),
-            chapterSourceHrefs: refs.map { Optional($0.sanitizedContentURL) },
+            chapterSourceHrefs: precomputedSourceHrefs ?? refs.map { Optional($0.sanitizedContentURL) },
             bookIdentifier: "coretext-node-\(book.id.uuidString)"
         )
     }
