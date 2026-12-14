@@ -340,9 +340,59 @@ extension ReaderView {
             "chapters": book.onlineChapters?.count ?? -1
         ])
         #endif
+        guard book.isOnline, let refs = book.onlineChapters, !refs.isEmpty else {
+            #if DEBUG
+            AppLogger.render("onlinePipeline route: makeOnlineReaderBundle returned nil")
+            #endif
+            applyDocument(nil)
+            isLoadingPipeline = false
+            isRestoringPosition = false
+            return
+        }
+
+        // Large online TOCs (2,000+ chapters) used to sanitize URLs twice and allocate
+        // every BookChapter synchronously on @MainActor during the opening transition.
+        if refs.count > 100 {
+            let targetBookID = book.id
+            let targetRefs = refs
+            Task { @MainActor in
+                let (mappedChapters, sourceHrefs) = await Task.detached(priority: .userInitiated) {
+                    ReaderTOCChapterMapper.chaptersAndSourceHrefs(from: targetRefs)
+                }.value
+                guard self.book?.id == targetBookID else {
+                    self.isLoadingPipeline = false
+                    self.isRestoringPosition = false
+                    return
+                }
+                self.finishLoadOnlineCoreText(
+                    book,
+                    refsCount: targetRefs.count,
+                    mappedChapters: mappedChapters,
+                    sourceHrefs: sourceHrefs
+                )
+            }
+            return
+        }
+
+        let (mappedChapters, sourceHrefs) = ReaderTOCChapterMapper.chaptersAndSourceHrefs(from: refs)
+        finishLoadOnlineCoreText(
+            book,
+            refsCount: refs.count,
+            mappedChapters: mappedChapters,
+            sourceHrefs: sourceHrefs
+        )
+    }
+
+    private func finishLoadOnlineCoreText(
+        _ book: ReadingBook,
+        refsCount: Int,
+        mappedChapters: [BookChapter],
+        sourceHrefs: [String?]
+    ) {
         guard let bundle = BookContentProviderFactory.makeOnlineReaderBundle(
             book: book,
-            store: store
+            store: store,
+            precomputedSourceHrefs: sourceHrefs
         ) else {
             #if DEBUG
             AppLogger.render("onlinePipeline route: makeOnlineReaderBundle returned nil")
@@ -354,11 +404,9 @@ extension ReaderView {
         }
 
         let settings = readerRenderSettings(for: activeReaderDisplayMode)
-        let refs = book.onlineChapters ?? []
-        chapters = ReaderTOCChapterMapper.chapters(from: refs)
-        if chapters.isEmpty {
-            chapters = [BookChapter(index: 0, title: book.title, content: "")]
-        }
+        chapters = mappedChapters.isEmpty
+            ? [BookChapter(index: 0, title: book.title, content: "")]
+            : mappedChapters
         allPages = []
 
         // Per-source content-image decryptor (Legado `ruleContent.imageDecode`):
@@ -387,7 +435,7 @@ extension ReaderView {
         } ?? [:]
 
         let initialChapter = OnlineInitialChapterResolver.preferredInitialChapter(
-            chapterCount: refs.count,
+            chapterCount: refsCount,
             savedPositionSnapshot: 0,
             restoreTargetChapter: savedCoreTextRestoreTarget?.chapterIndex
         )
@@ -411,23 +459,11 @@ extension ReaderView {
         isLoadingPipeline = false
         isRestoringPosition = false
 
-        // Lazy loading: auto-fetch the initial chapter (saved position or chapter 0).
+        // Lazy loading: auto-fetch only the initial chapter (saved position or chapter 0).
+        // Adjacent chapters are prefetched once `initialChapter` becomes `.ready`; fetching
+        // chapter 0 when opening mid-book shifts totalPages and triggers unnecessary layout.
         currentChapterIndex = initialChapter
         ensureChapterReady(chapterIndex: initialChapter)
-        if initialChapter != 0 {
-            // Defer chapter 0 prefetch until the opening transition settles so it does not
-            // compete with the target chapter for CPU or main-actor layout during cold open.
-            let targetBookID = book.id
-            Task { @MainActor in
-                if let navigator = readerNavigator, navigator.isOpeningTransitionActive {
-                    await navigator.awaitOpeningTransitionEnd()
-                } else {
-                    try? await Task.sleep(for: .milliseconds(650))
-                }
-                guard !Task.isCancelled, self.book?.id == targetBookID else { return }
-                ensureChapterReady(chapterIndex: 0, priority: .prefetch)
-            }
-        }
     }
 
     func loadContent(refreshRestore: Bool = true) {
@@ -751,4 +787,104 @@ extension ReaderView {
         )
     }
 
+}
+
+@MainActor
+enum ReaderPrewarmSettingsBuilder {
+    static func makePagedSettings(
+        book: ReadingBook,
+        writingModes: BookWritingModes?,
+        renderSize: CGSize,
+        safeInsets: UIEdgeInsets,
+        displayScale: CGFloat
+    ) -> ReaderRenderSettings {
+        let settings = GlobalSettings.shared
+        let readerConfig = ReaderConfig.shared
+        let readerTheme = readerConfig.theme
+        let layout = settings.readerBarLayout
+        let visibility = ReaderBarVisibility(
+            showsHeader: readerConfig.readerHeaderVisible
+                && layout.reservesSpace(in: .header, isScrolling: false),
+            showsFooter: readerConfig.readerFooterVisible
+                && layout.reservesSpace(in: .footer, isScrolling: false)
+        )
+        let barFontSize = CGFloat(layout.style.normalized.fontSize)
+        let headerExtent = ReaderBarRenderer.extent(
+            fontSize: barFontSize,
+            showsDivider: layout.showsHeaderDivider
+        )
+        let footerExtent = ReaderBarRenderer.extent(
+            fontSize: barFontSize,
+            showsDivider: layout.showsFooterDivider
+        )
+        let pagedInsets = ReaderLayoutMetrics.barContentInsets(
+            safeTop: safeInsets.top,
+            safeBottom: safeInsets.bottom,
+            showsHeader: visibility.showsHeader,
+            showsFooter: visibility.showsFooter,
+            verticalMargin: readerConfig.pageMarginV,
+            headerTopPadding: readerConfig.readerHeaderTopPadding,
+            footerBottomPadding: readerConfig.footerBottomPadding,
+            headerExtent: headerExtent,
+            footerExtent: footerExtent,
+            edgeDistances: layout.edgeDistances,
+            topMargin: readerConfig.pageMarginTop,
+            bottomMargin: readerConfig.pageMarginBottom,
+            headerInnerMargin: CGFloat(layout.headerMargins.inner),
+            footerInnerMargin: CGFloat(layout.footerMargins.inner)
+        )
+        let marginH = ReaderReadableWidthPolicy.effectiveMargin(
+            readerConfig.pageMarginH,
+            pageWidth: max(0, renderSize.width - safeInsets.left - safeInsets.right)
+        )
+        let principalMode: ReaderWritingMode = writingModes?.direction.principalMode
+            ?? (book.allowsVerticalWritingMode ? settings.readerWritingMode : .horizontal)
+        let backgroundResolution = settings.readerBackgroundResolution(
+            mode: settings.readerMode,
+            wornTheme: readerTheme
+        )
+        let translation: ReaderTranslationPresentation = SubscriptionStore.shared.isProActive
+            ? ReaderTranslationSettingsStore.presentation(for: book.id)
+            : .off
+
+        let input = ReaderRenderSettingsSnapshotInput(
+            theme: readerTheme.epubJSName,
+            textColor: readerTheme.uiTextColor,
+            backgroundColor: readerTheme.uiBackgroundColor,
+            fontSize: readerConfig.fontSize,
+            lineHeightMultiple: max(1.0, readerConfig.lineHeightMultiple),
+            lineSpacing: readerConfig.lineSpacing,
+            paragraphSpacing: readerConfig.paragraphSpacing,
+            letterSpacing: readerConfig.letterSpacing,
+            marginH: marginH,
+            writingMode: principalMode,
+            fontPostScriptName: UserReaderFontResolver.postScriptName(settings.selectedReaderFontPostScript),
+            isBold: readerConfig.readerFontBold,
+            chapterTitleStyle: readerConfig.chapterTitleStyle,
+            readerBackgroundImageURL: settings.readerBackgroundImageURL(wearing: backgroundResolution),
+            regexHighlightConfiguration: settings.regexHighlightConfiguration,
+            readerStyleAppearance: readerTheme == .night ? .dark : .light,
+            readerStyleAssetRevision: settings.readerStyleAssetRevision,
+            dialogueBubbleStyle: settings.dialogueBubbleStyle,
+            displayScale: displayScale,
+            textConversion: settings.textConversion,
+            translation: translation,
+            bookID: book.id,
+            bottomJustify: settings.readerBottomJustify,
+            usesBookSpacing: settings.readerUsesBookSpacing,
+            firstLineIndentEm: settings.readerFirstLineIndent,
+            bodyTextAlignment: settings.readerTextAlignment
+        )
+        let surface = ReaderRenderSurface.paged(
+            contentInsets: UIEdgeInsets(
+                top: pagedInsets.top,
+                left: safeInsets.left + marginH,
+                bottom: pagedInsets.bottom,
+                right: safeInsets.right + marginH
+            ),
+            marginV: ReaderLayoutMetrics.minimumVerticalPadding,
+            footerHeight: ReaderLayoutMetrics.footerHeight
+        )
+        return ReaderRenderSettingsSnapshotBuilder.make(input: input, surface: surface)
+    }
 }
