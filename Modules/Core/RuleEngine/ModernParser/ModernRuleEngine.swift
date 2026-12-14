@@ -855,11 +855,13 @@ final class ModernRuleEngine {
         case .regex:
             return rule
         case .json, .xpath, .default:
-            let qualified = modeQualifiedRule(mode: sourceRule.mode, rule: rule)
-            debugObserver?(.beforeExtract(
-                segmentIndex: idx, mode: "\(sourceRule.mode)",
-                qualifiedRule: qualified, inputPreview: inputPreview
-            ))
+            if let obs = debugObserver {
+                let qualified = modeQualifiedRule(mode: sourceRule.mode, rule: rule)
+                obs(.beforeExtract(
+                    segmentIndex: idx, mode: "\(sourceRule.mode)",
+                    qualifiedRule: qualified, inputPreview: inputPreview
+                ))
+            }
             let extracted = extractStringWithOperators(
                 content: result!, mode: sourceRule.mode, rule: rule, read: read)
             debugObserver?(.afterExtractValue(segmentIndex: idx, result: Self.toString(extracted)))
@@ -875,6 +877,16 @@ final class ModernRuleEngine {
     private func extractStringWithOperators(
         content: Any, mode: RuleMode, rule: String, read: StringRead
     ) -> Any? {
+        if mode == .json {
+            return JsonExtractor().extractValue(json: JsonExtractor.document(content), rule: rule)
+        }
+        if mode == .xpath {
+            let xpath = XPathExtractor()
+            if let node = content as? RuleHTMLElement {
+                return xpath.extractValue(fromItem: node, rule: rule, baseURL: pageURL)
+            }
+            return try? xpath.extractValue(from: Self.toString(content), rule: rule, baseURL: pageURL)
+        }
         let qualified = modeQualifiedRule(mode: mode, rule: rule)
         let extractor = extractors.first { $0.canHandle(rule: qualified) }
         if extractor is JsoupDefaultExtractor || extractor is CssExtractor {
