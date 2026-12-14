@@ -791,6 +791,15 @@ extension ReaderView {
 
 @MainActor
 enum ReaderPrewarmSettingsBuilder {
+    static func initialWindowSafeAreaInsets() -> UIEdgeInsets {
+        let windowScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let keyWindow = windowScene?.windows.first(where: \.isKeyWindow) ?? windowScene?.windows.first
+        return keyWindow?.safeAreaInsets ?? UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+    }
+
     static func makePagedSettings(
         book: ReadingBook,
         writingModes: BookWritingModes?,
