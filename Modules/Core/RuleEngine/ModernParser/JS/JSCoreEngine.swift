@@ -1370,6 +1370,32 @@ class JSCoreEngine {
         ctx.evaluateScript("""
             (function () {
                 var __nativeParse = JSON.parse;
+                var __hasOwn = Object.prototype.hasOwnProperty;
+                var __strProto = Object.create(Object.prototype);
+                Object.getOwnPropertyNames(String.prototype).forEach(function (name) {
+                    if (name === 'constructor' || name === 'length' || name === 'toString' || name === 'valueOf') return;
+                    var method = String.prototype[name];
+                    if (typeof method !== 'function') return;
+                    Object.defineProperty(__strProto, name, {
+                        value: function () { return method.apply(String(this), arguments); },
+                        enumerable: false, configurable: true, writable: true
+                    });
+                });
+                var __javaMapStrProto = Object.create(__strProto);
+                (function (p) {
+                    function def(name, fn) {
+                        Object.defineProperty(p, name, { value: fn, enumerable: false, configurable: true, writable: true });
+                    }
+                    def('get', function (k) { var v = this[k]; return v === undefined ? null : v; });
+                    def('put', function (k, v) { this[k] = v; return v; });
+                    def('containsKey', function (k) { return __hasOwn.call(this, k); });
+                    def('remove', function (k) { var v = this[k]; delete this[k]; return v === undefined ? null : v; });
+                    def('size', function () { return Object.keys(this).length; });
+                    def('isEmpty', function () { return Object.keys(this).length === 0; });
+                    def('keySet', function () { return Object.keys(this); });
+                    def('values', function () { var self = this; return Object.keys(this).map(function (k) { return self[k]; }); });
+                })(__javaMapStrProto);
+                var __symToPrimitive = (typeof Symbol !== 'undefined' && Symbol.toPrimitive) ? Symbol.toPrimitive : null;
                 Object.defineProperty(this, '__yueduWrapJSONResult', {
                     enumerable: false,
                     configurable: false,
@@ -1379,37 +1405,23 @@ class JSCoreEngine {
                         if (parsed === null || typeof parsed !== 'object') return parsed;
                         var shown = typeof text === 'string' ? text : raw;
                         var asString = function () { return shown; };
-                        if (!Object.prototype.hasOwnProperty.call(parsed, 'toString')) {
+                        if (!__hasOwn.call(parsed, 'toString')) {
                             Object.defineProperty(parsed, 'toString', {
                                 value: asString, enumerable: false, configurable: true
                             });
                         }
-                        if (!Object.prototype.hasOwnProperty.call(parsed, 'valueOf')) {
+                        if (!__hasOwn.call(parsed, 'valueOf')) {
                             Object.defineProperty(parsed, 'valueOf', {
                                 value: asString, enumerable: false, configurable: true
                             });
                         }
-                        if (typeof Symbol !== 'undefined' && Symbol.toPrimitive) {
-                            Object.defineProperty(parsed, Symbol.toPrimitive, {
+                        if (__symToPrimitive) {
+                            Object.defineProperty(parsed, __symToPrimitive, {
                                 value: asString, enumerable: false, configurable: true
                             });
                         }
-                        // In Rhino the page is a string, so a script may test it as one before
-                        // parsing: Linpx (YCK1330 index 95) runs `result.startsWith("<!DOCTYPE
-                        // html>")` on its JSON detail page. An object keeps its fields and also
-                        // answers the string methods, on the original text; an array keeps its
-                        // own `indexOf` / `slice` / `includes`.
-                        if (isJavaMap === true && !Array.isArray(parsed)) __yueduJavaMap(parsed);
                         if (!Array.isArray(parsed)) {
-                            Object.getOwnPropertyNames(String.prototype).forEach(function (name) {
-                                if (name === 'constructor' || name === 'length' || name in parsed) return;
-                                var method = String.prototype[name];
-                                if (typeof method !== 'function') return;
-                                Object.defineProperty(parsed, name, {
-                                    value: function () { return method.apply(shown, arguments); },
-                                    enumerable: false, configurable: true, writable: true
-                                });
-                            });
+                            Object.setPrototypeOf(parsed, isJavaMap === true ? __javaMapStrProto : __strProto);
                         }
                         return parsed;
                     }
@@ -2204,6 +2216,18 @@ class JSCoreEngine {
         ctx.setObject(sourceBridge, forKeyedSubscript: "source" as NSString)
     }
 
+    private var cachedWrapJSONResultContext: ObjectIdentifier?
+    private var cachedWrapJSONResultFn: JSValue?
+
+    private func wrapJSONResultFunction() -> JSValue? {
+        let ctxID = ObjectIdentifier(context)
+        if cachedWrapJSONResultContext != ctxID {
+            cachedWrapJSONResultFn = context.objectForKeyedSubscript("__yueduWrapJSONResult")
+            cachedWrapJSONResultContext = ctxID
+        }
+        return cachedWrapJSONResultFn
+    }
+
     private func setResult(_ result: Any?) {
         guard let result else {
             context.setObject(NSNull(), forKeyedSubscript: "result" as NSString)
@@ -2225,7 +2249,7 @@ class JSCoreEngine {
         }
         if let string = result as? String,
            Self.jsonObjectIfPossible(from: string) != nil,
-           let wrapper = context.objectForKeyedSubscript("__yueduWrapJSONResult"),
+           let wrapper = wrapJSONResultFunction(),
            let wrapped = wrapper.call(withArguments: [string]),
            !wrapped.isUndefined {
             context.setObject(wrapped, forKeyedSubscript: "result" as NSString)
@@ -2244,7 +2268,7 @@ class JSCoreEngine {
         // item's id with `String(result).match(/id=(\d+)/)`.
         if result is NSDictionary || result is NSArray,
            let raw = OrderedJSON.jsonText(result),
-           let wrapper = context.objectForKeyedSubscript("__yueduWrapJSONResult") {
+           let wrapper = wrapJSONResultFunction() {
             let arguments: [Any] = result is NSDictionary
                 ? [raw, OrderedJSON.javaText(result), true]
                 : [raw]
