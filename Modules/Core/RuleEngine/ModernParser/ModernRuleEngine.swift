@@ -144,6 +144,20 @@ final class ModernRuleEngine {
         return self
     }
 
+    /// Fast content swap for per-row loops where `baseUrl`, `redirectUrl`, and
+    /// `debugObserver` are unchanged across rows.
+    @discardableResult
+    func setElementContent(_ content: Any?) -> ModernRuleEngine {
+        self.content = content
+        self.isJSON = Self.detectJSON(content)
+        return self
+    }
+
+    func preparedRuleList(for ruleStr: String?) -> [SourceRule] {
+        guard let ruleStr, !ruleStr.isEmpty else { return [] }
+        return splitSourceRuleCached(ruleStr)
+    }
+
     @discardableResult
     func setBaseUrl(_ baseUrl: String?) -> ModernRuleEngine {
         if let url = baseUrl { self.baseUrl = url }
@@ -281,6 +295,12 @@ final class ModernRuleEngine {
         guard let ruleStr, !ruleStr.isEmpty else { return baseUrl }
         let value = evaluateString(
             ruleList: splitSourceRuleCached(ruleStr), mContent: nil, read: .link)
+        return value.isEmpty ? baseUrl : resolveURL(value)
+    }
+
+    func getChapterURL(ruleList: [SourceRule]) -> String {
+        guard !ruleList.isEmpty else { return baseUrl }
+        let value = evaluateString(ruleList: ruleList, mContent: nil, read: .link)
         return value.isEmpty ? baseUrl : resolveURL(value)
     }
 
@@ -1182,6 +1202,9 @@ final class ModernRuleEngine {
             return trimmed
         }
         if trimmed.hasPrefix("javascript") { return "" }
+        guard trimmed.utf8.contains(UInt8(ascii: ",")) else {
+            return joinToPage(trimmed)
+        }
         let range = NSRange(trimmed.startIndex..., in: trimmed)
         guard let match = AnalyzeUrl.paramPattern.firstMatch(in: trimmed, range: range),
               let options = Range(match.range, in: trimmed),
