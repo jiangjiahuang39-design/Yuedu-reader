@@ -163,11 +163,11 @@ struct ReaderView: View {
     @State var didRevalidateTOCForFailures = false
 
     /// Top safe area (points), passed to EPUB engine as minimum margin-top.
-    @State var readerSafeAreaTop: CGFloat = 59
+    @State var readerSafeAreaTop: CGFloat = ReaderPrewarmSettingsBuilder.initialWindowSafeAreaInsets().top
     /// Tracked the same way as the top, and for the same reason — the bars ask for
     /// it while the body is being evaluated. Seeded with the common home-indicator
     /// inset so the first layout is close before the real value arrives.
-    @State var readerSafeAreaBottom: CGFloat = 34
+    @State var readerSafeAreaBottom: CGFloat = ReaderPrewarmSettingsBuilder.initialWindowSafeAreaInsets().bottom
     /// The reader's own window size, as reported by `reportsReaderViewport` — zero until the
     /// view has been laid out. Not seeded from `UIScreen`: the reader is often not the screen's
     /// size (a Stage Manager or Split View window), and everything seeded from it — the first
