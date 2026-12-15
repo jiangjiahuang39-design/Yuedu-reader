@@ -2055,6 +2055,7 @@
 "上次同步 %@" = "Last Synced %@";
 "上次未正常結束" = "Last Session Ended Unexpectedly";
 "上方間距" = "Space Above";
+"上滑『退出閱讀』" = "Swipe Up to Exit Reading";
 "上滑退出" = "Swipe Up to Exit";
 "上滑退出閱讀" = "Swipe Up to Close Book";
 "上切線" = "Top Slice";
@@ -2316,6 +2317,7 @@
 "說話者名稱" = "Speaker Name";
 "思考中…" = "Thinking…";
 "思想與歷史" = "Philosophy & History";
+"鬆手『退出閱讀』" = "Release to Exit Reading";
 "鬆手退出" = "Release to Exit";
 "送出" = "Send";
 "送出的正文" = "Text to Send";
