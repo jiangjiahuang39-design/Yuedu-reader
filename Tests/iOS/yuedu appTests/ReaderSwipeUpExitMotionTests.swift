@@ -88,4 +88,30 @@ struct ReaderSwipeUpExitMotionTests {
         #expect(ReaderSwipeUpExitMotion.chipAlpha(forProgress: 0.4) == 1)
         #expect(ReaderSwipeUpExitMotion.chipAlpha(forProgress: 1) == 1)
     }
+
+    @Test("ring progress fills cleanly at the commit threshold")
+    func ringProgress() {
+        #expect(ReaderSwipeUpExitMotion.ringProgress(forProgress: 0) == 0)
+        let halfWay = ReaderSwipeUpExitMotion.ringProgress(
+            forProgress: ReaderSwipeUpExitMotion.commitProgress / 2
+        )
+        #expect(abs(halfWay - 0.5) < 0.0001)
+        #expect(ReaderSwipeUpExitMotion.ringProgress(forProgress: ReaderSwipeUpExitMotion.commitProgress) == 1)
+        #expect(ReaderSwipeUpExitMotion.ringProgress(forProgress: 1) == 1)
+    }
+
+    @Test("top pill eases in from above the top safe area and pops when armed")
+    func topPillLayoutAndHint() {
+        let topSafe: CGFloat = 59
+        let startY = ReaderSwipeUpExitMotion.pillCenterY(topSafeInset: topSafe, progress: 0)
+        let settledY = ReaderSwipeUpExitMotion.pillCenterY(topSafeInset: topSafe, progress: 0.5)
+        #expect(settledY - startY == -ReaderSwipeUpExitMotion.pillEntryOffsetY)
+        #expect(settledY == topSafe + ReaderSwipeUpExitMotion.pillTopInset + ReaderSwipeUpExitMotion.pillHeight / 2)
+
+        #expect(ReaderSwipeUpExitMotion.pillScale(forProgress: 0, armed: false) == ReaderSwipeUpExitMotion.minPillScale)
+        #expect(ReaderSwipeUpExitMotion.pillScale(forProgress: 0.5, armed: false) == 1)
+        #expect(ReaderSwipeUpExitMotion.pillScale(forProgress: 0.6, armed: true) == ReaderSwipeUpExitMotion.armedScaleBoost)
+        #expect(ReaderSwipeUpExitMotion.hintKey(armed: false) == "上滑退出")
+        #expect(ReaderSwipeUpExitMotion.hintKey(armed: true) == "鬆手退出")
+    }
 }
