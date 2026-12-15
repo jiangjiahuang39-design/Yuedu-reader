@@ -3182,41 +3182,35 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             }
         }
 
-        /// Builds the top dynamic capsule pill with a progress ring lazily and keeps it
-        /// parented to the gesture's view. Matches the reading bar chrome fill with
+        /// Builds the upper-area arrow badge with a brightened circular fill and caption
+        /// below it. Matches the reading bar chrome fill (slightly brightened) with
         /// translucency for an immersive look.
         private func ensureSwipeUpExitChip(in view: UIView) -> UIView {
-            let pill: UIView
+            let containerView: UIView
             if let existing = swipeUpExitChipContainer {
-                pill = existing
+                containerView = existing
             } else {
-                let height = ReaderSwipeUpExitMotion.pillHeight
-                let container = UIView(frame: CGRect(x: 0, y: 0, width: 140, height: height))
+                let diameter = ReaderSwipeUpExitMotion.badgeDiameter
+                let container = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 80))
                 container.isUserInteractionEnabled = false
-                container.layer.shadowColor = UIColor.black.cgColor
-                container.layer.shadowOpacity = 0.16
-                container.layer.shadowRadius = 10
-                container.layer.shadowOffset = CGSize(width: 0, height: 4)
 
-                let bg = UIView(frame: container.bounds)
-                bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                bg.clipsToBounds = true
-                bg.layer.cornerRadius = height / 2
-                bg.layer.cornerCurve = .continuous
-                bg.layer.borderWidth = 0.5
-                container.addSubview(bg)
-
-                let ringSize = ReaderSwipeUpExitMotion.ringDiameter
-                let ringContainer = UIView(frame: CGRect(x: 0, y: 0, width: ringSize, height: ringSize))
-                ringContainer.translatesAutoresizingMaskIntoConstraints = false
+                let circle = UIView(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+                circle.translatesAutoresizingMaskIntoConstraints = false
+                circle.layer.cornerRadius = diameter / 2
+                circle.layer.cornerCurve = .continuous
+                circle.layer.borderWidth = 0.5
+                circle.layer.shadowColor = UIColor.black.cgColor
+                circle.layer.shadowOpacity = 0.16
+                circle.layer.shadowRadius = 10
+                circle.layer.shadowOffset = CGSize(width: 0, height: 4)
                 NSLayoutConstraint.activate([
-                    ringContainer.widthAnchor.constraint(equalToConstant: ringSize),
-                    ringContainer.heightAnchor.constraint(equalToConstant: ringSize),
+                    circle.widthAnchor.constraint(equalToConstant: diameter),
+                    circle.heightAnchor.constraint(equalToConstant: diameter),
                 ])
 
-                let arcRadius = (ringSize - ReaderSwipeUpExitMotion.ringLineWidth) / 2
+                let arcRadius = (diameter - ReaderSwipeUpExitMotion.badgeRingLineWidth) / 2
                 let arcPath = UIBezierPath(
-                    arcCenter: CGPoint(x: ringSize / 2, y: ringSize / 2),
+                    arcCenter: CGPoint(x: diameter / 2, y: diameter / 2),
                     radius: arcRadius,
                     startAngle: -.pi / 2,
                     endAngle: 1.5 * .pi,
@@ -3226,102 +3220,130 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 let trackLayer = CAShapeLayer()
                 trackLayer.path = arcPath.cgPath
                 trackLayer.fillColor = UIColor.clear.cgColor
-                trackLayer.lineWidth = ReaderSwipeUpExitMotion.ringLineWidth
-                ringContainer.layer.addSublayer(trackLayer)
+                trackLayer.lineWidth = ReaderSwipeUpExitMotion.badgeRingLineWidth
+                circle.layer.addSublayer(trackLayer)
 
                 let progressLayer = CAShapeLayer()
                 progressLayer.path = arcPath.cgPath
                 progressLayer.fillColor = UIColor.clear.cgColor
-                progressLayer.lineWidth = ReaderSwipeUpExitMotion.ringLineWidth
+                progressLayer.lineWidth = ReaderSwipeUpExitMotion.badgeRingLineWidth
                 progressLayer.lineCap = .round
                 progressLayer.strokeStart = 0
                 progressLayer.strokeEnd = 0
-                ringContainer.layer.addSublayer(progressLayer)
+                circle.layer.addSublayer(progressLayer)
 
                 let icon = UIImageView(
                     image: UIImage(
-                        systemName: "xmark",
+                        systemName: "arrow.up",
                         withConfiguration: UIImage.SymbolConfiguration(
-                            pointSize: ReaderSwipeUpExitMotion.pillIconPointSize,
+                            pointSize: ReaderSwipeUpExitMotion.badgeIconPointSize,
                             weight: .semibold
                         )
                     )
                 )
                 icon.contentMode = .center
-                icon.frame = ringContainer.bounds
+                icon.frame = circle.bounds
                 icon.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                ringContainer.addSubview(icon)
+                circle.addSubview(icon)
 
                 let label = UILabel()
-                label.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
+                label.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+                label.textAlignment = .center
                 label.text = localized(ReaderSwipeUpExitMotion.hintKey(armed: false))
+                label.layer.shadowColor = UIColor.black.cgColor
+                label.layer.shadowOpacity = 0.18
+                label.layer.shadowRadius = 3
+                label.layer.shadowOffset = CGSize(width: 0, height: 1)
                 label.setContentHuggingPriority(.required, for: .horizontal)
                 label.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-                let stack = UIStackView(arrangedSubviews: [ringContainer, label])
-                stack.axis = .horizontal
+                let stack = UIStackView(arrangedSubviews: [circle, label])
+                stack.axis = .vertical
                 stack.alignment = .center
-                stack.spacing = ReaderSwipeUpExitMotion.pillContentSpacing
+                stack.spacing = ReaderSwipeUpExitMotion.badgeCaptionSpacing
                 stack.translatesAutoresizingMaskIntoConstraints = false
-                bg.addSubview(stack)
+                container.addSubview(stack)
                 NSLayoutConstraint.activate([
-                    stack.leadingAnchor.constraint(equalTo: bg.leadingAnchor, constant: ReaderSwipeUpExitMotion.pillHorizontalPadding),
-                    stack.trailingAnchor.constraint(equalTo: bg.trailingAnchor, constant: -ReaderSwipeUpExitMotion.pillHorizontalPadding),
-                    stack.centerYAnchor.constraint(equalTo: bg.centerYAnchor),
+                    stack.topAnchor.constraint(equalTo: container.topAnchor),
+                    stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                    stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                    stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                 ])
 
                 swipeUpExitChipContainer = container
-                swipeUpExitPillBackground = bg
+                swipeUpExitPillBackground = circle
                 swipeUpExitChipIcon = icon
                 swipeUpExitRingTrackLayer = trackLayer
                 swipeUpExitRingProgressLayer = progressLayer
                 swipeUpExitTitleLabel = label
-                pill = container
+                containerView = container
             }
 
-            if pill.superview !== view {
-                pill.removeFromSuperview()
-                view.addSubview(pill)
+            if containerView.superview !== view {
+                containerView.removeFromSuperview()
+                view.addSubview(containerView)
             }
-            view.bringSubviewToFront(pill)
-            return pill
+            view.bringSubviewToFront(containerView)
+            return containerView
         }
 
         private func updateSwipeUpExitPillAppearance(armed: Bool, progress: CGFloat, in view: UIView) {
             let palette = ReaderChromePalette(theme: currentTheme, settings: GlobalSettings.shared)
-            let fill = UIColor(palette.bottomFill)
-                .withAlphaComponent(ReaderSwipeUpExitMotion.pillBackgroundAlpha)
+            let baseFill = UIColor(palette.bottomFill)
+            let brightenedFill = Self.brightenedColor(
+                baseFill,
+                by: ReaderSwipeUpExitMotion.badgeBrightenFactor
+            ).withAlphaComponent(ReaderSwipeUpExitMotion.badgeBackgroundAlpha)
             let iconColor = UIColor(palette.bottomIcon)
             let accentColor = UIColor(palette.bottomAccent)
 
-            swipeUpExitPillBackground?.backgroundColor = fill
-            swipeUpExitPillBackground?.layer.borderColor = iconColor.withAlphaComponent(0.14).cgColor
-            swipeUpExitChipContainer?.layer.shadowOpacity = currentTheme == .night ? 0.30 : 0.14
+            swipeUpExitPillBackground?.backgroundColor = brightenedFill
+            swipeUpExitPillBackground?.layer.borderColor = UIColor.white.withAlphaComponent(
+                currentTheme == .night ? 0.18 : 0.45
+            ).cgColor
+            swipeUpExitPillBackground?.layer.shadowOpacity = currentTheme == .night ? 0.34 : 0.14
 
-            swipeUpExitRingTrackLayer?.strokeColor = iconColor.withAlphaComponent(0.18).cgColor
+            swipeUpExitRingTrackLayer?.strokeColor = iconColor.withAlphaComponent(0.16).cgColor
             swipeUpExitRingProgressLayer?.strokeColor = (armed ? accentColor : iconColor).cgColor
             swipeUpExitChipIcon?.tintColor = armed ? accentColor : iconColor
 
-            swipeUpExitTitleLabel?.textColor = iconColor
+            swipeUpExitTitleLabel?.textColor = armed ? accentColor : iconColor.withAlphaComponent(0.88)
             swipeUpExitTitleLabel?.text = localized(ReaderSwipeUpExitMotion.hintKey(armed: armed))
 
             updateSwipeUpExitRingProgress(progress)
 
-            if let pill = swipeUpExitChipContainer {
-                let currentTransform = pill.transform
-                pill.transform = .identity
-                pill.layoutIfNeeded()
-                let targetSize = pill.systemLayoutSizeFitting(
-                    CGSize(width: view.bounds.width - 32, height: ReaderSwipeUpExitMotion.pillHeight),
+            if let container = swipeUpExitChipContainer {
+                let currentTransform = container.transform
+                container.transform = .identity
+                container.layoutIfNeeded()
+                let targetSize = container.systemLayoutSizeFitting(
+                    CGSize(width: view.bounds.width - 32, height: UIView.layoutFittingCompressedSize.height),
                     withHorizontalFittingPriority: .fittingSizeLevel,
-                    verticalFittingPriority: .required
+                    verticalFittingPriority: .fittingSizeLevel
                 )
-                pill.bounds = CGRect(
+                container.bounds = CGRect(
                     origin: .zero,
-                    size: CGSize(width: ceil(targetSize.width), height: ReaderSwipeUpExitMotion.pillHeight)
+                    size: CGSize(width: ceil(targetSize.width), height: ceil(targetSize.height))
                 )
-                pill.transform = currentTransform
+                container.transform = currentTransform
             }
+        }
+
+        private static func brightenedColor(_ color: UIColor, by factor: CGFloat) -> UIColor {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+                return UIColor(
+                    red: min(r + (1 - r) * factor, 1),
+                    green: min(g + (1 - g) * factor, 1),
+                    blue: min(b + (1 - b) * factor, 1),
+                    alpha: a
+                )
+            }
+            var w: CGFloat = 0
+            if color.getWhite(&w, alpha: &a) {
+                return UIColor(white: min(w + (1 - w) * factor, 1), alpha: a)
+            }
+            return color
         }
 
         private func updateSwipeUpExitRingProgress(_ progress: CGFloat) {
@@ -3332,17 +3354,17 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         }
 
         private func applySwipeUpExitChipLayout(progress: CGFloat, in view: UIView) {
-            guard let pill = swipeUpExitChipContainer else { return }
+            guard let container = swipeUpExitChipContainer else { return }
             let scale = ReaderSwipeUpExitMotion.pillScale(forProgress: progress, armed: swipeUpExitArmed)
-            pill.center = CGPoint(
+            container.center = CGPoint(
                 x: view.bounds.midX,
                 y: ReaderSwipeUpExitMotion.pillCenterY(
                     topSafeInset: view.safeAreaInsets.top,
                     progress: progress
                 )
             )
-            pill.transform = CGAffineTransform(scaleX: scale, y: scale)
-            pill.alpha = ReaderSwipeUpExitMotion.chipAlpha(forProgress: progress)
+            container.transform = CGAffineTransform(scaleX: scale, y: scale)
+            container.alpha = ReaderSwipeUpExitMotion.chipAlpha(forProgress: progress)
         }
 
         // MARK: - Pull-down bookmark gesture
