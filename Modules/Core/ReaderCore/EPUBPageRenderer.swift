@@ -1118,8 +1118,7 @@ final class EPUBPageRenderer: ObservableObject {
             retained.continuation = nil
             refreshTransactions[supersededID] = retained
         }
-        engine?.cancelPendingWork(cause: .refreshTransaction)
-
+        var shouldDiscardPreloads = false
         switch request.intent {
         case .documentStyle:
             // Both modes share this store. Styles outside ReaderRenderSettings must
@@ -1127,20 +1126,26 @@ final class EPUBPageRenderer: ObservableObject {
             // mode's layout stale even though the settings snapshot is unchanged.
             scrollEngine?.invalidateChapterDocuments()
             layoutRevision &+= 1
+            shouldDiscardPreloads = true
         case .layout:
             if latestLayoutRenderSettings != request.settings {
                 latestLayoutRenderSettings = request.settings
                 layoutRevision &+= 1
+                shouldDiscardPreloads = true
             }
         case .appearance:
             if latestAppearanceRenderSettings != request.settings {
                 latestAppearanceRenderSettings = request.settings
                 appearanceRevision &+= 1
+                shouldDiscardPreloads = true
             }
         case .chapterContent:
             contentRevision &+= 1
         case .modeActivation:
             break
+        }
+        if shouldDiscardPreloads {
+            engine?.cancelPendingWork(cause: .refreshTransaction)
         }
         updateRenderSettings(request.settings)
 
