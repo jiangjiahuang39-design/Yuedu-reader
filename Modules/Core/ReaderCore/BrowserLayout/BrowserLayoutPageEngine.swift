@@ -597,6 +597,7 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         await delegate.start(renderSize: renderSize, bookId: bookId, preloadingFirstChapter: false,
                              deferUncachedByteScan: initialPageTarget != nil)
         delegateStarted = true
+        guard !Task.isCancelled else { return }
         let targetSpine = (0..<resource.chapterCount).contains(initialSpineIndex) ? initialSpineIndex : 0
         await preloadChapter(at: targetSpine)
         #if DEBUG
