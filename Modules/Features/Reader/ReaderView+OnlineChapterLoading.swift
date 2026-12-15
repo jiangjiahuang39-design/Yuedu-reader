@@ -496,6 +496,13 @@ extension ReaderView {
             if let navigator = readerNavigator, navigator.isOpeningTransitionActive {
                 await navigator.awaitOpeningTransitionEnd()
             }
+            // Wait for the initial chapter's first layout to settle before pulling
+            // neighboring chapters into CoreText, matching EPUB's deferred preload.
+            while !epubRenderer.isCoreTextReady,
+                  !Task.isCancelled,
+                  self.book?.id == targetBookID {
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
             guard !Task.isCancelled, self.book?.id == targetBookID else { return }
             await readerViewModel.prefetchAround(book: b, center: chapterIndex, store: store)
         }
