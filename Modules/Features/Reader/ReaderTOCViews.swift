@@ -275,6 +275,7 @@ private struct SingleLineScrollableTitle: View {
     let font: Font
     let weight: Font.Weight
     let color: Color
+    var onTap: (() -> Void)? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -292,6 +293,10 @@ private struct SingleLineScrollableTitle: View {
                     .foregroundStyle(color)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onTap?()
+                    }
             }
         }
     }
@@ -707,7 +712,10 @@ struct ReaderTOCView: View, @MainActor Equatable {
                         text: chapter.title,
                         font: chapter.level == 0 ? DSFont.body : DSFont.subheadline,
                         weight: drawerTheme != nil && current ? .semibold : .regular,
-                        color: primaryColor
+                        color: primaryColor,
+                        onTap: {
+                            selectChapter(chapter)
+                        }
                     )
 
                     // The source's 更新時間, verbatim; a row without one takes no extra line.
