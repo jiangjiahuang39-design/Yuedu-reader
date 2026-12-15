@@ -100,18 +100,18 @@ struct ReaderSwipeUpExitMotionTests {
         #expect(ReaderSwipeUpExitMotion.ringProgress(forProgress: 1) == 1)
     }
 
-    @Test("top pill eases in from above the top safe area and pops when armed")
+    @Test("upper arrow badge rises smoothly and pops when armed")
     func topPillLayoutAndHint() {
         let topSafe: CGFloat = 59
         let startY = ReaderSwipeUpExitMotion.pillCenterY(topSafeInset: topSafe, progress: 0)
-        let settledY = ReaderSwipeUpExitMotion.pillCenterY(topSafeInset: topSafe, progress: 0.5)
-        #expect(settledY - startY == -ReaderSwipeUpExitMotion.pillEntryOffsetY)
-        #expect(settledY == topSafe + ReaderSwipeUpExitMotion.pillTopInset + ReaderSwipeUpExitMotion.pillHeight / 2)
+        let endY = ReaderSwipeUpExitMotion.pillCenterY(topSafeInset: topSafe, progress: 1)
+        #expect(startY == topSafe + ReaderSwipeUpExitMotion.badgeTopOffset)
+        #expect(startY - endY == ReaderSwipeUpExitMotion.badgeRise)
 
         #expect(ReaderSwipeUpExitMotion.pillScale(forProgress: 0, armed: false) == ReaderSwipeUpExitMotion.minPillScale)
         #expect(ReaderSwipeUpExitMotion.pillScale(forProgress: 0.5, armed: false) == 1)
         #expect(ReaderSwipeUpExitMotion.pillScale(forProgress: 0.6, armed: true) == ReaderSwipeUpExitMotion.armedScaleBoost)
-        #expect(ReaderSwipeUpExitMotion.hintKey(armed: false) == "上滑退出")
-        #expect(ReaderSwipeUpExitMotion.hintKey(armed: true) == "鬆手退出")
+        #expect(ReaderSwipeUpExitMotion.hintKey(armed: false) == "上滑『退出閱讀』")
+        #expect(ReaderSwipeUpExitMotion.hintKey(armed: true) == "鬆手『退出閱讀』")
     }
 }
