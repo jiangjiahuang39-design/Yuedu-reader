@@ -81,6 +81,21 @@ extension BookSourceFetcher {
         )
     }
 
+    @discardableResult
+    nonisolated func prewarmChapterPackageSync(
+        bookId: UUID,
+        chapterIndex: Int,
+        expectedSourceURL: String? = nil,
+        expectedTOCTitle: String? = nil
+    ) -> ChapterPackage? {
+        Self.chapterCacheRepository.prewarmChapterPackageSync(
+            bookId: bookId,
+            chapterIndex: chapterIndex,
+            expectedSourceURL: expectedSourceURL,
+            expectedTOCTitle: expectedTOCTitle
+        )
+    }
+
     nonisolated func loadCachedChapterMetadataSync(bookId: UUID, chapterIndex: Int) -> CachedChapterMetadata? {
         Self.chapterCacheRepository.loadCachedChapterMetadataSync(
             bookId: bookId,
