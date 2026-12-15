@@ -313,6 +313,14 @@ final class EPUBBookService: @unchecked Sendable {
     }
 
     @MainActor
+    private var prewarmGeneration: UInt64 = 0
+
+    @MainActor
+    func cancelActivePrewarm() {
+        prewarmGeneration &+= 1
+    }
+
+    @MainActor
     func prewarmTargetChapter(
         for book: ReadingBook,
         using store: BookStore,
@@ -322,6 +330,7 @@ final class EPUBBookService: @unchecked Sendable {
               book.remoteSource == nil,
               book.resolvedPipelineKind == .epub else { return }
         guard !Task.isCancelled else { return }
+        let myPrewarmGen = prewarmGeneration
         let startedAt = CACurrentMediaTime()
         let url = localURL(for: book, using: store)
         AppLogger.info("⟐ reader.prewarm.begin bookID=\(book.id) file=\(url.lastPathComponent)")
@@ -398,13 +407,19 @@ final class EPUBBookService: @unchecked Sendable {
            session.layoutMode != .prePaginated,
            !GlobalSettings.shared.scrollMode,
            UIDevice.current.userInterfaceIdiom == .phone {
+            await Task.yield()
+            guard !Task.isCancelled, prewarmGeneration == myPrewarmGen else {
+                AppLogger.info("⟐ reader.prewarm.end path=cancelledBeforeWarmEngine spine=\(spine) elapsedMs=\(Int((CACurrentMediaTime() - startedAt) * 1000)) bookID=\(book.id)")
+                return
+            }
             await prewarmPagedWarmEngine(
                 book: book,
                 session: session,
                 adapter: adapter,
                 spine: spine,
                 charOffset: max(0, savedPosition?.charOffset ?? 0),
-                translationOffset: savedPosition?.translationOffset
+                translationOffset: savedPosition?.translationOffset,
+                prewarmGeneration: myPrewarmGen
             )
         }
 
@@ -418,7 +433,8 @@ final class EPUBBookService: @unchecked Sendable {
         adapter: EPUBBrowserLayoutResourceAdapter,
         spine: Int,
         charOffset: Int,
-        translationOffset: Int?
+        translationOffset: Int?,
+        prewarmGeneration myPrewarmGen: UInt64
     ) async {
         guard !Task.isCancelled else { return }
         let windowScene = UIApplication.shared.connectedScenes
@@ -498,10 +514,11 @@ final class EPUBBookService: @unchecked Sendable {
             translationOffset: translationOffset
         )
 
+        guard !Task.isCancelled, prewarmGeneration == myPrewarmGen else { return }
         let warmStartedAt = CACurrentMediaTime()
         await browserEngine.start(renderSize: renderSize, bookId: bookIdentifier)
         browserEngine.initialPageTarget = nil
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, prewarmGeneration == myPrewarmGen else { return }
         let entry = WarmEngineEntry(
             bookIdentifier: bookIdentifier,
             sessionID: ObjectIdentifier(session),
