@@ -181,6 +181,17 @@ class BookStore: @MainActor ObservableObject, BookProvider {
         chapterStore.chapters(for: bookId)
     }
 
+    func prewarmChapters(for bookIDs: [UUID]) {
+        guard !bookIDs.isEmpty else { return }
+        let store = chapterStore
+        Task.detached(priority: .utility) {
+            for bookID in bookIDs {
+                if Task.isCancelled { return }
+                _ = store.chapters(for: bookID)
+            }
+        }
+    }
+
     func saveReadingBook(_ book: ReadingBook) {
         if let index = records.firstIndex(where: { $0.id == book.id }) {
             records[index] = book
