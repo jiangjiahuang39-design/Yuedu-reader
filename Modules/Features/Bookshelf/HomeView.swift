@@ -416,6 +416,33 @@ struct HomeView: View {
                 Task(priority: .userInitiated) { @MainActor in
                     await EPUBBookService.shared.prewarmTargetChapter(for: book, using: prewarmStore)
                 }
+            } else if book.isOnline,
+                      let refs = book.onlineChapters,
+                      !refs.isEmpty {
+                let targetBook = book
+                Task.detached(priority: .userInitiated) {
+                    let savedPosition = JSONFileReadingPositionStore().loadSync(for: targetBook.id.uuidString)
+                    let restoreChapter = savedPosition?.spineIndex
+                        ?? OnlineInitialChapterResolver.shelfProgressChapter(
+                            currentPosition: targetBook.currentPosition,
+                            totalChapterCount: targetBook.totalChapterNum ?? refs.count
+                        )
+                    let initialChapter = OnlineInitialChapterResolver.preferredInitialChapter(
+                        chapterCount: refs.count,
+                        savedPositionSnapshot: 0,
+                        restoreTargetChapter: restoreChapter
+                    )
+                    guard refs.indices.contains(initialChapter) else { return }
+                    let ref = refs[initialChapter]
+                    guard !ref.shouldRenderAsVolumeSeparator else { return }
+                    let sanitizedURL = ref.sanitizedContentURL
+                    BookSourceFetcher.shared.prewarmChapterPackageSync(
+                        bookId: targetBook.id,
+                        chapterIndex: initialChapter,
+                        expectedSourceURL: sanitizedURL.isEmpty ? ref.url : sanitizedURL,
+                        expectedTOCTitle: ref.title
+                    )
+                }
             }
             let requestToken = UUID()
             pendingReaderOpenToken = requestToken
