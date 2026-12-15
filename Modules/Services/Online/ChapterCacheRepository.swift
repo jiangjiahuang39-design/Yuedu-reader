@@ -27,6 +27,58 @@ enum ChapterCacheWriteError: LocalizedError, Equatable, Sendable {
     }
 }
 
+private final class PrewarmedChapterPackageCache: @unchecked Sendable {
+    static let shared = PrewarmedChapterPackageCache()
+
+    struct Key: Hashable {
+        let rootPath: String
+        let bookId: UUID
+        let chapterIndex: Int
+    }
+
+    struct Entry {
+        let package: ChapterPackage
+        let order: UInt64
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: Entry] = [:]
+    private var sequence: UInt64 = 0
+    private let capacity = 4
+
+    func get(rootPath: String, bookId: UUID, chapterIndex: Int) -> ChapterPackage? {
+        let key = Key(rootPath: rootPath, bookId: bookId, chapterIndex: chapterIndex)
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[key]?.package
+    }
+
+    func set(_ package: ChapterPackage, rootPath: String, bookId: UUID, chapterIndex: Int) {
+        let key = Key(rootPath: rootPath, bookId: bookId, chapterIndex: chapterIndex)
+        lock.lock()
+        defer { lock.unlock() }
+        sequence &+= 1
+        entries[key] = Entry(package: package, order: sequence)
+        if entries.count > capacity,
+           let oldest = entries.min(by: { $0.value.order < $1.value.order })?.key {
+            entries.removeValue(forKey: oldest)
+        }
+    }
+
+    func invalidate(rootPath: String, bookId: UUID, chapterIndex: Int) {
+        let key = Key(rootPath: rootPath, bookId: bookId, chapterIndex: chapterIndex)
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeValue(forKey: key)
+    }
+
+    func invalidateBook(rootPath: String, bookId: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries = entries.filter { $0.key.rootPath != rootPath || $0.key.bookId != bookId }
+    }
+}
+
 struct ChapterCacheRepository: Sendable {
     private let rootDirectory: URL
 
@@ -115,6 +167,11 @@ struct ChapterCacheRepository: Sendable {
     }
 
     func clearChapterCache(bookId: UUID, chapterIndex: Int) {
+        PrewarmedChapterPackageCache.shared.invalidate(
+            rootPath: rootDirectory.path,
+            bookId: bookId,
+            chapterIndex: chapterIndex
+        )
         try? FileManager.default.removeItem(at: cachePath(bookId: bookId, chapterIndex: chapterIndex))
         try? FileManager.default.removeItem(at: cacheMetadataPath(bookId: bookId, chapterIndex: chapterIndex))
         try? FileManager.default.removeItem(at: chapterPackagePath(bookId: bookId, chapterIndex: chapterIndex))
@@ -125,6 +182,10 @@ struct ChapterCacheRepository: Sendable {
     }
 
     func clearAllChapterCache(bookId: UUID) {
+        PrewarmedChapterPackageCache.shared.invalidateBook(
+            rootPath: rootDirectory.path,
+            bookId: bookId
+        )
         try? FileManager.default.removeItem(at: cacheDir(for: bookId))
     }
 
@@ -182,6 +243,11 @@ struct ChapterCacheRepository: Sendable {
         rawHTML: String?,
         normalizedHTML: String?
     ) throws -> String {
+        PrewarmedChapterPackageCache.shared.invalidate(
+            rootPath: rootDirectory.path,
+            bookId: package.bookId,
+            chapterIndex: package.chapterIndex
+        )
         guard !package.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ChapterCacheWriteError.emptyContent
         }
@@ -266,12 +332,60 @@ struct ChapterCacheRepository: Sendable {
         return try? JSONDecoder().decode(CachedChapterMetadata.self, from: data)
     }
 
+    @discardableResult
+    func prewarmChapterPackageSync(
+        bookId: UUID,
+        chapterIndex: Int,
+        expectedSourceURL: String? = nil,
+        expectedTOCTitle: String? = nil
+    ) -> ChapterPackage? {
+        guard let package = loadChapterPackageSync(
+            bookId: bookId,
+            chapterIndex: chapterIndex,
+            expectedSourceURL: expectedSourceURL,
+            expectedTOCTitle: expectedTOCTitle
+        ), package.state == .cached, !package.content.isEmpty else {
+            return nil
+        }
+        PrewarmedChapterPackageCache.shared.set(
+            package,
+            rootPath: rootDirectory.path,
+            bookId: bookId,
+            chapterIndex: chapterIndex
+        )
+        return package
+    }
+
     func loadChapterPackageSync(
         bookId: UUID,
         chapterIndex: Int,
         expectedSourceURL: String? = nil,
         expectedTOCTitle: String? = nil
     ) -> ChapterPackage? {
+        if let prewarmed = PrewarmedChapterPackageCache.shared.get(
+            rootPath: rootDirectory.path,
+            bookId: bookId,
+            chapterIndex: chapterIndex
+        ), prewarmed.state == .cached {
+            let urlOK = expectedSourceURL.map {
+                normalizedURLKey(prewarmed.sourceURL) == normalizedURLKey($0)
+            } ?? true
+            let titleOK: Bool = {
+                guard let expectedTOCTitle,
+                      !expectedTOCTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return true
+                }
+                let normalizedExpected = normalizeCacheTitle(expectedTOCTitle)
+                let normalizedCached = normalizeCacheTitle(prewarmed.canonicalTitle ?? prewarmed.tocTitle ?? "")
+                if normalizedCached.isEmpty { return true }
+                return normalizedExpected == normalizedCached
+                    || normalizedExpected.contains(normalizedCached)
+                    || normalizedCached.contains(normalizedExpected)
+            }()
+            if urlOK && titleOK {
+                return prewarmed
+            }
+        }
         // The package loader is the reading pipeline's source of truth. Upgrade
         // old offline downloads here (not only from `isChapterCached`) so opening
         // an already-downloaded chapter can never miss its valid `.txt` body.
