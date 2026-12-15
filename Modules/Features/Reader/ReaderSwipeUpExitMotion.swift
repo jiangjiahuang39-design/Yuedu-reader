@@ -1,8 +1,9 @@
 import UIKit
 
-/// Pure math for the paged reader's swipe-up-to-exit gesture: an ✕ chip rises
-/// from the bottom and grows while the finger travels up; releasing past the
-/// commit point closes the reader. Scroll mode never installs this gesture.
+/// Pure math for the paged reader's swipe-up-to-exit gesture: a compact
+/// pill with a progress ring appears below the top safe area while the finger
+/// travels up; releasing past the commit point closes the reader. Scroll mode
+/// never installs this gesture.
 /// Stateless like `ReaderCoverPageMotion` so the thresholds are unit-testable.
 enum ReaderSwipeUpExitMotion {
     /// Upward finger travel (pt) that maps to 100% progress.
@@ -15,17 +16,31 @@ enum ReaderSwipeUpExitMotion {
     /// A fling still needs this much progress so a stray flick can't exit.
     static let flingMinimumProgress: CGFloat = 0.18
 
+    // Legacy chip metrics kept for compatibility with motion math tests.
     static let chipDiameter: CGFloat = 54
     static let chipIconPointSize: CGFloat = 22
-    /// How far the chip center travels upward from rest at 100% progress.
     static let chipRise: CGFloat = 96
-    /// Chip center's rest offset above the bottom safe-area edge.
     static let chipRestBottomInset: CGFloat = 48
     static let minChipScale: CGFloat = 0.35
+
+    // Top dynamic capsule metrics.
+    static let pillTopInset: CGFloat = 16
+    static let pillHeight: CGFloat = 40
+    static let pillHorizontalPadding: CGFloat = 16
+    static let pillContentSpacing: CGFloat = 10
+    static let ringDiameter: CGFloat = 22
+    static let ringLineWidth: CGFloat = 2
+    static let pillIconPointSize: CGFloat = 11
+    static let pillBackgroundAlpha: CGFloat = 0.88
+    static let pillEntryOffsetY: CGFloat = -12
+    static let minPillScale: CGFloat = 0.86
+
     /// Extra scale "pop" once the gesture passes the commit point.
-    static let armedScaleBoost: CGFloat = 1.1
+    static let armedScaleBoost: CGFloat = 1.06
+    static let armedSpringDuration: TimeInterval = 0.32
+    static let armedSpringDamping: CGFloat = 0.68
     static let cancelSettleDuration: TimeInterval = 0.25
-    static let commitFadeDuration: TimeInterval = 0.12
+    static let commitFadeDuration: TimeInterval = 0.14
 
     /// The pan may only begin on a clearly upward drag, so horizontal
     /// page-turn pans and downward drags keep their normal behavior.
@@ -38,13 +53,24 @@ enum ReaderSwipeUpExitMotion {
         return min(-translationY / fullProgressTranslation, 1)
     }
 
+    static func ringProgress(forProgress progress: CGFloat) -> CGFloat {
+        min(max(progress, 0) / commitProgress, 1)
+    }
+
     static func chipScale(forProgress progress: CGFloat) -> CGFloat {
         minChipScale + (1 - minChipScale) * progress
     }
 
-    /// Fades in over the first 40% of the travel so the chip never pops.
+    static func pillScale(forProgress progress: CGFloat, armed: Bool) -> CGFloat {
+        let clamped = min(max(progress, 0), 1)
+        let entryProgress = min(clamped / 0.35, 1)
+        let base = minPillScale + (1 - minPillScale) * entryProgress
+        return armed ? base * armedScaleBoost : base
+    }
+
+    /// Fades in over the first 40% of the travel so the capsule never pops.
     static func chipAlpha(forProgress progress: CGFloat) -> CGFloat {
-        min(progress * 2.5, 1)
+        min(max(progress, 0) * 2.5, 1)
     }
 
     static func chipCenterY(
@@ -55,8 +81,21 @@ enum ReaderSwipeUpExitMotion {
         viewHeight - bottomSafeInset - chipRestBottomInset - chipRise * progress
     }
 
+    static func pillCenterY(
+        topSafeInset: CGFloat,
+        progress: CGFloat
+    ) -> CGFloat {
+        let entryProgress = min(max(progress, 0) / 0.35, 1)
+        let offsetY = pillEntryOffsetY * (1 - entryProgress)
+        return topSafeInset + pillTopInset + pillHeight / 2 + offsetY
+    }
+
     static func shouldCommit(progress: CGFloat, velocityY: CGFloat) -> Bool {
         if progress >= commitProgress { return true }
         return velocityY <= commitVelocityY && progress >= flingMinimumProgress
+    }
+
+    static func hintKey(armed: Bool) -> String {
+        armed ? "鬆手退出" : "上滑退出"
     }
 }
