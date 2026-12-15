@@ -382,6 +382,7 @@ struct HomeView: View {
         AppLogger.info("⟐ openBook tap bookID=\(book.id) title=\(book.title) pipelineKind=\(book.resolvedPipelineKind) useCard=\(usesCardTransition) hasGeometry=\(sourceGeometry != nil)")
         shelfPrewarmTask?.cancel()
         shelfPrewarmTask = nil
+        EPUBBookService.shared.cancelActivePrewarm()
         // An audiobook's player grows out of the now-playing bar, as Apple Books opens one.
         if NowPlayingHub.shared.openIfAudiobook(book, store: store) { return }
         if usesCardTransition {
@@ -838,6 +839,14 @@ struct HomeView: View {
                     .onAppear {
                         shelfPrewarmTask?.cancel()
                         let prewarmStore = store
+                        let recentOnlineIDs = Array(
+                            prewarmStore.books
+                                .filter { $0.isOnline }
+                                .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
+                                .prefix(4)
+                                .map(\.id)
+                        )
+                        prewarmStore.prewarmChapters(for: recentOnlineIDs)
                         shelfPrewarmTask = Task(priority: .utility) {
                             // Just yield so the shelf's first frame is not starved; the
                             // EPUB session parse is the long pole of a cold open, so it
