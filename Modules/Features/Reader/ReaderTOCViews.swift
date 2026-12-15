@@ -579,18 +579,18 @@ struct ReaderTOCView: View, @MainActor Equatable {
 
     @ViewBuilder
     private func tocList(_ shown: [BookChapter]) -> some View {
-        if let drawerTheme {
-            fastDrawerTOCList(shown, theme: drawerTheme)
-        } else {
-            legacyTOCList(shown)
-        }
+        fastTOCList(shown, theme: drawerTheme)
     }
 
-    private func fastDrawerTOCList(_ shown: [BookChapter], theme: ReaderTOCDrawerTheme) -> some View {
+    private func fastTOCList(_ shown: [BookChapter], theme: ReaderTOCDrawerTheme?) -> some View {
         let header = (showsChapterCount && !isSearching)
             ? String(format: localized("共 %d 章"), chapters.count)
             : nil
         let targetID = isSearching ? nil : ReaderTOCScrollTarget.row(currentIndex: currentIndex, in: shown)
+        let selectedRowColor: UIColor = theme.map { UIColor($0.accent).withAlphaComponent(0.14) }
+            ?? UIColor(DSColor.textPrimary).withAlphaComponent(DSLayout.tocCurrentRowOpacity)
+        let separatorColor: UIColor = theme.map { UIColor($0.primaryText.opacity(0.10)) }
+            ?? .separator
         return FastTOCTableView(
             chapters: shown,
             headerTitle: header,
@@ -599,8 +599,8 @@ struct ReaderTOCView: View, @MainActor Equatable {
             isPresented: isPresented,
             order: order,
             bottomInset: drawerBottomInset,
-            accentColor: UIColor(theme.accent),
-            separatorColor: UIColor(theme.primaryText.opacity(0.10)),
+            selectedRowColor: selectedRowColor,
+            separatorColor: separatorColor,
             isCurrent: { isCurrent($0) },
             rowContent: { chapter in
                 chapterRowLabel(chapter)
@@ -896,7 +896,7 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
     let isPresented: Bool
     let order: ChapterListOrder
     let bottomInset: CGFloat
-    let accentColor: UIColor
+    let selectedRowColor: UIColor
     let separatorColor: UIColor
     let isCurrent: @MainActor (BookChapter) -> Bool
     let rowContent: @MainActor (BookChapter) -> RowContent
@@ -995,7 +995,7 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
             .margins(.horizontal, 16)
             .margins(.vertical, 10)
             var bg = UIBackgroundConfiguration.clear()
-            bg.backgroundColor = selected ? parent.accentColor.withAlphaComponent(0.14) : .clear
+            bg.backgroundColor = selected ? parent.selectedRowColor : .clear
             bg.cornerRadius = DSRadius.md
             bg.backgroundInsets = NSDirectionalEdgeInsets(top: 1, leading: DSSpacing.sm, bottom: 1, trailing: DSSpacing.sm)
             cell.backgroundConfiguration = bg
