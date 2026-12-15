@@ -15,6 +15,29 @@ enum ReaderTOCChapterMapper {
         }
     }
 
+    /// Fast opening-path mapper: avoids calling `RuleEngine.sanitizeExtractedURL` across 10k+ chapters
+    /// before `CoreTextPageEngine` can start. Only `url` and `title` are copied; full sanitization runs
+    /// after the opening transition settles.
+    static func lightweightChaptersAndSourceHrefs(from refs: [OnlineChapterRef]) -> (chapters: [BookChapter], sourceHrefs: [String?]) {
+        var mappedChapters: [BookChapter] = []
+        var sourceHrefs: [String?] = []
+        mappedChapters.reserveCapacity(refs.count)
+        sourceHrefs.reserveCapacity(refs.count)
+        for (offset, ref) in refs.enumerated() {
+            mappedChapters.append(
+                BookChapter(
+                    index: offset,
+                    title: ref.title,
+                    content: "",
+                    href: ref.url,
+                    updateTime: ref.updateTime
+                )
+            )
+            sourceHrefs.append(ref.url)
+        }
+        return (mappedChapters, sourceHrefs)
+    }
+
     static func chaptersAndSourceHrefs(from refs: [OnlineChapterRef]) -> (chapters: [BookChapter], sourceHrefs: [String?]) {
         var mappedChapters: [BookChapter] = []
         var sourceHrefs: [String?] = []
