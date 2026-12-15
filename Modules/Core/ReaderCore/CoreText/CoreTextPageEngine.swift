@@ -343,6 +343,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
 
     private var currentBookId: String?
     private var deferredByteScanBookID: String?
+    private var hasFinishedInitialPreload = false
     private var chapterByteScanTask: Task<Void, Never>?
     private var startupBeganUptime: TimeInterval?
     private var didLogProgressFallback = false
@@ -517,6 +518,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         chapterByteScanTask?.cancel()
         chapterByteScanTask = nil
         deferredByteScanBookID = nil
+        hasFinishedInitialPreload = false
         chapterByteSizes = []
         contentUnitMap = nil
         if let cached = attributedBuilder.cachedChapterByteSizes(),
@@ -551,6 +553,7 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
                 group.addTask { await self.awaitFirstLayout(at: i) }
             }
         }
+        hasFinishedInitialPreload = true
         startupTrace("preload priority done totalPages=\(totalPages)")
         AppLogger.render("[CoreTextEngine] start done totalPages=\(totalPages)")
         resumeOpeningByteScan(reason: "targetPreloadFinished")
@@ -1123,7 +1126,11 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         // 2. Incrementally update the chapter's byte size (O(1), no full rescan)
         await updateChapterDataSize(at: spineIndex)
 
-        // 3. Reload the chapter (preloadChapter checks layouts[spineIndex] == nil before executing)
+        // 3. Do not let background neighbor preloads race the initial chapter's first layout.
+        if !hasFinishedInitialPreload && spineIndex != initialSpineIndex {
+            return
+        }
+        // Reload the chapter (preloadChapter checks layouts[spineIndex] == nil before executing)
         let outcome = await preloadChapter(at: spineIndex)
 
         // 4. Notify ReaderView to refresh:
