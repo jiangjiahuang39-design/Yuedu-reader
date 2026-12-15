@@ -350,26 +350,36 @@ extension ReaderView {
             return
         }
 
-        // Large online TOCs (2,000+ chapters) used to sanitize URLs twice and allocate
-        // every BookChapter synchronously on @MainActor during the opening transition.
+        // Large online TOCs (2,000+ chapters) used to block CoreTextEngine startup behind
+        // O(N) URL sanitization. Start immediately with lightweight chapter structs, then
+        // apply sanitized URLs (only if any chapter actually changed) after the opening
+        // transition settles.
         if refs.count > 100 {
+            let (lightweightChapters, lightweightHrefs) = ReaderTOCChapterMapper.lightweightChaptersAndSourceHrefs(from: refs)
+            finishLoadOnlineCoreText(
+                book,
+                refsCount: refs.count,
+                mappedChapters: lightweightChapters,
+                sourceHrefs: lightweightHrefs
+            )
+
             let targetBookID = book.id
             let targetRefs = refs
+            let navigator = readerNavigator
             Task { @MainActor in
-                let (mappedChapters, sourceHrefs) = await Task.detached(priority: .userInitiated) {
-                    ReaderTOCChapterMapper.chaptersAndSourceHrefs(from: targetRefs)
-                }.value
-                guard self.book?.id == targetBookID else {
-                    self.isLoadingPipeline = false
-                    self.isRestoringPosition = false
-                    return
+                if let navigator, navigator.isOpeningTransitionActive {
+                    _ = await navigator.awaitOpeningTransitionEnd()
                 }
-                self.finishLoadOnlineCoreText(
-                    book,
-                    refsCount: targetRefs.count,
-                    mappedChapters: mappedChapters,
-                    sourceHrefs: sourceHrefs
-                )
+                guard self.book?.id == targetBookID else { return }
+                let sanitizedChapters = await Task.detached(priority: .utility) {
+                    ReaderTOCChapterMapper.chapters(from: targetRefs)
+                }.value
+                guard self.book?.id == targetBookID,
+                      sanitizedChapters.count == self.chapters.count else { return }
+                let hasDiff = zip(self.chapters, sanitizedChapters).contains { $0.href != $1.href }
+                if hasDiff {
+                    self.chapters = sanitizedChapters
+                }
             }
             return
         }
