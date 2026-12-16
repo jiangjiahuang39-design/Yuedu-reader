@@ -1,9 +1,9 @@
 import UIKit
 
-/// Pure math for the paged reader's swipe-up-to-exit gesture: a bright
-/// circular arrow badge with a progress ring and a caption below it appears
-/// in the upper reading area while the finger travels up; releasing past the
-/// commit point closes the reader. Scroll mode never installs this gesture.
+/// Pure math for the paged reader's swipe-up-to-exit gesture: a flat, wide
+/// rounded-rectangle container below the top bar holds a brightened circular
+/// arrow badge with a progress ring and a caption. Releasing past the commit
+/// point plays the completion animation and closes the reader.
 /// Stateless like `ReaderCoverPageMotion` so the thresholds are unit-testable.
 enum ReaderSwipeUpExitMotion {
     /// Upward finger travel (pt) that maps to 100% progress.
@@ -23,28 +23,34 @@ enum ReaderSwipeUpExitMotion {
     static let chipRestBottomInset: CGFloat = 48
     static let minChipScale: CGFloat = 0.35
 
-    // Upper-area arrow badge + caption metrics.
-    static let badgeDiameter: CGFloat = 46
-    static let badgeIconPointSize: CGFloat = 18
-    static let badgeRingLineWidth: CGFloat = 2
-    static let badgeCaptionSpacing: CGFloat = 8
-    static let badgeTopOffset: CGFloat = 76
-    static let badgeRise: CGFloat = 18
-    static let badgeBackgroundAlpha: CGFloat = 0.90
-    static let badgeBrightenFactor: CGFloat = 0.18
-    static let minPillScale: CGFloat = 0.84
-
-    // Legacy alias kept for compatibility.
+    // Flat wide rounded-rectangle container + circular arrow badge metrics.
     static let pillHeight: CGFloat = 40
+    static let pillCornerRadius: CGFloat = 13
+    static let pillHorizontalPadding: CGFloat = 16
+    static let badgeDiameter: CGFloat = 26
+    static let badgeIconPointSize: CGFloat = 12
+    static let badgeRingLineWidth: CGFloat = 1.75
+    static let badgeCaptionSpacing: CGFloat = 10
+
+    // Highest point sits at topSafeInset + 84 (top edge at topSafeInset + 64),
+    // clearing the 52pt top reading bar.
+    static let badgeTopOffset: CGFloat = 100
+    static let badgeRise: CGFloat = 16
     static let pillTopInset: CGFloat = 16
     static let pillEntryOffsetY: CGFloat = -12
 
+    static let pillBackgroundAlpha: CGFloat = 0.84
+    static let badgeBackgroundAlpha: CGFloat = 0.95
+    static let badgeBrightenFactor: CGFloat = 0.28
+    static let minPillScale: CGFloat = 0.88
+
     /// Extra scale "pop" once the gesture passes the commit point.
-    static let armedScaleBoost: CGFloat = 1.08
-    static let armedSpringDuration: TimeInterval = 0.32
-    static let armedSpringDamping: CGFloat = 0.68
-    static let cancelSettleDuration: TimeInterval = 0.25
-    static let commitFadeDuration: TimeInterval = 0.14
+    static let armedScaleBoost: CGFloat = 1.04
+    static let armedSpringDuration: TimeInterval = 0.28
+    static let armedSpringDamping: CGFloat = 0.72
+    static let arrowRotationDuration: TimeInterval = 0.24
+    static let cancelSettleDuration: TimeInterval = 0.24
+    static let commitFadeDuration: TimeInterval = 0.24
 
     /// The pan may only begin on a clearly upward drag, so horizontal
     /// page-turn pans and downward drags keep their normal behavior.
