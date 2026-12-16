@@ -54,6 +54,23 @@ struct SourceRule: Sendable {
     /// Number of template parameters found during parsing.
     var paramSize: Int { ruleParam.count }
 
+    /// The `{{…}}` template expressions, in order of appearance, when every parameter is one
+    /// (no `@get:{}`, no `$N` regex group): what `makeUpRule` fills from the row. Empty for a
+    /// rule with no template, nil when a parameter is one a batch cannot resolve itself.
+    var jsTemplateExpressions: [String]? {
+        var expressions: [String] = []
+        for (index, type) in ruleType.enumerated() {
+            if type == Self.jsRuleType {
+                expressions.append(ruleParam[index])
+            } else if type == Self.defaultRuleType {
+                continue
+            } else {
+                return nil
+            }
+        }
+        return expressions
+    }
+
     /// `true` when extraction should be performed for this segment.
     ///
     /// A segment whose rule is empty but whose `replaceRegex` is non-empty acts
