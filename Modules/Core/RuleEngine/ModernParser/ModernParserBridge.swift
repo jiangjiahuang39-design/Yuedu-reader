@@ -1533,12 +1533,19 @@ class ModernParserBridge {
                     // same code `getChapterURL` would have run after its JS step.
                     var batchedURLs: [String?]?
                     if let script = batchURLScript {
-                        let items = elements[batchStart..<batchEnd].compactMap { $0 as? String }
+                        // A JSONPath list hands over parsed objects, a script list JSON text.
+                        let items = elements[batchStart..<batchEnd].compactMap { element -> JSCoreEngine.BatchRow? in
+                            if let text = element as? String { return JSCoreEngine.BatchRow(raw: text) }
+                            guard let map = element as? NSDictionary,
+                                  let text = OrderedJSON.jsonText(map) else { return nil }
+                            return JSCoreEngine.BatchRow(raw: text, javaText: OrderedJSON.javaText(map))
+                        }
                         if items.count == batchEnd - batchStart {
                             let clock = SourcePerfTrace.threadCPU
                             batchedURLs = jsEngine.evaluateRuleStepBatch(
-                                script,
+                                script.script,
                                 items: items,
+                                templatePaths: script.templatePaths,
                                 bindings: ["baseUrl": engine.baseUrl, "baseURL": engine.baseUrl]
                             )
                             urlCPU += SourcePerfTrace.threadCPU - clock
@@ -1732,26 +1739,185 @@ class ModernParserBridge {
         }
     }
 
-    /// The script of a rule list that a whole batch of rows can run in one JS entry
-    /// (`JSCoreEngine.evaluateRuleStepBatch`): exactly one `.js` step, no `@put`, no `{{}}`
-    /// template, no `##` replacement, and a script that neither writes variables, reads rules,
-    /// nor goes to the network or the cookie/cache stores. Everything else keeps the per-row
-    /// path, whose semantics (element results, `lastError`, per-row state) a batch cannot carry.
-    static func batchableJSRule(_ rules: [SourceRule]) -> String? {
+    /// What a batch of rows runs in one JS entry for a chapter URL rule
+    /// (`JSCoreEngine.evaluateRuleStepBatch`).
+    struct BatchableJSRule {
+        /// The script as the batch runs it: `{{…}}` templates rewritten to `__yueduBatchTpl(i)`
+        /// so every row compiles and runs the same function text.
+        let script: String
+        /// Each template's JSONPath, walked against the row's JSON by the driver.
+        let templatePaths: [[JSTemplatePathStep]]
+    }
+
+    /// A rule list a whole batch of rows can run in one JS entry: exactly one `.js` step, no
+    /// `@put`, no `##` replacement, templates (when present) all simple JSONPath reads of the
+    /// row, and a script that neither writes variables, reads rules, nor goes to the network
+    /// or the cookie/cache stores. Anything else keeps the per-row path, whose semantics
+    /// (element results, `lastError`, per-row state) a batch cannot carry.
+    static func batchableJSRule(_ rules: [SourceRule]) -> BatchableJSRule? {
         guard rules.count == 1, let rule = rules.first,
-              rule.mode == .js,
-              rule.putMap.isEmpty, rule.paramSize == 0, rule.replaceRegex.isEmpty
+              rule.mode == .js, rule.putMap.isEmpty
         else { return nil }
-        let script = rule.rule
+        // `makeUpRule` cuts the rule at `##` before running it (`replaceRegex` is only set
+        // during that call, so it cannot be checked here): a head carrying one is not batched.
+        let scriptText = rule.rule.components(separatedBy: "##")[0]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !scriptText.isEmpty, !rule.rule.contains("##") else { return nil }
+        var script = scriptText
+        var paths: [[JSTemplatePathStep]] = []
+        guard let expressions = rule.jsTemplateExpressions else { return nil }
+        if !expressions.isEmpty {
+            var parsed: [[JSTemplatePathStep]] = []
+            for expression in expressions {
+                guard let steps = simpleJSONPathSteps(expression) else { return nil }
+                parsed.append(steps)
+            }
+            // Template literals would need their `${…}` nesting rewritten too; left per-row.
+            guard !scriptText.contains("`"),
+                  let rewritten = rewriteJSTemplates(scriptText, expressions: expressions)
+            else { return nil }
+            script = rewritten
+            paths = parsed
+        }
         // Substrings, conservatively: a script calling any of these can depend on the row's
         // engine state, mutate the source/book/chapter scopes, or wait on the network.
         let forbidden = [
             "put(", "setContent", "getString", "getElements", "getElement",
             "ajax", "connect", "post(", "head(", "webView", "startBrowser",
-            "cookie", "cache.", "source."
+            "cookie", "cache.", "source.", "src"
         ]
         for token in forbidden where script.contains(token) { return nil }
-        return script
+        return BatchableJSRule(script: script, templatePaths: paths)
+    }
+
+    /// `$.id`, `$.chapter.id`, `$.list[0].id`, `$['a-b']` — a JSONPath a batch walks itself.
+    /// Nil for anything else (wildcards, filters, slices, functions), which stays per-row.
+    static func simpleJSONPathSteps(_ expression: String) -> [JSTemplatePathStep]? {
+        let text = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("$") else { return nil }
+        var steps: [JSTemplatePathStep] = []
+        var index = text.index(after: text.startIndex)
+        while index < text.endIndex {
+            let ch = text[index]
+            if ch == "." {
+                index = text.index(after: index)
+                var name = ""
+                while index < text.endIndex, text[index] != ".", text[index] != "[" {
+                    name.append(text[index])
+                    index = text.index(after: index)
+                }
+                guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
+                else { return nil }
+                steps.append(.key(name))
+            } else if ch == "[" {
+                guard let close = text[index...].firstIndex(of: "]") else { return nil }
+                var inner = String(text[text.index(after: index)..<close])
+                    .trimmingCharacters(in: .whitespaces)
+                if inner.count >= 2,
+                   (inner.hasPrefix("'") && inner.hasSuffix("'")) || (inner.hasPrefix("\"") && inner.hasSuffix("\"")) {
+                    inner = String(inner.dropFirst().dropLast())
+                    guard !inner.isEmpty, !inner.contains("'"), !inner.contains("\""), !inner.contains("\\")
+                    else { return nil }
+                    steps.append(.key(inner))
+                } else if let number = Int(inner), number >= 0 {
+                    steps.append(.index(number))
+                } else {
+                    return nil
+                }
+                index = text.index(after: close)
+            } else {
+                return nil
+            }
+        }
+        return steps.isEmpty ? nil : steps
+    }
+
+    /// Rewrites a JS rule's `{{…}}` templates to `__yueduBatchTpl(i)` calls so the script text
+    /// is the same for every row — one compiled function instead of one per row. Inside a
+    /// quoted string the template becomes a concatenation (`'a{{$.id}}b'` →
+    /// `'a' + __yueduBatchTpl(0) + 'b'`), outside quotes the call stands as it is. Nil when a
+    /// template sits in a comment, its text is not the expressions in order, or the scan ends
+    /// with templates left over — the script then stays per-row rather than change meaning.
+    /// (A regex literal is not tracked as such: a `{{…}}` template written inside one is not
+    /// a shape any source ships, and the count check still keeps the rewrite all-or-nothing.)
+    static func rewriteJSTemplates(_ script: String, expressions: [String]) -> String? {
+        let chars = Array(script)
+        var out = ""
+        out.reserveCapacity(chars.count + 32)
+        var i = 0
+        var state = 0 // 0 code, 1 '…', 2 "…", 3 //, 4 /* */
+        var expressionIndex = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if state == 1 || state == 2 {
+                if ch == "\\" {
+                    guard i + 1 < chars.count else { return nil }
+                    out.append(ch)
+                    out.append(chars[i + 1])
+                    i += 2
+                    continue
+                }
+                if (state == 1 && ch == "'") || (state == 2 && ch == "\"") {
+                    state = 0
+                    out.append(ch)
+                    i += 1
+                    continue
+                }
+            } else if state == 0 {
+                if ch == "'" { state = 1; out.append(ch); i += 1; continue }
+                if ch == "\"" { state = 2; out.append(ch); i += 1; continue }
+                if ch == "/", i + 1 < chars.count, chars[i + 1] == "/" {
+                    state = 3; out += "//"; i += 2; continue
+                }
+                if ch == "/", i + 1 < chars.count, chars[i + 1] == "*" {
+                    state = 4; out += "/*"; i += 2; continue
+                }
+            } else if state == 3 {
+                if ch == "\n" { state = 0 }
+                out.append(ch)
+                i += 1
+                continue
+            } else if state == 4 {
+                if ch == "*", i + 1 < chars.count, chars[i + 1] == "/" {
+                    state = 0; out += "*/"; i += 2; continue
+                }
+                out.append(ch)
+                i += 1
+                continue
+            }
+            // A template starts with `{{` and ends at the first `}}`, as Legado's non-greedy
+            // `\{\{[\w\W]*?\}\}` does.
+            if ch == "{", i + 1 < chars.count, chars[i + 1] == "{" {
+                var j = i + 2
+                var found = false
+                while j + 1 < chars.count {
+                    if chars[j] == "}", chars[j + 1] == "}" { found = true; break }
+                    j += 1
+                }
+                if found {
+                    let inner = String(chars[(i + 2)..<j])
+                    if expressionIndex < expressions.count, inner == expressions[expressionIndex] {
+                        // A template in a comment is not rewritten; the per-row path pastes
+                        // its value there, which a function call would not reproduce.
+                        if state == 3 || state == 4 { return nil }
+                        let call = "__yueduBatchTpl(\(expressionIndex))"
+                        if state == 1 || state == 2 {
+                            let quote = state == 1 ? "'" : "\""
+                            out += quote + " + " + call + " + " + quote
+                        } else {
+                            out += call
+                        }
+                        expressionIndex += 1
+                        i = j + 2
+                        continue
+                    }
+                }
+            }
+            out.append(ch)
+            i += 1
+        }
+        guard expressionIndex == expressions.count else { return nil }
+        return out
     }
 
     /// `ruleToc.nextTocUrl` as Legado's `BookChapterList.analyzeChapterList` reads it (legado,
