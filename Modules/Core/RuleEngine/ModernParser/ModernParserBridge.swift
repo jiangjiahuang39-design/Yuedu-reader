@@ -1402,11 +1402,22 @@ class ModernParserBridge {
         var jsEvals = 0
         var variableSnapshots = 0
         var tocShape = "shape=none"
+        // This thread's time inside the two per-row rule reads that do all the work: the title
+        // (`chapterName`) and the URL (`chapterUrl`, whose JS step is the per-row round trip).
+        // `cpuStart()` is the same clock; the two reads include their own rule JS. Read at exit
+        // against `cpu=` to see which of the two the span went to.
+        var titleCPU: TimeInterval = 0
+        var urlCPU: TimeInterval = 0
         defer {
+            let titleMs = titleCPU * 1000
+            let urlMs = urlCPU * 1000
             SourcePerfTrace.record(
                 "toc.rules",
                 "bytes=\(html.utf8.count) rows=\(rowCount) js=\(jsEvals)"
-                    + " snapshots=\(variableSnapshots) \(tocShape) \(source.bookSourceName)",
+                    + " snapshots=\(variableSnapshots)"
+                    + " titleCpu=\(String(format: "%.0f", titleMs))ms"
+                    + " urlCpu=\(String(format: "%.0f", urlMs))ms"
+                    + " \(tocShape) \(source.bookSourceName)",
                 since: cpuSpan
             )
         }
@@ -1535,10 +1546,14 @@ class ModernParserBridge {
                         engine.setElementContent(element)
                     }
 
+                    let titleClock = SourcePerfTrace.threadCPU
                     var title = chapterNameRules.isEmpty ? "" : ReaderHTMLUtilities.displayText(
                         fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
                     )
+                    titleCPU += SourcePerfTrace.threadCPU - titleClock
+                    let urlClock = SourcePerfTrace.threadCPU
                     let url = engine.getChapterURL(ruleList: chapterUrlRules)
+                    urlCPU += SourcePerfTrace.threadCPU - urlClock
                     // Legado's `BookChapterList` adds a chapter only when its title is not empty.
                     // A URL alone is no chapter: a blank link reads as the TOC page itself
                     // (`bookChapter.url = baseUrl`), so 同人小说's title row (`<td><h1>…</h1></td>`,
