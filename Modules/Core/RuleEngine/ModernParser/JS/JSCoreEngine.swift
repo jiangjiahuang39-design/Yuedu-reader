@@ -665,14 +665,14 @@ class JSCoreEngine {
 
     /// Compiles an isolated rule payload once per JSContext into a zero-arg function
     /// so repeated per-chapter evaluations skip lexing and parsing the same script.
-    private func evaluateIsolatedScriptCached(_ isolated: String) -> JSValue? {
+    private func isolatedFunction(_ isolated: String) -> JSValue? {
         let ctxID = ObjectIdentifier(context)
         if compiledIsolatedFunctionsContext != ctxID {
             compiledIsolatedFunctions.removeAll(keepingCapacity: true)
             compiledIsolatedFunctionsContext = ctxID
         }
         if let fn = compiledIsolatedFunctions[isolated] {
-            return fn.call(withArguments: [])
+            return fn
         }
         let prevError = lastError
         if let fn = context.evaluateScript("(function(){\nreturn (\(isolated)\n);\n})"),
@@ -683,11 +683,116 @@ class JSCoreEngine {
                 compiledIsolatedFunctions.removeAll(keepingCapacity: true)
             }
             compiledIsolatedFunctions[isolated] = fn
-            return fn.call(withArguments: [])
+            return fn
         }
         lastError = prevError
+        return nil
+    }
+
+    /// `isolatedFunction` and a call, or the payload evaluated as a script when it is not a
+    /// function expression.
+    private func evaluateIsolatedScriptCached(_ isolated: String) -> JSValue? {
+        if let fn = isolatedFunction(isolated) {
+            return fn.call(withArguments: [])
+        }
         return context.evaluateScript(isolated)
     }
+
+    /// One rule script over many row contents in a single JS entry: the same compiled function
+    /// `evaluateRuleStep` calls, once per item with `result` (JSON wrapped as `setResult` does
+    /// it) and `src` set, `bindings` bound once. Each item's value is `extractString`'s: null
+    /// for undefined/null, JSON text for objects and arrays, the string for the rest.
+    ///
+    /// Returns nil when the batch cannot be trusted — a row's script threw, a row gave a jsoup
+    /// element, the payload is not a function — and the caller runs its per-row path instead,
+    /// which has the full semantics (`lastError`, elements, per-row bridges). A rule that
+    /// snapshots between rows keeps them: each `fn()` call is the same isolated scope the
+    /// per-row path creates per call.
+    func evaluateRuleStepBatch(
+        _ script: String,
+        items: [String],
+        bindings: [String: Any] = [:]
+    ) -> [String?]? {
+        guard !items.isEmpty else { return [] }
+        let isolated = Self.isolatedSourceJS(script)
+        switch onJSQueueWithTimeout({ [self] () -> [String?]? in
+            lastError = nil
+            let prevResult = context.objectForKeyedSubscript("result")
+            let prevSrc = context.objectForKeyedSubscript("src")
+            let restoreJava = bindGlobals(bindings, converting: false)
+            defer {
+                context.setObject(prevResult, forKeyedSubscript: "result" as NSString)
+                context.setObject(prevSrc, forKeyedSubscript: "src" as NSString)
+                restoreJava()
+            }
+            guard let fn = isolatedFunction(isolated) else { return nil }
+            context.setObject(fn, forKeyedSubscript: "__yueduBatchFn" as NSString)
+            context.setObject(items, forKeyedSubscript: "__yueduBatchItems" as NSString)
+            guard let value = context.evaluateScript(Self.batchDriverJS),
+                  lastError == nil, value.isArray else {
+                // A batch-level failure is not the caller's rule error: the per-row fallback
+                // re-runs the script and reports it the way it always did.
+                lastError = nil
+                return nil
+            }
+            return (value.toArray() ?? []).map { item in
+                if item is NSNull { return nil }
+                return item as? String ?? "\(item)"
+            }
+        }) {
+        case .completed(let r): return r
+        case .timedOut: return nil
+        }
+    }
+
+    /// `evaluateRuleStepBatch`'s loop, as JS. Loads the per-item function, wraps a JSON string
+    /// item the way `setResult` does (`__yueduWrapJSONResult`), sets `result`/`src`, and reads
+    /// the value the way `extractString` does. Returns null to fall back to the per-row path on
+    /// anything it cannot read faithfully: a thrown script, or a jsoup element (`__yueduJsoupUnwrap`
+    /// knows one) whose value the per-row path hands on as an element rather than text.
+    private static let batchDriverJS = """
+    (function () {
+        var fn = __yueduBatchFn;
+        var items = __yueduBatchItems;
+        var wrap = typeof __yueduWrapJSONResult === 'function' ? __yueduWrapJSONResult : null;
+        var unwrap = typeof __yueduJsoupUnwrap === 'function' ? __yueduJsoupUnwrap : null;
+        var out = [];
+        for (var i = 0; i < items.length; i++) {
+            var raw = items[i];
+            var next = raw;
+            if (typeof raw === 'string' && (raw.charAt(0) === '{' || raw.charAt(0) === '[')) {
+                try {
+                    var wrapped = wrap ? wrap(raw) : JSON.parse(raw);
+                    if (wrapped !== undefined && wrapped !== null) next = wrapped;
+                } catch (e) {
+                    next = raw;
+                }
+            }
+            result = next;
+            src = raw;
+            var r;
+            try { r = fn(); } catch (e2) { return null; }
+            if (r === null || r === undefined) { out.push(null); continue; }
+            if (typeof r === 'object' && unwrap && unwrap(r) !== undefined) { return null; }
+            if (typeof r === 'object') {
+                var s;
+                try { s = JSON.stringify(r); } catch (e3) { s = undefined; }
+                if (typeof s === 'string' && s.length > 0) {
+                    if (s.charAt(0) === '"') {
+                        try {
+                            var p = JSON.parse(s);
+                            if (typeof p === 'string') { out.push(p); continue; }
+                        } catch (e4) {}
+                    }
+                    out.push(s);
+                    continue;
+                }
+            }
+            out.push(String(r));
+        }
+        return out;
+    })()
+    """
 
     func evaluateRuleStep(_ script: String, result: Any?, bindings: [String: Any] = [:]) -> Any? {
         let isolated = Self.isolatedSourceJS(script)
