@@ -1402,6 +1402,7 @@ class ModernParserBridge {
         var jsEvals = 0
         var variableSnapshots = 0
         var tocShape = "shape=none"
+        var batchSummary = "-"
         // This thread's time inside the two per-row rule reads that do all the work: the title
         // (`chapterName`) and the URL (`chapterUrl`, whose JS step is the per-row round trip).
         // `cpuStart()` is the same clock; the two reads include their own rule JS. Read at exit
@@ -1417,7 +1418,7 @@ class ModernParserBridge {
                     + " snapshots=\(variableSnapshots)"
                     + " titleCpu=\(String(format: "%.0f", titleMs))ms"
                     + " urlCpu=\(String(format: "%.0f", urlMs))ms"
-                    + " \(tocShape) \(source.bookSourceName)",
+                    + " batch=\(batchSummary) \(tocShape) \(source.bookSourceName)",
                 since: cpuSpan
             )
         }
@@ -1497,6 +1498,13 @@ class ModernParserBridge {
         let rowJSSteps = nameJSSteps + urlJSSteps + jsSteps(isVolumeRules)
             + jsSteps(isVipRules) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
             + (formatJs.isEmpty ? 0 : 1)
+        // A chapter URL rule that is one plain JS step can run its script for a whole batch of
+        // rows in one JS entry (`JSCoreEngine.evaluateRuleStepBatch`). The per-row loop
+        // otherwise pays one JS round trip per chapter: 七猫 7205 rows spent 8 992 ms of an
+        // 11 212 ms `toc.rules` CPU in this one step. Anything that could mean something other
+        // than "script(row) → text" stays on the per-row path.
+        let batchURLScript = Self.batchableJSRule(chapterUrlRules)
+        if batchURLScript != nil { batchSummary = "url" }
 
         let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
@@ -1519,6 +1527,29 @@ class ModernParserBridge {
             let batchEnd = min(batchStart + batchSize, elements.count)
             let runBatch = { [self] in
                 autoreleasepool {
+                    // This batch's chapter URLs, all evaluated in one JS entry when the rule
+                    // allows it. The script runs before any row's chapter scope exists — the
+                    // gate admits no variable writes — and every row's values are read by the
+                    // same code `getChapterURL` would have run after its JS step.
+                    var batchedURLs: [String?]?
+                    if let script = batchURLScript {
+                        let items = elements[batchStart..<batchEnd].compactMap { $0 as? String }
+                        if items.count == batchEnd - batchStart {
+                            let clock = SourcePerfTrace.threadCPU
+                            batchedURLs = jsEngine.evaluateRuleStepBatch(
+                                script,
+                                items: items,
+                                bindings: ["baseUrl": engine.baseUrl, "baseURL": engine.baseUrl]
+                            )
+                            urlCPU += SourcePerfTrace.threadCPU - clock
+                        }
+                    }
+                    if batchURLScript != nil, batchedURLs == nil {
+                        // The gate admitted the rule but a batch fell back (a row threw, gave an
+                        // element, or the payload is not a function): `batch=` says so, because
+                        // the time then looks like the old per-row line.
+                        batchSummary = "url-fallback"
+                    }
                     for index in batchStart..<batchEnd {
                     rowCount += 1
                     var activeChapterScope: RuleData?
@@ -1551,9 +1582,14 @@ class ModernParserBridge {
                         fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
                     )
                     titleCPU += SourcePerfTrace.threadCPU - titleClock
-                    let urlClock = SourcePerfTrace.threadCPU
-                    let url = engine.getChapterURL(ruleList: chapterUrlRules)
-                    urlCPU += SourcePerfTrace.threadCPU - urlClock
+                    let url: String
+                    if let batchedURLs {
+                        url = engine.resolveChapterURL(batchedURLs[index - batchStart] ?? "")
+                    } else {
+                        let urlClock = SourcePerfTrace.threadCPU
+                        url = engine.getChapterURL(ruleList: chapterUrlRules)
+                        urlCPU += SourcePerfTrace.threadCPU - urlClock
+                    }
                     // Legado's `BookChapterList` adds a chapter only when its title is not empty.
                     // A URL alone is no chapter: a blank link reads as the TOC page itself
                     // (`bookChapter.url = baseUrl`), so 同人小说's title row (`<td><h1>…</h1></td>`,
@@ -1694,6 +1730,28 @@ class ModernParserBridge {
         case .js: return "js"
         case .regex: return "regex"
         }
+    }
+
+    /// The script of a rule list that a whole batch of rows can run in one JS entry
+    /// (`JSCoreEngine.evaluateRuleStepBatch`): exactly one `.js` step, no `@put`, no `{{}}`
+    /// template, no `##` replacement, and a script that neither writes variables, reads rules,
+    /// nor goes to the network or the cookie/cache stores. Everything else keeps the per-row
+    /// path, whose semantics (element results, `lastError`, per-row state) a batch cannot carry.
+    static func batchableJSRule(_ rules: [SourceRule]) -> String? {
+        guard rules.count == 1, let rule = rules.first,
+              rule.mode == .js,
+              rule.putMap.isEmpty, rule.paramSize == 0, rule.replaceRegex.isEmpty
+        else { return nil }
+        let script = rule.rule
+        // Substrings, conservatively: a script calling any of these can depend on the row's
+        // engine state, mutate the source/book/chapter scopes, or wait on the network.
+        let forbidden = [
+            "put(", "setContent", "getString", "getElements", "getElement",
+            "ajax", "connect", "post(", "head(", "webView", "startBrowser",
+            "cookie", "cache.", "source."
+        ]
+        for token in forbidden where script.contains(token) { return nil }
+        return script
     }
 
     /// `ruleToc.nextTocUrl` as Legado's `BookChapterList.analyzeChapterList` reads it (legado,
