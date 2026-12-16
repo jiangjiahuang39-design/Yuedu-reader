@@ -2,6 +2,12 @@ import Foundation
 import JavaScriptCore
 import os
 
+/// One step of a `{{$.a.b[0]}}` template path a batched rule walks itself on a row's JSON.
+enum JSTemplatePathStep: Equatable {
+    case key(String)
+    case index(Int)
+}
+
 /// JavaScript execution engine wrapping JavaScriptCore.
 /// Provides Legado-compatible `java.*` bridge functions so book source
 /// rules written for Legado's Rhino engine run on iOS.
@@ -196,6 +202,19 @@ class JSCoreEngine {
         var getElement: ((String) -> Any?)?
         var getStringWithContent: ((String, Any?) -> String?)?
         var setContent: ((Any?, String?) -> Void)?
+    }
+
+    /// One row's content for a batched rule (`evaluateRuleStepBatch`): its JSON text, and —
+    /// when the row is a parsed JSON object — the `toString()` text `setResult` gives a
+    /// dictionary (`{id=12, …}`), so the driver wraps the item exactly as the per-row path does.
+    struct BatchRow {
+        let raw: String
+        let javaText: String?
+
+        init(raw: String, javaText: String? = nil) {
+            self.raw = raw
+            self.javaText = javaText
+        }
     }
 
     var ruleReaders: RuleReaders {
@@ -702,19 +721,36 @@ class JSCoreEngine {
     /// `evaluateRuleStep` calls, once per item with `result` (JSON wrapped as `setResult` does
     /// it) and `src` set, `bindings` bound once. Each item's value is `extractString`'s: null
     /// for undefined/null, JSON text for objects and arrays, the string for the rest.
+    /// `templatePaths` are the rule's `{{…}}` templates, each a JSONPath walked against the
+    /// item's JSON itself (so only the values differ per row, never the script text); the
+    /// script reaches them as `__yueduBatchTpl(i)`.
     ///
     /// Returns nil when the batch cannot be trusted — a row's script threw, a row gave a jsoup
-    /// element, the payload is not a function — and the caller runs its per-row path instead,
-    /// which has the full semantics (`lastError`, elements, per-row bridges). A rule that
-    /// snapshots between rows keeps them: each `fn()` call is the same isolated scope the
-    /// per-row path creates per call.
+    /// element, a template value cannot stand in source text (a quote, a backslash, `#`), the
+    /// payload is not a function — and the caller runs its per-row path instead, which has the
+    /// full semantics (`lastError`, elements, per-row bridges). Each `fn()` call is the same
+    /// isolated scope the per-row path creates per call.
     func evaluateRuleStepBatch(
         _ script: String,
-        items: [String],
+        items: [BatchRow],
+        templatePaths: [[JSTemplatePathStep]] = [],
         bindings: [String: Any] = [:]
     ) -> [String?]? {
         guard !items.isEmpty else { return [] }
         let isolated = Self.isolatedSourceJS(script)
+        let rowsJS: [[Any]] = items.map { row -> [Any] in
+            var pair: [Any] = [row.raw]
+            if let javaText = row.javaText { pair.append(javaText) } else { pair.append(NSNull()) }
+            return pair
+        }
+        let pathsJS: [[Any]] = templatePaths.map { path in
+            path.map { step -> Any in
+                switch step {
+                case .key(let key): return key
+                case .index(let index): return index
+                }
+            }
+        }
         switch onJSQueueWithTimeout({ [self] () -> [String?]? in
             lastError = nil
             let prevResult = context.objectForKeyedSubscript("result")
@@ -727,7 +763,8 @@ class JSCoreEngine {
             }
             guard let fn = isolatedFunction(isolated) else { return nil }
             context.setObject(fn, forKeyedSubscript: "__yueduBatchFn" as NSString)
-            context.setObject(items, forKeyedSubscript: "__yueduBatchItems" as NSString)
+            context.setObject(rowsJS, forKeyedSubscript: "__yueduBatchItems" as NSString)
+            context.setObject(pathsJS, forKeyedSubscript: "__yueduBatchTplPaths" as NSString)
             guard let value = context.evaluateScript(Self.batchDriverJS),
                   lastError == nil, value.isArray else {
                 // A batch-level failure is not the caller's rule error: the per-row fallback
@@ -746,27 +783,51 @@ class JSCoreEngine {
     }
 
     /// `evaluateRuleStepBatch`'s loop, as JS. Loads the per-item function, wraps a JSON string
-    /// item the way `setResult` does (`__yueduWrapJSONResult`), sets `result`/`src`, and reads
-    /// the value the way `extractString` does. Returns null to fall back to the per-row path on
-    /// anything it cannot read faithfully: a thrown script, or a jsoup element (`__yueduJsoupUnwrap`
-    /// knows one) whose value the per-row path hands on as an element rather than text.
+    /// item the way `setResult` does (`__yueduWrapJSONResult`), resolves any template paths on
+    /// that object, sets `result`/`src`, and reads the value the way `extractString` does.
+    /// Returns null to fall back to the per-row path on anything it cannot read faithfully: a
+    /// thrown script, a jsoup element (`__yueduJsoupUnwrap` knows one) whose value the per-row
+    /// path hands on as an element rather than text, or a template value that would not stand
+    /// where `makeUpRule` pastes it (a quote, a backslash, `#`, a line break).
     private static let batchDriverJS = """
     (function () {
         var fn = __yueduBatchFn;
         var items = __yueduBatchItems;
+        var tplPaths = __yueduBatchTplPaths || [];
         var wrap = typeof __yueduWrapJSONResult === 'function' ? __yueduWrapJSONResult : null;
         var unwrap = typeof __yueduJsoupUnwrap === 'function' ? __yueduJsoupUnwrap : null;
+        var values = [];
+        __yueduBatchTpl = function (i) { return values[i]; };
         var out = [];
         for (var i = 0; i < items.length; i++) {
-            var raw = items[i];
+            var raw = items[i][0];
+            var javaText = items[i][1];
+            var isMap = javaText !== null && javaText !== undefined;
             var next = raw;
-            if (typeof raw === 'string' && (raw.charAt(0) === '{' || raw.charAt(0) === '[')) {
+            if (raw.charAt(0) === '{' || raw.charAt(0) === '[') {
                 try {
-                    var wrapped = wrap ? wrap(raw) : JSON.parse(raw);
-                    if (wrapped !== undefined && wrapped !== null) next = wrapped;
+                    var wrapped = !wrap ? JSON.parse(raw) : (isMap ? wrap(raw, javaText, true) : wrap(raw));
+                    if (wrapped !== undefined && wrapped !== null) { next = wrapped; }
+                    else if (isMap) { return null; }
                 } catch (e) {
+                    if (isMap) { return null; }
                     next = raw;
                 }
+            }
+            values = [];
+            for (var p = 0; p < tplPaths.length; p++) {
+                var cur = next;
+                var path = tplPaths[p];
+                for (var s = 0; s < path.length; s++) {
+                    if (cur === null || cur === undefined) { cur = undefined; break; }
+                    cur = cur[path[s]];
+                }
+                if (cur !== null && typeof cur === 'object') { return null; }
+                if (typeof cur === 'boolean') { return null; }
+                if (typeof cur === 'number' && !Number.isSafeInteger(cur)) { return null; }
+                var v = (cur === null || cur === undefined) ? '' : String(cur);
+                if (/['"\\\\#\\n\\r]/.test(v)) { return null; }
+                values.push(v);
             }
             result = next;
             src = raw;
@@ -775,16 +836,16 @@ class JSCoreEngine {
             if (r === null || r === undefined) { out.push(null); continue; }
             if (typeof r === 'object' && unwrap && unwrap(r) !== undefined) { return null; }
             if (typeof r === 'object') {
-                var s;
-                try { s = JSON.stringify(r); } catch (e3) { s = undefined; }
-                if (typeof s === 'string' && s.length > 0) {
-                    if (s.charAt(0) === '"') {
+                var s2;
+                try { s2 = JSON.stringify(r); } catch (e3) { s2 = undefined; }
+                if (typeof s2 === 'string' && s2.length > 0) {
+                    if (s2.charAt(0) === '"') {
                         try {
-                            var p = JSON.parse(s);
-                            if (typeof p === 'string') { out.push(p); continue; }
+                            var p2 = JSON.parse(s2);
+                            if (typeof p2 === 'string') { out.push(p2); continue; }
                         } catch (e4) {}
                     }
-                    out.push(s);
+                    out.push(s2);
                     continue;
                 }
             }
