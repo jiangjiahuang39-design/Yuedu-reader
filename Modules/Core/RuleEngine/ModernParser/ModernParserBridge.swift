@@ -1393,7 +1393,23 @@ class ModernParserBridge {
         let documents = JsoupDocumentCache.beginParse()
         defer { endParse(documents) }
         let cpuSpan = SourcePerfTrace.cpuStart()
-        defer { SourcePerfTrace.record("toc.rules", "bytes=\(html.utf8.count) \(source.bookSourceName)", since: cpuSpan) }
+        // What the `toc.rules` line reports beyond the body size. `rows` is what the list rule
+        // selected (not what survived the title guard), `js` is the JS step evaluations the
+        // per-row loop actually performed, and `snapshots` counts the rows that snapshotted the
+        // runtime variables (a chapter/book write). The shape string is filled in once the rule
+        // lists exist; a return before that (empty list rule / no elements) leaves it `shape=none`.
+        var rowCount = 0
+        var jsEvals = 0
+        var variableSnapshots = 0
+        var tocShape = "shape=none"
+        defer {
+            SourcePerfTrace.record(
+                "toc.rules",
+                "bytes=\(html.utf8.count) rows=\(rowCount) js=\(jsEvals)"
+                    + " snapshots=\(variableSnapshots) \(tocShape) \(source.bookSourceName)",
+                since: cpuSpan
+            )
+        }
         lastTOCRuntimeVariables = nil
         loadRuntimeVariables(runtimeVariables)
         setBookContext(runtimeVariables: runtimeVariables)
@@ -1456,6 +1472,20 @@ class ModernParserBridge {
         let needsPerRowContext = !formatJs.isEmpty || allRowRules.contains { sr in
             sr.mode == .js || !sr.putMap.isEmpty || sr.paramSize > 0
         }
+        // The per-row loop's shape: each field's rule mode, whether it builds a chapter scope,
+        // and how many JS step evaluations a row costs. This is what the `toc.rules` line needs
+        // to say where thousands of rows went — a `url=js` rule is one JS round trip per row.
+        tocShape = "name=\(Self.ruleModeSummary(chapterNameRules))"
+            + " url=\(Self.ruleModeSummary(chapterUrlRules))"
+            + " perRowCtx=\(needsPerRowContext ? "yes" : "no")"
+        func jsSteps(_ rules: [SourceRule]) -> Int {
+            rules.reduce(0) { $0 + ($1.mode == .js ? 1 : 0) }
+        }
+        let nameJSSteps = jsSteps(chapterNameRules)
+        let urlJSSteps = jsSteps(chapterUrlRules)
+        let rowJSSteps = nameJSSteps + urlJSSteps + jsSteps(isVolumeRules)
+            + jsSteps(isVipRules) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
+            + (formatJs.isEmpty ? 0 : 1)
 
         let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
@@ -1479,6 +1509,7 @@ class ModernParserBridge {
             let runBatch = { [self] in
                 autoreleasepool {
                     for index in batchStart..<batchEnd {
+                    rowCount += 1
                     var activeChapterScope: RuleData?
                     if needsPerRowContext {
                         // Each chapter starts from the list rule's book scope. Only re-inject
@@ -1513,12 +1544,17 @@ class ModernParserBridge {
                     // (`bookChapter.url = baseUrl`), so 同人小说's title row (`<td><h1>…</h1></td>`,
                     // no link) became chapter one and its "content" was the TOC page.
                     guard !title.isEmpty else {
+                        // The URL rule already ran for this row (it is read before the guard),
+                        // so a dropped row still paid both fields' JS.
+                        jsEvals += nameJSSteps + urlJSSteps
                         if needsPerRowContext {
                             if jsEngine.bookBridge.didMutate { bookBridgeDirty = true }
                             if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
                         }
                         continue
                     }
+
+                    jsEvals += rowJSSteps
 
                     let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
                     let isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
@@ -1555,6 +1591,7 @@ class ModernParserBridge {
                         if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
                         let hasChapterVars = activeChapterScope?.variableMap.isEmpty == false
                         if bookMutated || hasChapterVars {
+                            variableSnapshots += 1
                             let chapterSnapshot = dumpRuntimeVariables() ?? [:]
                             chapterDelta = chapterSnapshot.filter {
                                 bookBaseline[$0.key] != $0.value
@@ -1575,13 +1612,18 @@ class ModernParserBridge {
                         updateTime: updateTime.isEmpty ? nil : updateTime,
                         runtimeVariables: chapterDelta.isEmpty ? nil : chapterDelta
                     )
-                    if ref.isVolume || ref.hasVolumeSeparatorTitle || index < 12 {
+                    // Sample the head, every 500th row, and the last one: `index < 12` alone
+                    // left a 5 000-chapter source's log with no row after the twelfth, so a
+                    // long tail was invisible (the 十二 => index 0 lines of a slow TOC).
+                    let isVolumeTitle = ref.hasVolumeSeparatorTitle
+                    if ref.isVolume || isVolumeTitle || index < 12
+                        || index % 500 == 0 || index == elements.count - 1 {
                         AppLogger.parse("⟐ tocItem", context: [
                             "index": index,
                             "title": title,
                             "isVolumeRaw": isVolumeStr,
                             "isVolume": ref.isVolume,
-                            "volumeTitle": ref.hasVolumeSeparatorTitle,
+                            "volumeTitle": isVolumeTitle,
                             "shouldSkip": ref.shouldRenderAsVolumeSeparator,
                             "isVip": ref.isVip,
                             "isPay": ref.isPay,
@@ -1617,6 +1659,26 @@ class ModernParserBridge {
         // Same test as `ModernRuleEngine.getElements`, which reverses a `-` list on its own.
         guard trimmed.hasPrefix("-"), !trimmed.hasPrefix("--") else { return (rule, false) }
         return (String(trimmed.dropFirst()), true)
+    }
+
+    /// How a field's rule list runs, for the `toc.rules` line: `js` as soon as any segment is
+    /// JavaScript (the per-row round trip this line exists to attribute), otherwise the one
+    /// mode it uses, `mixed` when several, and `-` for no rule at all.
+    static func ruleModeSummary(_ rules: [SourceRule]) -> String {
+        guard !rules.isEmpty else { return "-" }
+        if rules.contains(where: { $0.mode == .js }) { return "js" }
+        let names = Set(rules.map { modeName($0.mode) })
+        return names.count == 1 ? names.first! : "mixed"
+    }
+
+    private static func modeName(_ mode: RuleMode) -> String {
+        switch mode {
+        case .default: return "css"
+        case .xpath: return "xpath"
+        case .json: return "json"
+        case .js: return "js"
+        case .regex: return "regex"
+        }
     }
 
     /// `ruleToc.nextTocUrl` as Legado's `BookChapterList.analyzeChapterList` reads it (legado,
