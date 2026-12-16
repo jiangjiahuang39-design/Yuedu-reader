@@ -94,4 +94,59 @@ struct TOCParseTimingTests {
         // A JSON step followed by a script is a JS round trip per row, whatever runs first.
         #expect(ModernParserBridge.ruleModeSummary(engine.splitSourceRule("$.a@js:1")) == "js")
     }
+
+    @Test("a batched JS URL rule yields the same chapter URLs as the per-row path")
+    func batchedURLMatchesPerRow() throws {
+        let source = Self.source()
+        // The fixture's URL rule is the shape the batch admits: one plain JS step.
+        let engine = ModernRuleEngine()
+        #expect(ModernParserBridge.batchableJSRule(engine.splitSourceRule(source.ruleToc.chapterUrl)) != nil)
+        // 450 rows spans more than one 200-row batch.
+        let count = 450
+        let chapters = try ModernParserBridge(source: source).parseTOC(
+            html: Self.catalog(chapters: count), baseURL: Self.baseURL, source: source
+        )
+        #expect(chapters.count == count)
+        for (index, chapter) in chapters.enumerated() {
+            let payload = #"{"item_id":\#(17059456960000 + index),"token":"af0482534f7ac33b002fb03a0951f43c"}"#
+            let expected = "data:;base64," + Data(payload.utf8).base64EncodedString() + #",{"type":"qm"}"#
+            #expect(chapter.url == expected, "row \(index)")
+        }
+    }
+
+    @Test("a JS URL script that throws on one row falls back to the per-row path")
+    func throwingRowFallsBack() throws {
+        var source = Self.source()
+        source.ruleToc.chapterUrl = """
+        <js>
+        if (String(result.item_id).endsWith('7')) { throw new Error('bad row'); }
+        'https://item.test/' + result.item_id;
+        </js>
+        """
+        let count = 450
+        let chapters = try ModernParserBridge(source: source).parseTOC(
+            html: Self.catalog(chapters: count), baseURL: Self.baseURL, source: source
+        )
+        #expect(chapters.count == count)
+        for index in 0..<count {
+            let id = 17059456960000 + index
+            let expected = id % 10 == 7 ? Self.baseURL : "https://item.test/\(id)"
+            #expect(chapters[index].url == expected, "row \(index)")
+        }
+    }
+
+    @Test("only plain JS steps with no writes or network are batched")
+    func batchableGate() {
+        let engine = ModernRuleEngine()
+        func gate(_ rule: String) -> String? {
+            ModernParserBridge.batchableJSRule(engine.splitSourceRule(rule))
+        }
+        #expect(gate("<js>'x'</js>") != nil)
+        #expect(gate("a@href") == nil) // not JS
+        #expect(gate("$.a@js:'x'") == nil) // two steps
+        #expect(gate("<js>java.put('k','v'); 'x'</js>") == nil)
+        #expect(gate("<js>java.ajax('https://item.test/1')</js>") == nil)
+        #expect(gate("<js>java.setContent('x'); 'y'</js>") == nil)
+        #expect(gate("<js>java.getString('a@href')</js>") == nil)
+    }
 }
