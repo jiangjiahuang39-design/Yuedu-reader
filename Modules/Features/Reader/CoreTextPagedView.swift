@@ -644,6 +644,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         private weak var swipeUpExitRingProgressLayer: CAShapeLayer?
         private weak var swipeUpExitTitleLabel: UILabel?
         private var swipeUpExitArmed = false
+        private var swipeUpExitArrowIsFlipped = false
         private let swipeUpExitHaptic = UIImpactFeedbackGenerator(style: .medium)
         // Pull-down bookmark gesture state
         weak var pullDownBookmarkPanGesture: UIPanGestureRecognizer?
@@ -3113,6 +3114,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 swipeUpExitHaptic.prepare()
                 let pill = ensureSwipeUpExitChip(in: view)
                 pill.layer.removeAllAnimations()
+                swipeUpExitRingProgressLayer?.removeAllAnimations()
+                setSwipeUpExitArrowFlipped(false, animated: false)
                 pill.isHidden = false
                 updateSwipeUpExitPillAppearance(armed: false, progress: progress, in: view)
                 applySwipeUpExitChipLayout(progress: progress, in: view)
@@ -3122,6 +3125,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 if armed != swipeUpExitArmed {
                     swipeUpExitArmed = armed
                     if armed { swipeUpExitHaptic.impactOccurred() }
+                    setSwipeUpExitArrowFlipped(armed, animated: true)
                     updateSwipeUpExitPillAppearance(armed: armed, progress: progress, in: view)
                     UIView.animate(
                         withDuration: ReaderSwipeUpExitMotion.armedSpringDuration,
@@ -3148,32 +3152,41 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     if !wasArmed {
                         swipeUpExitHaptic.impactOccurred()
                     }
+                    let duration = ReaderSwipeUpExitMotion.commitFadeDuration
+                    setSwipeUpExitArrowFlipped(false, animated: true)
+                    animateSwipeUpExitRingClockwiseClear(duration: duration)
+                    let exitAction = onSwipeUpExit
                     UIView.animate(
-                        withDuration: ReaderSwipeUpExitMotion.commitFadeDuration,
+                        withDuration: duration,
                         delay: 0,
-                        options: [.curveEaseIn, .beginFromCurrentState]
+                        options: [.curveEaseInOut, .beginFromCurrentState]
                     ) {
                         if let pill = self.swipeUpExitChipContainer {
                             pill.alpha = 0
-                            pill.transform = pill.transform.translatedBy(x: 0, y: -14)
+                            pill.transform = pill.transform.translatedBy(x: 0, y: -10)
                         }
                     } completion: { _ in
-                        self.swipeUpExitChipContainer?.isHidden = true
-                    }
-                    let exitAction = onSwipeUpExit
-                    DispatchQueue.main.async {
+                        self.resetSwipeUpExitIndicatorState()
                         exitAction()
                     }
                 } else {
+                    let duration = ReaderSwipeUpExitMotion.cancelSettleDuration
+                    setSwipeUpExitArrowFlipped(false, animated: true)
+                    animateSwipeUpExitRingClockwiseClear(duration: duration)
                     UIView.animate(
-                        withDuration: ReaderSwipeUpExitMotion.cancelSettleDuration,
+                        withDuration: duration,
                         delay: 0,
                         options: [.curveEaseOut, .beginFromCurrentState]
                     ) {
-                        self.updateSwipeUpExitRingProgress(0)
-                        self.applySwipeUpExitChipLayout(progress: 0, in: view)
+                        if let pill = self.swipeUpExitChipContainer {
+                            pill.alpha = 0
+                            pill.transform = CGAffineTransform(
+                                scaleX: ReaderSwipeUpExitMotion.minPillScale,
+                                y: ReaderSwipeUpExitMotion.minPillScale
+                            )
+                        }
                     } completion: { _ in
-                        self.swipeUpExitChipContainer?.isHidden = true
+                        self.resetSwipeUpExitIndicatorState()
                     }
                 }
 
@@ -3182,27 +3195,34 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             }
         }
 
-        /// Builds the upper-area arrow badge with a brightened circular fill and caption
-        /// below it. Matches the reading bar chrome fill (slightly brightened) with
-        /// translucency for an immersive look.
+        /// Builds a flat, wide rounded-rectangle indicator below the top bar, containing
+        /// a brightened circular arrow badge with a clockwise progress ring and a caption.
         private func ensureSwipeUpExitChip(in view: UIView) -> UIView {
             let containerView: UIView
             if let existing = swipeUpExitChipContainer {
                 containerView = existing
             } else {
-                let diameter = ReaderSwipeUpExitMotion.badgeDiameter
-                let container = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 80))
+                let container = UIView(frame: CGRect(x: 0, y: 0, width: 170, height: ReaderSwipeUpExitMotion.pillHeight))
                 container.isUserInteractionEnabled = false
+                container.layer.shadowColor = UIColor.black.cgColor
+                container.layer.shadowOpacity = 0.16
+                container.layer.shadowRadius = 10
+                container.layer.shadowOffset = CGSize(width: 0, height: 4)
 
+                let bg = UIView(frame: container.bounds)
+                bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                bg.clipsToBounds = true
+                bg.layer.cornerRadius = ReaderSwipeUpExitMotion.pillCornerRadius
+                bg.layer.cornerCurve = .continuous
+                bg.layer.borderWidth = 0.5
+                container.addSubview(bg)
+
+                let diameter = ReaderSwipeUpExitMotion.badgeDiameter
                 let circle = UIView(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
                 circle.translatesAutoresizingMaskIntoConstraints = false
                 circle.layer.cornerRadius = diameter / 2
                 circle.layer.cornerCurve = .continuous
                 circle.layer.borderWidth = 0.5
-                circle.layer.shadowColor = UIColor.black.cgColor
-                circle.layer.shadowOpacity = 0.16
-                circle.layer.shadowRadius = 10
-                circle.layer.shadowOffset = CGSize(width: 0, height: 4)
                 NSLayoutConstraint.activate([
                     circle.widthAnchor.constraint(equalToConstant: diameter),
                     circle.heightAnchor.constraint(equalToConstant: diameter),
@@ -3248,34 +3268,31 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
 
                 let label = UILabel()
                 label.font = UIFont.systemFont(ofSize: 13, weight: .medium)
-                label.textAlignment = .center
+                label.textAlignment = .left
                 label.text = localized(ReaderSwipeUpExitMotion.hintKey(armed: false))
-                label.layer.shadowColor = UIColor.black.cgColor
-                label.layer.shadowOpacity = 0.18
-                label.layer.shadowRadius = 3
-                label.layer.shadowOffset = CGSize(width: 0, height: 1)
                 label.setContentHuggingPriority(.required, for: .horizontal)
                 label.setContentCompressionResistancePriority(.required, for: .horizontal)
 
                 let stack = UIStackView(arrangedSubviews: [circle, label])
-                stack.axis = .vertical
+                stack.axis = .horizontal
                 stack.alignment = .center
                 stack.spacing = ReaderSwipeUpExitMotion.badgeCaptionSpacing
                 stack.translatesAutoresizingMaskIntoConstraints = false
-                container.addSubview(stack)
+                bg.addSubview(stack)
                 NSLayoutConstraint.activate([
-                    stack.topAnchor.constraint(equalTo: container.topAnchor),
-                    stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                    stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                    stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                    stack.leadingAnchor.constraint(equalTo: bg.leadingAnchor, constant: ReaderSwipeUpExitMotion.pillHorizontalPadding),
+                    stack.trailingAnchor.constraint(equalTo: bg.trailingAnchor, constant: -ReaderSwipeUpExitMotion.pillHorizontalPadding),
+                    stack.centerYAnchor.constraint(equalTo: bg.centerYAnchor),
                 ])
 
                 swipeUpExitChipContainer = container
-                swipeUpExitPillBackground = circle
+                swipeUpExitPillBackground = bg
                 swipeUpExitChipIcon = icon
                 swipeUpExitRingTrackLayer = trackLayer
                 swipeUpExitRingProgressLayer = progressLayer
                 swipeUpExitTitleLabel = label
+                // Keep a reference to the circle inside bg via tag so we can style its fill.
+                circle.tag = 9001
                 containerView = container
             }
 
@@ -3290,24 +3307,30 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         private func updateSwipeUpExitPillAppearance(armed: Bool, progress: CGFloat, in view: UIView) {
             let palette = ReaderChromePalette(theme: currentTheme, settings: GlobalSettings.shared)
             let baseFill = UIColor(palette.bottomFill)
-            let brightenedFill = Self.brightenedColor(
+            let outerFill = baseFill.withAlphaComponent(ReaderSwipeUpExitMotion.pillBackgroundAlpha)
+            let circleFill = Self.brightenedColor(
                 baseFill,
                 by: ReaderSwipeUpExitMotion.badgeBrightenFactor
             ).withAlphaComponent(ReaderSwipeUpExitMotion.badgeBackgroundAlpha)
             let iconColor = UIColor(palette.bottomIcon)
             let accentColor = UIColor(palette.bottomAccent)
 
-            swipeUpExitPillBackground?.backgroundColor = brightenedFill
-            swipeUpExitPillBackground?.layer.borderColor = UIColor.white.withAlphaComponent(
-                currentTheme == .night ? 0.18 : 0.45
-            ).cgColor
-            swipeUpExitPillBackground?.layer.shadowOpacity = currentTheme == .night ? 0.34 : 0.14
+            swipeUpExitPillBackground?.backgroundColor = outerFill
+            swipeUpExitPillBackground?.layer.borderColor = iconColor.withAlphaComponent(0.14).cgColor
+            swipeUpExitChipContainer?.layer.shadowOpacity = currentTheme == .night ? 0.30 : 0.14
+
+            if let circle = swipeUpExitPillBackground?.viewWithTag(9001) {
+                circle.backgroundColor = circleFill
+                circle.layer.borderColor = UIColor.white.withAlphaComponent(
+                    currentTheme == .night ? 0.16 : 0.42
+                ).cgColor
+            }
 
             swipeUpExitRingTrackLayer?.strokeColor = iconColor.withAlphaComponent(0.16).cgColor
             swipeUpExitRingProgressLayer?.strokeColor = (armed ? accentColor : iconColor).cgColor
             swipeUpExitChipIcon?.tintColor = armed ? accentColor : iconColor
 
-            swipeUpExitTitleLabel?.textColor = armed ? accentColor : iconColor.withAlphaComponent(0.88)
+            swipeUpExitTitleLabel?.textColor = armed ? accentColor : iconColor.withAlphaComponent(0.92)
             swipeUpExitTitleLabel?.text = localized(ReaderSwipeUpExitMotion.hintKey(armed: armed))
 
             updateSwipeUpExitRingProgress(progress)
@@ -3317,13 +3340,13 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 container.transform = .identity
                 container.layoutIfNeeded()
                 let targetSize = container.systemLayoutSizeFitting(
-                    CGSize(width: view.bounds.width - 32, height: UIView.layoutFittingCompressedSize.height),
+                    CGSize(width: view.bounds.width - 32, height: ReaderSwipeUpExitMotion.pillHeight),
                     withHorizontalFittingPriority: .fittingSizeLevel,
-                    verticalFittingPriority: .fittingSizeLevel
+                    verticalFittingPriority: .required
                 )
                 container.bounds = CGRect(
                     origin: .zero,
-                    size: CGSize(width: ceil(targetSize.width), height: ceil(targetSize.height))
+                    size: CGSize(width: ceil(targetSize.width), height: ReaderSwipeUpExitMotion.pillHeight)
                 )
                 container.transform = currentTransform
             }
@@ -3346,11 +3369,67 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             return color
         }
 
+        private func setSwipeUpExitArrowFlipped(_ flipped: Bool, animated: Bool) {
+            guard let iconLayer = swipeUpExitChipIcon?.layer else { return }
+            if !animated {
+                iconLayer.removeAnimation(forKey: "arrowFlip")
+                iconLayer.transform = flipped
+                    ? CATransform3DMakeRotation(.pi, 0, 0, 1)
+                    : CATransform3DIdentity
+                swipeUpExitArrowIsFlipped = flipped
+                return
+            }
+            guard flipped != swipeUpExitArrowIsFlipped else { return }
+            let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+            if flipped {
+                anim.fromValue = 0
+                anim.toValue = CGFloat.pi
+                iconLayer.transform = CATransform3DMakeRotation(.pi, 0, 0, 1)
+            } else {
+                // Always continue clockwise from 180° to 360° back to origin.
+                anim.fromValue = CGFloat.pi
+                anim.toValue = CGFloat.pi * 2
+                iconLayer.transform = CATransform3DIdentity
+            }
+            anim.duration = ReaderSwipeUpExitMotion.arrowRotationDuration
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            iconLayer.add(anim, forKey: "arrowFlip")
+            swipeUpExitArrowIsFlipped = flipped
+        }
+
         private func updateSwipeUpExitRingProgress(_ progress: CGFloat) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+            swipeUpExitRingProgressLayer?.strokeStart = 0
             swipeUpExitRingProgressLayer?.strokeEnd = ReaderSwipeUpExitMotion.ringProgress(forProgress: progress)
             CATransaction.commit()
+        }
+
+        private func animateSwipeUpExitRingClockwiseClear(duration: TimeInterval) {
+            guard let ring = swipeUpExitRingProgressLayer else { return }
+            let currentEnd = ring.strokeEnd
+            guard currentEnd > 0.001 else { return }
+            let anim = CABasicAnimation(keyPath: "strokeStart")
+            anim.fromValue = 0
+            anim.toValue = currentEnd
+            anim.duration = duration
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ring.strokeStart = currentEnd
+            CATransaction.commit()
+            ring.add(anim, forKey: "ringClockwiseClear")
+        }
+
+        private func resetSwipeUpExitIndicatorState() {
+            swipeUpExitChipContainer?.isHidden = true
+            swipeUpExitRingProgressLayer?.removeAllAnimations()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            swipeUpExitRingProgressLayer?.strokeStart = 0
+            swipeUpExitRingProgressLayer?.strokeEnd = 0
+            CATransaction.commit()
+            setSwipeUpExitArrowFlipped(false, animated: false)
         }
 
         private func applySwipeUpExitChipLayout(progress: CGFloat, in view: UIView) {
