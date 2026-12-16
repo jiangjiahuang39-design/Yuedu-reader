@@ -11,8 +11,9 @@ import Foundation
 ///     a source's rules; `cpu=` is the parsing thread's own time. `toc.rules` also carries
 ///     `rows=`, `js=` (JS step evaluations the per-row loop ran), `snapshots=` (rows that took
 ///     a runtime-variable snapshot), `titleCpu=` / `urlCpu=` (this thread's time in the two
-///     per-row rule reads), `name=` / `url=` (each field's rule mode: js / json /
-///     xpath / css / regex / mixed / -) and `perRowCtx=` (whether per-row chapter scope is built))
+///     per-row rule reads), `batch=` (`url` when the chapter URL script ran batched), `name=` /
+///     `url=` (each field's rule mode: js / json / xpath / css / regex / mixed / -) and
+///     `perRowCtx=` (whether per-row chapter scope is built))
 ///   webNovel.content  (the content heuristic for a source with no content rule; `cpu=` too)
 ///   toc.nextPageChain  (how many next pages a table of contents walked)
 ///   sourceCheck.run / sourceCheck.toc / sourceCheck.content  (書源檢查: the whole run with the
