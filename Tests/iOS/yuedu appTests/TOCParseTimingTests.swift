@@ -19,13 +19,14 @@ struct TOCParseTimingTests {
             bookSourceUrl: "https://toc-timing.test#\(UUID().uuidString)",
             bookSourceName: "TOC timing 七猫-shaped"
         )
-        source.ruleToc.chapterList = "<js>JSON.parse(result).data</js>"
+        source.ruleToc.chapterList = "$.data"
         source.ruleToc.chapterName = "$.title"
+        // 七猫官方 v3.1's chapterUrl as the app gets it: two `{{…}}` JSONPath templates
+        // pasted into the script source before it runs, then one base64 payload per row.
         source.ruleToc.chapterUrl = """
-        <js>
-        let content = java.base64Encode(JSON.stringify({ item_id: result.item_id, token: result.token }));
-        `data:;base64,${content},{"type":"qm"}`;
-        </js>
+        @js:
+        var cid='{{$.item_id}}';var cmd5='{{$.token}}';
+        'data:;base64,'+java.base64Encode(cid+'/'+cmd5)+',{"type":"qm"}';
         """
         return source
     }
@@ -108,7 +109,7 @@ struct TOCParseTimingTests {
         )
         #expect(chapters.count == count)
         for (index, chapter) in chapters.enumerated() {
-            let payload = #"{"item_id":\#(17059456960000 + index),"token":"af0482534f7ac33b002fb03a0951f43c"}"#
+            let payload = "\(17059456960000 + index)/af0482534f7ac33b002fb03a0951f43c"
             let expected = "data:;base64," + Data(payload.utf8).base64EncodedString() + #",{"type":"qm"}"#
             #expect(chapter.url == expected, "row \(index)")
         }
@@ -139,7 +140,7 @@ struct TOCParseTimingTests {
     func batchableGate() {
         let engine = ModernRuleEngine()
         func gate(_ rule: String) -> String? {
-            ModernParserBridge.batchableJSRule(engine.splitSourceRule(rule))
+            ModernParserBridge.batchableJSRule(engine.splitSourceRule(rule))?.script
         }
         #expect(gate("<js>'x'</js>") != nil)
         #expect(gate("a@href") == nil) // not JS
@@ -148,5 +149,16 @@ struct TOCParseTimingTests {
         #expect(gate("<js>java.ajax('https://item.test/1')</js>") == nil)
         #expect(gate("<js>java.setContent('x'); 'y'</js>") == nil)
         #expect(gate("<js>java.getString('a@href')</js>") == nil)
+        #expect(gate("<js>'a##b'</js>") == nil) // a `##` tail is cut by makeUpRule
+        // Templates: only simple JSONPath reads of the row are resolved in a batch, and the
+        // script is rewritten so its text no longer differs per row.
+        let templated = gate("@js:var cid='{{$.id}}'; 'x' + cid;")
+        #expect(templated?.contains("__yueduBatchTpl(0)") == true)
+        #expect(templated?.contains("{{") == false)
+        #expect(gate("@js:var cid='{{$..id}}'; 'x';") == nil) // deep scan
+        #expect(gate("@js:var cid='{{$.a[?(x)]}}'; 'x';") == nil) // filter
+        #expect(gate("@js:var cid='{{java.base64Encode(\"1\")}}'; 'x';") == nil) // JS expression
+        #expect(gate("@js:var cid='{{$.id}}'; `y{{$.id}}`;") == nil) // template literal
+        #expect(gate("@js:/* {{$.id}} */ 'x';") == nil) // template in a comment
     }
 }
