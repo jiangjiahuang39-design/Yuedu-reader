@@ -304,6 +304,12 @@ final class ModernRuleEngine {
         return value.isEmpty ? baseUrl : resolveURL(value)
     }
 
+    /// `getChapterURL` for a value a batched JS step already produced: the same empty-URL page
+    /// fallback and resolution, without evaluating the rule again.
+    func resolveChapterURL(_ value: String) -> String {
+        value.isEmpty ? baseUrl : resolveURL(value)
+    }
+
     // MARK: - getStringList (matching Legado AnalyzeRule.getStringList)
 
     /// Get a list of strings by evaluating a rule chain.
