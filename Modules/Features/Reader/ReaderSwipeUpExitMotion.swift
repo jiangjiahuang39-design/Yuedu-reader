@@ -24,13 +24,13 @@ enum ReaderSwipeUpExitMotion {
     static let minChipScale: CGFloat = 0.35
 
     // Flat wide rounded-rectangle container + circular arrow badge metrics.
-    static let pillHeight: CGFloat = 40
-    static let pillCornerRadius: CGFloat = 13
-    static let pillHorizontalPadding: CGFloat = 16
-    static let badgeDiameter: CGFloat = 26
-    static let badgeIconPointSize: CGFloat = 12
-    static let badgeRingLineWidth: CGFloat = 1.75
-    static let badgeCaptionSpacing: CGFloat = 10
+    static let pillHeight: CGFloat = 46
+    static let pillCornerRadius: CGFloat = 15
+    static let pillHorizontalPadding: CGFloat = 20
+    static let badgeDiameter: CGFloat = 32
+    static let badgeIconPointSize: CGFloat = 14
+    static let badgeRingLineWidth: CGFloat = 2
+    static let badgeCaptionSpacing: CGFloat = 12
 
     // Highest point sits at topSafeInset + 84 (top edge at topSafeInset + 64),
     // clearing the 52pt top reading bar.
@@ -39,7 +39,7 @@ enum ReaderSwipeUpExitMotion {
     static let pillTopInset: CGFloat = 16
     static let pillEntryOffsetY: CGFloat = -12
 
-    static let pillBackgroundAlpha: CGFloat = 0.84
+    static let pillBackgroundAlpha: CGFloat = 0.95
     static let badgeBackgroundAlpha: CGFloat = 0.95
     static let badgeBrightenFactor: CGFloat = 0.28
     static let minPillScale: CGFloat = 0.88
