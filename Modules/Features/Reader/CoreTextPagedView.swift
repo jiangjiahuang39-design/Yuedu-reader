@@ -645,7 +645,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         private weak var swipeUpExitTitleLabel: UILabel?
         private var swipeUpExitArmed = false
         private var swipeUpExitArrowIsFlipped = false
-        private let swipeUpExitHaptic = UIImpactFeedbackGenerator(style: .medium)
+        private let swipeUpExitHaptic = UIImpactFeedbackGenerator(style: .heavy)
         // Pull-down bookmark gesture state
         weak var pullDownBookmarkPanGesture: UIPanGestureRecognizer?
         weak var pullDownPageViewController: UIPageViewController?
@@ -3124,7 +3124,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 let armed = progress >= ReaderSwipeUpExitMotion.commitProgress
                 if armed != swipeUpExitArmed {
                     swipeUpExitArmed = armed
-                    if armed { swipeUpExitHaptic.impactOccurred() }
+                    if armed { swipeUpExitHaptic.impactOccurred(intensity: 0.85) }
                     setSwipeUpExitArrowFlipped(armed, animated: true)
                     updateSwipeUpExitPillAppearance(armed: armed, progress: progress, in: view)
                     UIView.animate(
@@ -3150,7 +3150,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 swipeUpExitArmed = false
                 if shouldExit {
                     if !wasArmed {
-                        swipeUpExitHaptic.impactOccurred()
+                        swipeUpExitHaptic.impactOccurred(intensity: 0.85)
                     }
                     let duration = ReaderSwipeUpExitMotion.commitFadeDuration
                     setSwipeUpExitArrowFlipped(false, animated: true)
@@ -3267,7 +3267,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 circle.addSubview(icon)
 
                 let label = UILabel()
-                label.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+                label.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
                 label.textAlignment = .left
                 label.text = localized(ReaderSwipeUpExitMotion.hintKey(armed: false))
                 label.setContentHuggingPriority(.required, for: .horizontal)
