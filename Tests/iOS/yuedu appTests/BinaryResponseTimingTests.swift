@@ -119,7 +119,7 @@ struct BinaryResponseTimingTests {
     static func payload(count: Int) -> Data {
         var data = Data(count: count)
         var state: UInt32 = 2_463_534_242
-        data.withUnsafeMutableBytes { raw in
+        data.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
             for index in 0..<count {
                 state ^= state << 13; state ^= state >> 17; state ^= state << 5
                 raw[index] = UInt8(truncatingIfNeeded: state)
