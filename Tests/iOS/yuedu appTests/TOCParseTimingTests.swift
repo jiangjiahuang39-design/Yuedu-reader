@@ -134,6 +134,34 @@ struct TOCParseTimingTests {
         #expect(needs("<js>1</js>"))
     }
 
+    @Test("a pure-template URL rule is evaluated in Swift without a JS round trip")
+    func templateURLFieldMatchesPipeline() throws {
+        // 松鹤庭沐-shaped rule: one row-independent hoisted expression + one JSONPath slot.
+        // The Swift fast path must produce the same URL as the general getChapterURL pipeline.
+        var source = BookSource(
+            bookSourceUrl: "https://toc-timing.test#\(UUID().uuidString)",
+            bookSourceName: "TOC timing template-URL"
+        )
+        source.ruleToc.chapterList = "$.rows"
+        source.ruleToc.chapterName = "{{$.serialName}}"
+        // A fixed prefix (like baseUrl here) hoisted once + a per-row JSONPath slot.
+        source.ruleToc.chapterUrl = "https://host.test/chapter/{{$.serialID}}"
+        let count = 10
+        var items: [String] = []
+        for i in 0..<count {
+            items.append(#"{"serialID":\#(1000+i),"serialName":"第\#(i+1)章"}"#)
+        }
+        let body = #"{"rows":["# + items.joined(separator: ",") + "]}"
+        let chapters = try ModernParserBridge(source: source).parseTOC(
+            html: body, baseURL: "https://host.test/book/1", source: source
+        )
+        #expect(chapters.count == count)
+        for (i, chapter) in chapters.enumerated() {
+            #expect(chapter.url == "https://host.test/chapter/\(1000+i)", "row \(i)")
+            #expect(chapter.title == "第\(i+1)章", "row \(i)")
+        }
+    }
+
     @Test("a row-independent JS expression in a template is hoisted before the loop")
     func simpleFieldHoistsRowIndependentJS() {
         // A template whose only JS expression reads nothing of the row (no `result`, `$.`,
