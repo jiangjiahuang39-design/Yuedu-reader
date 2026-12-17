@@ -27,7 +27,7 @@ enum ReaderSwipeUpExitMotion {
     static let pillHeight: CGFloat = 46
     static let pillCornerRadius: CGFloat = 15
     static let pillHorizontalPadding: CGFloat = 20
-    static let badgeDiameter: CGFloat = 32
+    static let badgeDiameter: CGFloat = 29
     static let badgeIconPointSize: CGFloat = 14
     static let badgeRingLineWidth: CGFloat = 2
     static let badgeCaptionSpacing: CGFloat = 12
