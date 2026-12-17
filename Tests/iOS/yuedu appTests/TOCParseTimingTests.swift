@@ -134,6 +134,44 @@ struct TOCParseTimingTests {
         #expect(needs("<js>1</js>"))
     }
 
+    @Test("a row-independent JS expression in a template is hoisted before the loop")
+    func simpleFieldHoistsRowIndependentJS() {
+        // A template whose only JS expression reads nothing of the row (no `result`, `$.`,
+        // `java.`, etc.) is lifted to a constant literal piece by `SimpleField.make`. The
+        // evalJS closure is called once — not once per row — before the loop.
+        var callCount = 0
+        let rules = ModernRuleEngine().splitSourceRule("{{baseUrl.length > 0 ? 'Y' : 'N'}} 章")
+        let field = ModernParserBridge.SimpleField.make(rules) { expr in
+            callCount += 1
+            return "Y"
+        }
+        #expect(field != nil, "expected simple field for a row-independent template")
+        #expect(callCount == 1, "evalJS must be called exactly once during make, not per row")
+        // The literal piece baked the hoisted result in; evaluate against any row.
+        let row: NSDictionary = ["title": "test"]
+        #expect(field?.evaluate(row) == "Y 章")
+    }
+
+    @Test("a row-dependent JS expression (reads result/java.) is not hoisted")
+    func simpleFieldDoesNotHoistRowDependentJS() {
+        let engine = ModernRuleEngine()
+        let rowDependent = [
+            "{{result.id}}",
+            "{{java.getString('$.isFree') == 'true' ? 'Y' : 'N'}}",
+            "{{$.serialName}}",
+        ]
+        for rule in rowDependent {
+            let rules = engine.splitSourceRule(rule)
+            let field = ModernParserBridge.SimpleField.make(rules) { _ in "X" }
+            if rule.contains("$.serialName") {
+                // pure JSONPath — becomes a path piece, not a JS call
+                #expect(field != nil, "\(rule)")
+            } else {
+                #expect(field == nil, "expected no simple field for row-dependent \(rule)")
+            }
+        }
+    }
+
     @Test("a batch script that never reads result/src does not serialise the row's Java text")
     func batchJavaTextGate() {
         let engine = ModernRuleEngine()
