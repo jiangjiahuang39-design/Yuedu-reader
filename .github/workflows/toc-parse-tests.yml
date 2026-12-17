@@ -1,0 +1,90 @@
+name: iOS TOC Parse Unit Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_filter:
+        description: "指定测试范围（默认只跑 TOCParseTimingTests）"
+        required: false
+        default: "yuedu appTests/TOCParseTimingTests"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Run TOCParseTimingTests
+    runs-on: macos-26-intel
+
+    env:
+      PROJECT_PATH: Yuedu-Reader.xcodeproj
+      SCHEME: Yuedu-Reader
+      CONFIGURATION: Debug
+      DERIVED_DATA: ${{ github.workspace }}/.ci/YueduTestDerivedData
+      PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Cache Swift Packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PACKAGE_CACHE }}
+          key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Prepare directories
+        run: |
+          mkdir -p "$DERIVED_DATA"
+          mkdir -p "$PACKAGE_CACHE"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+      - name: Select available iOS Simulator
+        run: |
+          set -euo pipefail
+          SIM_ID=$(xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -n 1)
+          if [ -z "$SIM_ID" ]; then
+            echo "ERROR: No available iPhone simulator found"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
+          echo "Using Simulator UDID: $SIM_ID"
+
+      - name: Resolve packages
+        run: |
+          xcodebuild \
+            -resolvePackageDependencies \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
+
+      - name: Run Unit Tests
+        run: |
+          set -o pipefail
+          TEST_FILTER="${{ github.event.inputs.test_filter }}"
+
+          xcodebuild test \
+            -project "$PROJECT_PATH" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE" \
+            -only-testing:"$TEST_FILTER" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+            | tee "$GITHUB_WORKSPACE/output/test.log"
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Yuedu-Reader-test-log-${{ github.run_number }}
+          path: output/test.log
+          if-no-files-found: ignore
+          retention-days: 7
