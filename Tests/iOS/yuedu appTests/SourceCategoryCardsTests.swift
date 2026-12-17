@@ -92,17 +92,17 @@ struct SourceCategoryCardsTests {
         let (home, group) = await loaded(section, by: provider)
         #expect(home.rows.map(\.policy) == [.serialPerSource, .serialPerSource])
 
-        let cards = try #require(cards(group))
-        #expect(cards.map(\.title) == ["玄幻", "都市"])
-        #expect(cards.first?.books.prefix(3).map(\.title) == ["甲", "乙", "丙"])
-        #expect(cards.first?.bookCount == 4)
-        #expect(cards.last?.books.map(\.title) == ["戊"])
-        guard case .list(let opening) = cards.first?.opening else {
+        let groupCards = try #require(cards(group))
+        #expect(groupCards.map(\.title) == ["玄幻", "都市"])
+        #expect(groupCards.first?.books.prefix(3).map(\.title) == ["甲", "乙", "丙"])
+        #expect(groupCards.first?.bookCount == 4)
+        #expect(groupCards.last?.books.map(\.title) == ["戊"])
+        guard case .list(let opening) = groupCards.first?.opening else {
             Issue.record("expected the category's list"); return
         }
         #expect(opening.section.binding == .sourceCategories([category("玄幻")]))
         // A source with no header rule still sends Legado's User-Agent (58ab9cb2).
-        #expect(cards.first?.books.first?.cover == .remote(URL(string: "https://cards.test/cover/%E7%94%B2.jpg")!, headers: BookSource.withLegadoUserAgent([:])))
+        #expect(groupCards.first?.books.first?.cover == .remote(URL(string: "https://cards.test/cover/%E7%94%B2.jpg")!, headers: BookSource.withLegadoUserAgent([:])))
         #expect(await requests.log.sorted() == ["/玄幻", "/都市"].sorted())
     }
 
