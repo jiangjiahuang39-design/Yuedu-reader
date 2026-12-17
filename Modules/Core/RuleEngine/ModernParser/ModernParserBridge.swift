@@ -1837,7 +1837,7 @@ class ModernParserBridge {
     /// JSONPath step (`$.title`), or a pure `{{$.x}}` template (`{{$.words}} 字`, which
     /// `parseTemplateParameters` turns into a `.regex` rule whose value is the filled text).
     /// A `##` tail, `@put`/`@get`, a `$N` group, a CSS/XPath step or any JS expression keeps
-    /// the general path. Values go through `JsonExtractor.stringify`, the conversion a
+    /// the general path. Values go through `JSONPathEvaluator.stringify`, the conversion a
     /// JSONPath read ends in, so a number, null or object reads as it did.
     struct SimpleField {
         enum Piece {
@@ -1891,7 +1891,7 @@ class ModernParserBridge {
         func evaluate(_ row: NSDictionary) -> String {
             if !isTemplate, case .path(let steps) = pieces[0] {
                 guard let value = Self.walk(steps, in: row) else { return "" }
-                return JsonExtractor.stringify(value)
+                return JSONPathEvaluator.stringify(value)
             }
             var out = ""
             for piece in pieces {
@@ -1900,7 +1900,7 @@ class ModernParserBridge {
                     out += text
                 case .path(let steps):
                     if let value = Self.walk(steps, in: row) {
-                        out += JsonExtractor.stringify(value)
+                        out += JSONPathEvaluator.stringify(value)
                     }
                 }
             }
