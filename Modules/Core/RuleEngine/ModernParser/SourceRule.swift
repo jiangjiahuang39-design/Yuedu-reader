@@ -445,6 +445,34 @@ private extension SourceRule {
 }
 
 extension SourceRule {
+    /// One piece of a `{{…}}` template rule: the literal text around a template, or the
+    /// expression inside its braces.
+    enum TemplatePiece: Equatable {
+        case literal(String)
+        case expression(String)
+    }
+
+    /// The literal and `{{…}}` pieces of a template rule in order. Nil when the rule carries
+    /// no template, or when a parameter is a `@get:{…}` key or an `$N` regex group — those
+    /// are resolved from the per-row result, which a rule text reader cannot repeat.
+    var templatePieces: [TemplatePiece]? {
+        guard !ruleType.isEmpty else { return nil }
+        var pieces: [TemplatePiece] = []
+        pieces.reserveCapacity(ruleType.count)
+        for (index, type) in ruleType.enumerated() {
+            if type == Self.jsRuleType {
+                pieces.append(.expression(ruleParam[index]))
+            } else if type == Self.defaultRuleType {
+                pieces.append(.literal(ruleParam[index]))
+            } else {
+                return nil
+            }
+        }
+        return pieces
+    }
+}
+
+extension SourceRule {
     /// Return `true` when the expression looks like a structured rule
     /// (CSS / XPath / JSONPath) rather than JavaScript. The module validator lets such a
     /// `{{…}}` through a list rule for this reason.
