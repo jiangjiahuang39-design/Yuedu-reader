@@ -133,7 +133,7 @@ struct AuthRouteErrorClassifierTests {
             GatewayAPIError.server(code: "upstream-unavailable", message: "down", status: 503, details: [:])
         ))
         #expect(AuthRouteErrorClassifier.isRouteFailure(
-            NSError(domain: AuthErrorDomain, code: AuthErrorCode.networkError.rawValue)
+            NSError(domain: "FIRAuthErrorDomain", code: 17020)
         ))
         #expect(AuthRouteErrorClassifier.isRouteFailure(URLError(.cannotFindHost)))
     }
@@ -150,10 +150,10 @@ struct AuthRouteErrorClassifierTests {
             GatewayAPIError.server(code: "conflict", message: "duplicate", status: 409, details: [:])
         ))
         #expect(!AuthRouteErrorClassifier.isRouteFailure(
-            NSError(domain: AuthErrorDomain, code: AuthErrorCode.wrongPassword.rawValue)
+            NSError(domain: "FIRAuthErrorDomain", code: 17009)
         ))
         #expect(!AuthRouteErrorClassifier.isRouteFailure(
-            NSError(domain: AuthErrorDomain, code: AuthErrorCode.userDisabled.rawValue)
+            NSError(domain: "FIRAuthErrorDomain", code: 17005)
         ))
     }
 }
