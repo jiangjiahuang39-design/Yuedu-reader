@@ -1525,6 +1525,11 @@ class ModernParserBridge {
         // (七猫's `$.title` and `{{$.words}} 字`). A `{{…}}` JS expression that reads nothing
         // of the row (松鹤庭沐's `baseUrl.match(…)` hoisted from the URL template) is evaluated
         // once here and pasted into a literal piece. A debug observer needs the full pipeline.
+        let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
+        engine.setRedirectUrl(baseURL)
+        // SimpleField builders and the hoistJS closure must come AFTER setBaseUrl so that any
+        // row-independent `{{…}}` JS expression (e.g. `baseUrl.match(…)`) sees the real baseUrl.
         let simpleFieldsEnabled = engine.debugObserver == nil
         func hoistJS(_ expr: String) -> String? {
             jsEngine.evaluateIsolated(expr, bindings: [
@@ -1535,10 +1540,11 @@ class ModernParserBridge {
             ? SimpleField.make(chapterNameRules, evalJS: hoistJS) : nil
         let updateTimeField = simpleFieldsEnabled
             ? SimpleField.make(updateTimeRules, evalJS: hoistJS) : nil
-
-        let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
-        engine.setRedirectUrl(baseURL)
+        // A pure-template URL rule (not a .js step, so batchURLScript == nil) can be evaluated
+        // per-row in Swift — no JS round trip, no batch driver. The result still passes through
+        // resolveChapterURL for relative-link resolution and `,{options}` splitting.
+        let urlField: SimpleField? = (simpleFieldsEnabled && batchURLScript == nil)
+            ? SimpleField.make(chapterUrlRules, evalJS: hoistJS) : nil
         runtimeChapterScope = nil
         engine.chapter = nil
         setBookContext(runtimeVariables: bookRuntimeVariables)
@@ -1643,6 +1649,12 @@ class ModernParserBridge {
                         let resolveClock = SourcePerfTrace.threadCPU
                         url = engine.resolveChapterURL(batchedURLs[index - batchStart] ?? "")
                         urlCPU += SourcePerfTrace.threadCPU - resolveClock
+                    } else if let urlField, let row = element as? NSDictionary {
+                        // Pure-template URL rule: all {{…}} slots are JSONPath reads or hoisted
+                        // constants; no JS round trip needed.
+                        let urlClock = SourcePerfTrace.threadCPU
+                        url = engine.resolveChapterURL(urlField.evaluate(row))
+                        urlCPU += SourcePerfTrace.threadCPU - urlClock
                     } else {
                         let urlClock = SourcePerfTrace.threadCPU
                         url = engine.getChapterURL(ruleList: chapterUrlRules)
