@@ -247,11 +247,13 @@ struct ReaderWindowObstructionsTests {
         #expect(latest.windowHeight == host.window.bounds.height)
         let safeArea = host.window.safeAreaInsets
         #expect(latest.sideSafeArea == ReaderSideInsets(left: safeArea.left, right: safeArea.right))
+        #if compiler(>=6.4)
         guard #available(iOS 27.1, *) else { return }
         let occlusions = host.window.reservedRegions(kind: .occlusion).map(\.frame)
         let folds = host.window.reservedRegions(kind: .division, options: .includeInactive).map(\.frame)
         #expect(Self.same(latest.occlusions, occlusions), "reported \(latest.occlusions), window \(occlusions)")
         #expect(Self.same(latest.folds, folds), "reported \(latest.folds), window \(folds)")
+        #endif
     }
 
     /// A reader pushed into a tab: the tab keeps its tab bar's side after the reader hides the
