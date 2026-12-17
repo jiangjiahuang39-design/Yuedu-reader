@@ -43,17 +43,12 @@ enum ReaderHTMLUtilities {
         // Re-checked rather than reusing the test above: unescaping turns `&lt;` into
         // a real `<`, so a fragment that arrived fully encoded only grows tags here.
         if result.utf8.contains(UInt8(ascii: "<")) {
-            result = result.replacingOccurrences(
-                of: #"(?i)<\s*br\s*/?\s*>"#,
-                with: "\n",
-                options: .regularExpression
-            )
-            result = result.replacingOccurrences(
-                of: #"(?i)</(?:p|div|li|h[1-6]|section|article|blockquote|dt|dd|tr)>"#,
-                with: "\n",
-                options: .regularExpression
-            )
-            result = result.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            result = Self.replacingMatches(
+                of: Self.brTagRegex, with: "\n", in: result)
+            result = Self.replacingMatches(
+                of: Self.blockCloseTagRegex, with: "\n", in: result)
+            result = Self.replacingMatches(
+                of: Self.anyTagRegex, with: "", in: result)
         }
 
         let entities: [(String, String)] = [
@@ -97,20 +92,48 @@ enum ReaderHTMLUtilities {
         if preservingLineBreaks {
             // Keep newlines as line breaks; only collapse horizontal whitespace and
             // trim spaces hugging each break, so intros retain paragraph structure.
-            return result
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-                .replacingOccurrences(of: "\u{000B}", with: " ")
-                .replacingOccurrences(of: "\u{000C}", with: " ")
-                .replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
-                .replacingOccurrences(of: #"[ \t]*\n[ \t]*"#, with: "\n", options: .regularExpression)
-                .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            result = Self.replacingMatches(
+                of: Self.carriageReturnRunRegex, with: "\n", in: result)
+            result = Self.replacingMatches(
+                of: Self.verticalTabOrFormFeedRegex, with: " ", in: result)
+            result = Self.replacingMatches(
+                of: Self.horizontalRunRegex, with: " ", in: result)
+            result = Self.replacingMatches(
+                of: Self.breakHuggingSpaceRegex, with: "\n", in: result)
+            result = Self.replacingMatches(
+                of: Self.blankLineRunRegex, with: "\n\n", in: result)
+            return result.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        return result
-            .replacingOccurrences(of: #"[ \t\f\v\r\n]+"#, with: " ", options: .regularExpression)
+        return Self.replacingMatches(
+            of: Self.allWhitespaceRunRegex, with: " ", in: result)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Private: Precompiled patterns
+
+    // `replacingOccurrences(options: .regularExpression)` compiles a fresh
+    // NSRegularExpression per call. A TOC run calls this once per chapter title, so
+    // the compile — not the match — was the cost. Patterns are compiled once, and a
+    // probe `firstMatch` keeps the common no-run case at one scan with no new string.
+    private static let brTagRegex = try! NSRegularExpression(pattern: #"(?i)<\s*br\s*/?\s*>"#)
+    private static let blockCloseTagRegex = try! NSRegularExpression(
+        pattern: #"(?i)</(?:p|div|li|h[1-6]|section|article|blockquote|dt|dd|tr)>"#)
+    private static let anyTagRegex = try! NSRegularExpression(pattern: #"<[^>]+>"#)
+    private static let carriageReturnRunRegex = try! NSRegularExpression(pattern: #"\r\n|\r"#)
+    private static let verticalTabOrFormFeedRegex = try! NSRegularExpression(
+        pattern: #"[\x{000B}\x{000C}]"#)
+    private static let horizontalRunRegex = try! NSRegularExpression(pattern: #"[ \t]+"#)
+    private static let breakHuggingSpaceRegex = try! NSRegularExpression(pattern: #"[ \t]*\n[ \t]*"#)
+    private static let blankLineRunRegex = try! NSRegularExpression(pattern: #"\n{3,}"#)
+    private static let allWhitespaceRunRegex = try! NSRegularExpression(pattern: #"[ \t\f\v\r\n]+"#)
+
+    private static func replacingMatches(
+        of regex: NSRegularExpression, with template: String, in text: String
+    ) -> String {
+        let range = NSRange(text.startIndex..., in: text)
+        guard regex.firstMatch(in: text, range: range) != nil else { return text }
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
     }
 
     static func paragraphs(fromPlainText text: String) -> [String] {
