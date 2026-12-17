@@ -85,6 +85,68 @@ struct TOCParseTimingTests {
         #expect(ratio < 3, "per-chapter cost grew \(ratio)× from 1000 to 5000 rows: \(cells)")
     }
 
+    @Test("a simple field reads the same text as the general rule pipeline")
+    func simpleFieldMatchesPipeline() throws {
+        let engine = ModernRuleEngine()
+        let row: [String: Any] = [
+            "title": "第1章 标题", "words": 12345, "nested": ["name": "内层"]
+        ]
+        engine.setElementContent(row)
+        for rule in [
+            "$.title", "$.words", "$.missing", "{{$.words}} 字", "{{$.title}}",
+            "{{$.nested.name}}", "{{$.words}}{{$.title}}"
+        ] {
+            let rules = engine.splitSourceRule(rule)
+            guard let field = ModernParserBridge.SimpleField.make(rules) else {
+                Issue.record("expected a simple field for \(rule)")
+                continue
+            }
+            #expect(field.evaluate(row as NSDictionary) == engine.getString(ruleList: rules),
+                    "\(rule)")
+        }
+    }
+
+    @Test("a JS expression, a ## tail or a selector is not a simple field")
+    func simpleFieldGate() {
+        let engine = ModernRuleEngine()
+        func simple(_ rule: String) -> Bool {
+            ModernParserBridge.SimpleField.make(engine.splitSourceRule(rule)) != nil
+        }
+        #expect(simple("$.title"))
+        #expect(simple("{{$.words}} 字"))
+        #expect(!simple("$.title@js:'x'"))
+        #expect(!simple("{{java.getString('$.isFree') == 'true' ? 'y' : 'n'}}"))
+        #expect(!simple("$.title##\\s+##"))
+        #expect(!simple("a@href"))
+        #expect(!simple("{{$.serialName##正文卷.##}}"))
+    }
+
+    @Test("only a rule that can touch the per-row scope asks for one")
+    func rowContextGate() {
+        let engine = ModernRuleEngine()
+        func needs(_ rule: String) -> Bool {
+            engine.splitSourceRule(rule).contains { ModernParserBridge.ruleNeedsRowContext($0) }
+        }
+        #expect(!needs("$.title"))
+        #expect(!needs("{{$.words}} 字"))
+        #expect(needs("title@js:'x'"))
+        #expect(needs("{{java.getString('$.isFree') == 'true' ? 'y' : 'n'}}"))
+        #expect(needs("<js>1</js>"))
+    }
+
+    @Test("a batch script that never reads result/src does not serialise the row's Java text")
+    func batchJavaTextGate() {
+        let engine = ModernRuleEngine()
+        func wants(_ rule: String) -> Bool {
+            guard let script = ModernParserBridge.batchableJSRule(engine.splitSourceRule(rule)) else {
+                return false
+            }
+            return ModernParserBridge.batchScriptNeedsJavaText(script)
+        }
+        #expect(!wants("@js:var cid='{{$.id}}'; 'x' + cid;"))
+        #expect(wants("<js>'h' + result.id</js>"))
+    }
+
     @Test("the toc.rules shape names each field's rule mode")
     func ruleModeSummary() {
         let engine = ModernRuleEngine()
