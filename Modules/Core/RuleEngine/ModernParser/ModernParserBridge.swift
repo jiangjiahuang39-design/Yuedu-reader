@@ -1522,11 +1522,19 @@ class ModernParserBridge {
             + jsSteps(isVipRules) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
             + (formatJs.isEmpty ? 0 : 1)
         // Fields a single JSONPath or a pure `{{$.x}}` template can read straight off the row
-        // (七猫's `$.title` and `{{$.words}} 字`). A debug observer needs the general pipeline's
-        // events, and any other rule shape stays on it.
+        // (七猫's `$.title` and `{{$.words}} 字`). A `{{…}}` JS expression that reads nothing
+        // of the row (松鹤庭沐's `baseUrl.match(…)` hoisted from the URL template) is evaluated
+        // once here and pasted into a literal piece. A debug observer needs the full pipeline.
         let simpleFieldsEnabled = engine.debugObserver == nil
-        let titleField = simpleFieldsEnabled ? SimpleField.make(chapterNameRules) : nil
-        let updateTimeField = simpleFieldsEnabled ? SimpleField.make(updateTimeRules) : nil
+        func hoistJS(_ expr: String) -> String? {
+            jsEngine.evaluateIsolated(expr, bindings: [
+                "baseUrl": engine.baseUrl, "baseURL": engine.baseUrl
+            ])
+        }
+        let titleField = simpleFieldsEnabled
+            ? SimpleField.make(chapterNameRules, evalJS: hoistJS) : nil
+        let updateTimeField = simpleFieldsEnabled
+            ? SimpleField.make(updateTimeRules, evalJS: hoistJS) : nil
 
         let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
@@ -1848,7 +1856,10 @@ class ModernParserBridge {
         private let pieces: [Piece]
         private let isTemplate: Bool
 
-        static func make(_ rules: [SourceRule]) -> SimpleField? {
+        static func make(
+            _ rules: [SourceRule],
+            evalJS: (String) -> String? = { _ in nil }
+        ) -> SimpleField? {
             guard rules.count == 1, let rule = rules.first,
                   rule.putMap.isEmpty, !rule.rule.contains("##")
             else { return nil }
@@ -1868,11 +1879,19 @@ class ModernParserBridge {
                 case .expression(let expression):
                     // `looksLikeRule` is the branch `makeUpRule` sends to `getString` instead
                     // of JS; only a plain JSONPath is a read this can repeat by itself.
-                    guard SourceRule.looksLikeRule(expression),
-                          let steps = simpleJSONPathSteps(expression),
-                          isPlainJSONPath(steps)
-                    else { return nil }
-                    pieces.append(.path(steps))
+                    if SourceRule.looksLikeRule(expression) {
+                        guard let steps = simpleJSONPathSteps(expression),
+                              isPlainJSONPath(steps)
+                        else { return nil }
+                        pieces.append(.path(steps))
+                    } else if Self.isRowIndependentJS(expression) {
+                        // Hoisted: the expression reads nothing of the row, so its text is
+                        // the same for every row — evaluated once here, pasted as a literal.
+                        guard let value = evalJS(expression) else { return nil }
+                        pieces.append(.literal(value))
+                    } else {
+                        return nil
+                    }
                 }
             }
             return SimpleField(pieces: pieces, isTemplate: true)
@@ -1886,6 +1905,19 @@ class ModernParserBridge {
                 if case .key(let key) = step { return !key.contains("-") }
                 return true
             }
+        }
+
+        /// A `{{…}}` JS expression that reads nothing of the row: no `result`/`src`, no row
+        /// JSON (`$.`), none of the bridges whose state a row can change. Such an expression
+        /// (松鹤庭沐's `baseUrl.match(…)` inside its URL rule) answers the same text for every
+        /// row, so the field hoists it: one evaluation before the loop, not one per row.
+        private static let rowDependentTokens = [
+            "result", "src", "$.", "$[", "java.", "book.", "chapter.", "source.",
+            "cookie", "cache", "put(", "getString", "ajax", "connect", "webView", "browser"
+        ]
+
+        private static func isRowIndependentJS(_ expression: String) -> Bool {
+            !rowDependentTokens.contains { expression.contains($0) }
         }
 
         func evaluate(_ row: NSDictionary) -> String {
