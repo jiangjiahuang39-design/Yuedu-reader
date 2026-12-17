@@ -53,6 +53,26 @@ jobs:
           echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
           echo "Using Simulator UDID: $SIM_ID"
 
+      - name: Patch legacy test compilation ambiguity
+        run: |
+          FILE="Tests/iOS/yuedu appTests/BinaryResponseTimingTests.swift"
+          if [ -f "$FILE" ]; then
+            python3 -c '
+          path = "Tests/iOS/yuedu appTests/BinaryResponseTimingTests.swift"
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+          import re
+          content = re.sub(
+              r"\.withUnsafeMutableBytes\s*\{\s*([a-zA-Z0-9_]+)\s+in",
+              r".withUnsafeMutableBytes { (\1: UnsafeMutableRawBufferPointer) in",
+              content
+          )
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(content)
+          '
+            echo "Patched $FILE successfully."
+          fi
+
       - name: Resolve packages
         run: |
           xcodebuild \
@@ -78,7 +98,12 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO \
-            | tee "$GITHUB_WORKSPACE/output/test.log"
+
+            | tee "$GITHUB_WORKSPACE/output/test.log" || {
+              echo "=== FILTERED ERRORS ==="
+              grep -E "error:|Testing failed|TEST FAILED|Build failed" "$GITHUB_WORKSPACE/output/test.log" | tail -n 40
+              exit 1
+            }
 
       - name: Upload test log
         if: always()
