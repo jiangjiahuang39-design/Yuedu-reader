@@ -1409,6 +1409,12 @@ class ModernParserBridge {
         // against `cpu=` to see which of the two the span went to.
         var titleCPU: TimeInterval = 0
         var urlCPU: TimeInterval = 0
+        // Time the batch path spends writing each row out for JS (`wireCpu`: the row's JSON and
+        // Java text) and the other per-row fields (`metaCpu`: `isVolume`/`isVip`/`isPay`/
+        // `updateTime`). Both sat inside the total and outside `titleCpu`/`urlCpu`, so the
+        // remainder of the line could not be attributed.
+        var wireCPU: TimeInterval = 0
+        var metaCPU: TimeInterval = 0
         defer {
             let titleMs = titleCPU * 1000
             let urlMs = urlCPU * 1000
@@ -1418,6 +1424,8 @@ class ModernParserBridge {
                     + " snapshots=\(variableSnapshots)"
                     + " titleCpu=\(String(format: "%.0f", titleMs))ms"
                     + " urlCpu=\(String(format: "%.0f", urlMs))ms"
+                    + " wireCpu=\(String(format: "%.0f", wireCPU * 1000))ms"
+                    + " metaCpu=\(String(format: "%.0f", metaCPU * 1000))ms"
                     + " batch=\(batchSummary) \(tocShape) \(source.bookSourceName)",
                 since: cpuSpan
             )
@@ -1480,24 +1488,6 @@ class ModernParserBridge {
         let isPayRules = isPayRule.isEmpty ? [] : engine.preparedRuleList(for: source.ruleToc.isPay)
         let updateTimeRules = updateTimeRule.isEmpty ? [] : engine.preparedRuleList(for: updateTimeRule)
 
-        let allRowRules = chapterNameRules + chapterUrlRules + isVolumeRules + isVipRules + isPayRules + updateTimeRules
-        let needsPerRowContext = !formatJs.isEmpty || allRowRules.contains { sr in
-            sr.mode == .js || !sr.putMap.isEmpty || sr.paramSize > 0
-        }
-        // The per-row loop's shape: each field's rule mode, whether it builds a chapter scope,
-        // and how many JS step evaluations a row costs. This is what the `toc.rules` line needs
-        // to say where thousands of rows went — a `url=js` rule is one JS round trip per row.
-        tocShape = "name=\(Self.ruleModeSummary(chapterNameRules))"
-            + " url=\(Self.ruleModeSummary(chapterUrlRules))"
-            + " perRowCtx=\(needsPerRowContext ? "yes" : "no")"
-        func jsSteps(_ rules: [SourceRule]) -> Int {
-            rules.reduce(0) { $0 + ($1.mode == .js ? 1 : 0) }
-        }
-        let nameJSSteps = jsSteps(chapterNameRules)
-        let urlJSSteps = jsSteps(chapterUrlRules)
-        let rowJSSteps = nameJSSteps + urlJSSteps + jsSteps(isVolumeRules)
-            + jsSteps(isVipRules) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
-            + (formatJs.isEmpty ? 0 : 1)
         // A chapter URL rule that is one plain JS step can run its script for a whole batch of
         // rows in one JS entry (`JSCoreEngine.evaluateRuleStepBatch`). The per-row loop
         // otherwise pays one JS round trip per chapter: 七猫 7205 rows spent 8 992 ms of an
@@ -1505,6 +1495,38 @@ class ModernParserBridge {
         // than "script(row) → text" stays on the per-row path.
         let batchURLScript = Self.batchableJSRule(chapterUrlRules)
         if batchURLScript != nil { batchSummary = "url" }
+        // The per-row chapter scope (a fresh `RuleData`, the bridges) is only there for a rule
+        // that can read or write it. A batched URL step, a plain JSONPath (`$.title`) or a
+        // `{{$.words}}` template filled from the row's JSON never reaches the scope: 七猫's
+        // 7205 rows ran `perRowCtx=yes` for a whole loop with no JS left in it.
+        let contextRules = batchURLScript != nil
+            ? chapterNameRules + isVolumeRules + isVipRules + isPayRules + updateTimeRules
+            : chapterNameRules + chapterUrlRules + isVolumeRules + isVipRules + isPayRules
+                + updateTimeRules
+        let needsPerRowContext = !formatJs.isEmpty
+            || contextRules.contains { Self.ruleNeedsRowContext($0) }
+        // The per-row loop's shape: each field's rule mode, whether it builds a chapter scope,
+        // and how many JS step evaluations a row costs. This is what the `toc.rules` line needs
+        // to say where thousands of rows went — a `url=js` rule is one JS round trip per row.
+        tocShape = "name=\(Self.ruleModeSummary(chapterNameRules))"
+            + " url=\(Self.ruleModeSummary(chapterUrlRules))"
+            + " perRowCtx=\(needsPerRowContext ? "yes" : "no")"
+        func jsSteps(_ rules: [SourceRule]) -> Int {
+            rules.reduce(0) { $0 + ($1.mode == .js ? 1 : 0) + Self.templateJSSteps($1) }
+        }
+        let nameJSSteps = jsSteps(chapterNameRules)
+        // A batched URL step runs its JS once per batch, not per row: counting it here made
+        // 七猫 log `js=7205` with no script running on any row.
+        let urlJSSteps = batchURLScript == nil ? jsSteps(chapterUrlRules) : 0
+        let rowJSSteps = nameJSSteps + urlJSSteps + jsSteps(isVolumeRules)
+            + jsSteps(isVipRules) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
+            + (formatJs.isEmpty ? 0 : 1)
+        // Fields a single JSONPath or a pure `{{$.x}}` template can read straight off the row
+        // (七猫's `$.title` and `{{$.words}} 字`). A debug observer needs the general pipeline's
+        // events, and any other rule shape stays on it.
+        let simpleFieldsEnabled = engine.debugObserver == nil
+        let titleField = simpleFieldsEnabled ? SimpleField.make(chapterNameRules) : nil
+        let updateTimeField = simpleFieldsEnabled ? SimpleField.make(updateTimeRules) : nil
 
         let trimmedRuleURL = ruleURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         engine.setBaseUrl(trimmedRuleURL.isEmpty ? baseURL : trimmedRuleURL)
@@ -1534,12 +1556,21 @@ class ModernParserBridge {
                     var batchedURLs: [String?]?
                     if let script = batchURLScript {
                         // A JSONPath list hands over parsed objects, a script list JSON text.
+                        // `javaText` is a second serialisation of every row, only what a script
+                        // reading `result`/`src` as Rhino's `LinkedHashMap` sees; 七猫's script
+                        // only fills its rewritten `__yueduBatchTpl` slots, so it is skipped.
+                        let wantsJavaText = Self.batchScriptNeedsJavaText(script)
+                        let wireClock = SourcePerfTrace.threadCPU
                         let items = elements[batchStart..<batchEnd].compactMap { element -> JSCoreEngine.BatchRow? in
                             if let text = element as? String { return JSCoreEngine.BatchRow(raw: text) }
                             guard let map = element as? NSDictionary,
                                   let text = OrderedJSON.jsonText(map) else { return nil }
-                            return JSCoreEngine.BatchRow(raw: text, javaText: OrderedJSON.javaText(map))
+                            return JSCoreEngine.BatchRow(
+                                raw: text,
+                                javaText: wantsJavaText ? OrderedJSON.javaText(map) : nil
+                            )
                         }
+                        wireCPU += SourcePerfTrace.threadCPU - wireClock
                         if items.count == batchEnd - batchStart {
                             let clock = SourcePerfTrace.threadCPU
                             batchedURLs = jsEngine.evaluateRuleStepBatch(
@@ -1585,13 +1616,25 @@ class ModernParserBridge {
                     }
 
                     let titleClock = SourcePerfTrace.threadCPU
-                    var title = chapterNameRules.isEmpty ? "" : ReaderHTMLUtilities.displayText(
-                        fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
-                    )
+                    var title: String
+                    if chapterNameRules.isEmpty {
+                        title = ""
+                    } else if let titleField, let row = element as? NSDictionary {
+                        title = ReaderHTMLUtilities.displayText(
+                            fromHTMLFragment: titleField.evaluate(row))
+                    } else {
+                        title = ReaderHTMLUtilities.displayText(
+                            fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
+                        )
+                    }
                     titleCPU += SourcePerfTrace.threadCPU - titleClock
                     let url: String
                     if let batchedURLs {
+                        // The batch produced the URL text; resolving it (the page-relative link
+                        // and the `,{options}` split) is still per row and belongs in urlCpu.
+                        let resolveClock = SourcePerfTrace.threadCPU
                         url = engine.resolveChapterURL(batchedURLs[index - batchStart] ?? "")
+                        urlCPU += SourcePerfTrace.threadCPU - resolveClock
                     } else {
                         let urlClock = SourcePerfTrace.threadCPU
                         url = engine.getChapterURL(ruleList: chapterUrlRules)
@@ -1604,7 +1647,7 @@ class ModernParserBridge {
                     guard !title.isEmpty else {
                         // The URL rule already ran for this row (it is read before the guard),
                         // so a dropped row still paid both fields' JS.
-                        jsEvals += nameJSSteps + urlJSSteps
+                        jsEvals += rowJSSteps
                         if needsPerRowContext {
                             if jsEngine.bookBridge.didMutate { bookBridgeDirty = true }
                             if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
@@ -1614,6 +1657,7 @@ class ModernParserBridge {
 
                     jsEvals += rowJSSteps
 
+                    let metaClock = SourcePerfTrace.threadCPU
                     let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
                     let isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
                     let isPayStr = isPayRules.isEmpty ? "" : engine.getString(ruleList: isPayRules)
@@ -1621,9 +1665,18 @@ class ModernParserBridge {
                     let isVip = !isVipStr.isEmpty && LegadoTruth.isTrue(isVipStr)
                     let isPay = !isPayStr.isEmpty && LegadoTruth.isTrue(isPayStr)
                     // legado: `bookChapter.tag = analyzeRule.getString(upTimeRule)`.
-                    let updateTime = updateTimeRules.isEmpty ? "" : ReaderHTMLUtilities.displayText(
-                        fromHTMLFragment: engine.getString(ruleList: updateTimeRules)
-                    )
+                    let updateTime: String
+                    if updateTimeRules.isEmpty {
+                        updateTime = ""
+                    } else if let updateTimeField, let row = element as? NSDictionary {
+                        updateTime = ReaderHTMLUtilities.displayText(
+                            fromHTMLFragment: updateTimeField.evaluate(row))
+                    } else {
+                        updateTime = ReaderHTMLUtilities.displayText(
+                            fromHTMLFragment: engine.getString(ruleList: updateTimeRules)
+                        )
+                    }
+                    metaCPU += SourcePerfTrace.threadCPU - metaClock
 
                     if !formatJs.isEmpty {
                         let chapterDict: [String: Any] = [
@@ -1693,7 +1746,7 @@ class ModernParserBridge {
                     }
                 }
             }
-            if needsPerRowContext {
+            if needsPerRowContext || batchURLScript != nil {
                 jsEngine.performBatch(runBatch)
             } else {
                 runBatch()
@@ -1747,6 +1800,130 @@ class ModernParserBridge {
         let script: String
         /// Each template's JSONPath, walked against the row's JSON by the driver.
         let templatePaths: [[JSTemplatePathStep]]
+    }
+
+    /// Whether a rule can read or write the per-row chapter scope, and so still needs a fresh
+    /// `RuleData` (and the JS bridges) on every row. A plain JSONPath (`$.title`) never reaches
+    /// JS; a `{{…}}` template is only JS when one of its expressions is an expression rather
+    /// than a rule (`java.getString(…)`, `(a ? b : c)`). `$.x` and `{{$.x}}` are reads of the
+    /// row's JSON the loop can repeat itself.
+    static func ruleNeedsRowContext(_ rule: SourceRule) -> Bool {
+        if !rule.putMap.isEmpty { return true }
+        if rule.mode == .js { return true }
+        guard rule.paramSize > 0 else { return false }
+        // `@get:{…}` / `$N` groups (nil): keep the conservative answer.
+        guard let expressions = rule.jsTemplateExpressions else { return true }
+        return expressions.contains { !SourceRule.looksLikeRule($0) }
+    }
+
+    /// JS evaluations one rule runs from its `{{…}}` expressions. `js=` counts `.js` steps;
+    /// a template whose expression is JS is a round trip too — 松鹤庭沐 pays two per row for
+    /// `{{java.getString('$.isFree') …}}` (name and `isVip`) that the counter called `js=0`.
+    static func templateJSSteps(_ rule: SourceRule) -> Int {
+        guard let expressions = rule.jsTemplateExpressions else { return 0 }
+        return expressions.filter { !SourceRule.looksLikeRule($0) }.count
+    }
+
+    /// Whether the batch driver must hand each row over as Rhino sees a `LinkedHashMap`
+    /// (`javaText`): a script that reads `result` gets that second serialisation of the row.
+    /// A script that only fills its rewritten `__yueduBatchTpl` slots does not (七猫), and the
+    /// row's Java text is never built. (`src` cannot appear in a batched script: `batchableJSRule`
+    /// rejects it as a network token.)
+    static func batchScriptNeedsJavaText(_ rule: BatchableJSRule) -> Bool {
+        rule.script.range(of: #"\bresult\b"#, options: .regularExpression) != nil
+    }
+
+    /// A field rule the per-row loop reads itself instead of running `evaluateString`: one
+    /// JSONPath step (`$.title`), or a pure `{{$.x}}` template (`{{$.words}} 字`, which
+    /// `parseTemplateParameters` turns into a `.regex` rule whose value is the filled text).
+    /// A `##` tail, `@put`/`@get`, a `$N` group, a CSS/XPath step or any JS expression keeps
+    /// the general path. Values go through `JsonExtractor.stringify`, the conversion a
+    /// JSONPath read ends in, so a number, null or object reads as it did.
+    struct SimpleField {
+        enum Piece {
+            case literal(String)
+            case path([JSTemplatePathStep])
+        }
+
+        private let pieces: [Piece]
+        private let isTemplate: Bool
+
+        static func make(_ rules: [SourceRule]) -> SimpleField? {
+            guard rules.count == 1, let rule = rules.first,
+                  rule.putMap.isEmpty, !rule.rule.contains("##")
+            else { return nil }
+            if rule.paramSize == 0 {
+                guard rule.mode == .json, let steps = simpleJSONPathSteps(rule.rule),
+                      isPlainJSONPath(steps)
+                else { return nil }
+                return SimpleField(pieces: [.path(steps)], isTemplate: false)
+            }
+            guard let parts = rule.templatePieces else { return nil }
+            var pieces: [Piece] = []
+            pieces.reserveCapacity(parts.count)
+            for part in parts {
+                switch part {
+                case .literal(let text):
+                    pieces.append(.literal(text))
+                case .expression(let expression):
+                    // `looksLikeRule` is the branch `makeUpRule` sends to `getString` instead
+                    // of JS; only a plain JSONPath is a read this can repeat by itself.
+                    guard SourceRule.looksLikeRule(expression),
+                          let steps = simpleJSONPathSteps(expression),
+                          isPlainJSONPath(steps)
+                    else { return nil }
+                    pieces.append(.path(steps))
+                }
+            }
+            return SimpleField(pieces: pieces, isTemplate: true)
+        }
+
+        /// A step walk that matches `JSONPathEvaluator`'s path syntax: a key with a `-` is
+        /// read there only through brackets, which `simpleJSONPathSteps` already turned into
+        /// a `.key`, so a bare `-` key stays on the general path.
+        private static func isPlainJSONPath(_ steps: [JSTemplatePathStep]) -> Bool {
+            steps.allSatisfy { step in
+                if case .key(let key) = step { return !key.contains("-") }
+                return true
+            }
+        }
+
+        func evaluate(_ row: NSDictionary) -> String {
+            if !isTemplate, case .path(let steps) = pieces[0] {
+                guard let value = Self.walk(steps, in: row) else { return "" }
+                return JsonExtractor.stringify(value)
+            }
+            var out = ""
+            for piece in pieces {
+                switch piece {
+                case .literal(let text):
+                    out += text
+                case .path(let steps):
+                    if let value = Self.walk(steps, in: row) {
+                        out += JsonExtractor.stringify(value)
+                    }
+                }
+            }
+            return out
+        }
+
+        private static func walk(_ steps: [JSTemplatePathStep], in row: Any) -> Any? {
+            var current: Any? = row
+            for step in steps {
+                guard let value = current else { return nil }
+                switch step {
+                case .key(let key):
+                    guard let dictionary = value as? NSDictionary else { return nil }
+                    current = dictionary.object(forKey: key)
+                case .index(let index):
+                    guard let array = value as? NSArray, index >= 0, index < array.count else {
+                        return nil
+                    }
+                    current = array[index]
+                }
+            }
+            return current
+        }
     }
 
     /// A rule list a whole batch of rows can run in one JS entry: exactly one `.js` step, no
