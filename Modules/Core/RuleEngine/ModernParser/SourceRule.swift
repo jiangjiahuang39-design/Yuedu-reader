@@ -394,6 +394,11 @@ private extension SourceRule {
         if nsRule.length > start {
             splitRegex(nsRule.substring(from: start))
         }
+        // A rule with no {{…}}, @get:{…}, or $N group carries no template at all.
+        if !ruleType.contains(where: { $0 != Self.defaultRuleType }) {
+            ruleParam.removeAll()
+            ruleType.removeAll()
+        }
     }
 
     /// Parse a literal segment for `$N` regex-group references.
