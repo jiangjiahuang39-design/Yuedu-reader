@@ -1530,7 +1530,13 @@ class ModernParserBridge {
         engine.setRedirectUrl(baseURL)
         // SimpleField builders and the hoistJS closure must come AFTER setBaseUrl so that any
         // row-independent `{{…}}` JS expression (e.g. `baseUrl.match(…)`) sees the real baseUrl.
-        let simpleFieldsEnabled = engine.debugObserver == nil
+        // Always build SimpleField fast paths. When a debug observer is attached (book-source
+        // debug UI only), the first 10 rows still run the full legacy pipeline to collect events;
+        // rows >= 10 take the fast path so debug timing matches real reading.
+        let savedObserver = engine.debugObserver
+        let debugSampleLimit = 10
+        defer { if savedObserver != nil { engine.debugObserver = savedObserver } }
+        let simpleFieldsEnabled = true
         func hoistJS(_ expr: String) -> String? {
             jsEngine.evaluateIsolated(expr, bindings: [
                 "baseUrl": engine.baseUrl, "baseURL": engine.baseUrl
@@ -1569,6 +1575,9 @@ class ModernParserBridge {
         let urlField = urlBuild.field
         // Diagnostic tags pinpoint which field missed SimpleField.make and why, plus which
         // field(s) forced `perRowCtx=yes`, without re-reading the rule pipeline.
+        if savedObserver != nil {
+            tocShape += " dbgSample=\(debugSampleLimit)"
+        }
         tocShape += " urlField=\(urlBuild.reason)"
             + " titleField=\(titleBuild.reason)"
             + " vipField=\(isVipBuild.reason)"
@@ -1669,8 +1678,12 @@ class ModernParserBridge {
                         }
                     }
 
+                    let observeRow = savedObserver != nil && index < debugSampleLimit
+                    if savedObserver != nil {
+                        engine.debugObserver = observeRow ? savedObserver : nil
+                    }
                     let element = elements[index]
-                    if engine.debugObserver != nil {
+                    if observeRow {
                         self.setPage(element, on: engine, ruleURL: ruleURL, pageURL: baseURL)
                     } else {
                         engine.setElementContent(element)
@@ -1680,7 +1693,7 @@ class ModernParserBridge {
                     var title: String
                     if chapterNameRules.isEmpty {
                         title = ""
-                    } else if let titleField, let row = element as? NSDictionary {
+                    } else if !observeRow, let titleField, let row = element as? NSDictionary {
                         title = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: titleField.evaluate(row))
                     } else {
@@ -1696,7 +1709,7 @@ class ModernParserBridge {
                         let resolveClock = SourcePerfTrace.threadCPU
                         url = engine.resolveChapterURL(batchedURLs[index - batchStart] ?? "")
                         urlCPU += SourcePerfTrace.threadCPU - resolveClock
-                    } else if let urlField, let row = element as? NSDictionary {
+                    } else if !observeRow, let urlField, let row = element as? NSDictionary {
                         // Pure-template URL rule: all {{…}} slots are JSONPath reads or hoisted
                         // constants; no JS round trip needed.
                         let urlClock = SourcePerfTrace.threadCPU
@@ -1727,7 +1740,7 @@ class ModernParserBridge {
                     let metaClock = SourcePerfTrace.threadCPU
                     let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
                     let isVipStr: String
-                    if let isVipField, let row = element as? NSDictionary {
+                    if !observeRow, let isVipField, let row = element as? NSDictionary {
                         isVipStr = isVipField.evaluate(row)
                     } else {
                         isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
@@ -1740,7 +1753,7 @@ class ModernParserBridge {
                     let updateTime: String
                     if updateTimeRules.isEmpty {
                         updateTime = ""
-                    } else if let updateTimeField, let row = element as? NSDictionary {
+                    } else if !observeRow, let updateTimeField, let row = element as? NSDictionary {
                         updateTime = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: updateTimeField.evaluate(row))
                     } else {
@@ -1887,6 +1900,7 @@ class ModernParserBridge {
         guard let expressions = rule.jsTemplateExpressions else { return true }
         return expressions.contains {
             !SourceRule.looksLikeRule($0)
+                && !SimpleField.isRowIndependentJS($0)
                 && !SimpleField.isRowDependentJavaGetString($0)
         }
     }
@@ -2079,7 +2093,7 @@ class ModernParserBridge {
             "cookie", "cache", "put(", "getString", "ajax", "connect", "webView", "browser"
         ]
 
-        private static func isRowIndependentJS(_ expression: String) -> Bool {
+        static func isRowIndependentJS(_ expression: String) -> Bool {
             !rowDependentTokens.contains { expression.contains($0) }
         }
 
