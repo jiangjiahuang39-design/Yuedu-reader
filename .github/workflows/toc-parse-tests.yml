@@ -95,11 +95,23 @@ jobs:
               exit 1
           fi
 
+      - name: Extract test summary
+        if: always()
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/output/test.log" ]; then
+            grep -E "◇ Test|✔ Test|✔ Suite|✖|failed after|error:|⏱ toc\.rules|TEST SUCCEEDED|TEST FAILED|Build failed" "$GITHUB_WORKSPACE/output/test.log" \
+              | grep -v "\[ERROR\]" \
+              > "$GITHUB_WORKSPACE/output/summary.txt" || true
+          fi
+
       - name: Upload test log
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: Yuedu-Reader-test-log-${{ github.run_number }}
-          path: output/test.log
+          path: |
+            output/summary.txt
+            output/test.log
           if-no-files-found: ignore
           retention-days: 7
