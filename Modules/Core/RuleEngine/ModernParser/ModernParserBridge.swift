@@ -1536,15 +1536,38 @@ class ModernParserBridge {
                 "baseUrl": engine.baseUrl, "baseURL": engine.baseUrl
             ])
         }
+        // C1: row-dependent java.getString('$.key') expressions are filled from the row
+        // dictionary in Swift, then the reduced expression is evaluated in an isolated
+        // scope — no content-bound bridge round trip per row.
+        func rowJS(_ expr: String) -> String? {
+            jsEngine.evaluateIsolated(expr, bindings: [
+                "baseUrl": engine.baseUrl, "baseURL": engine.baseUrl
+            ])
+        }
         let titleField = simpleFieldsEnabled
-            ? SimpleField.make(chapterNameRules, evalJS: hoistJS) : nil
+            ? SimpleField.make(chapterNameRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
         let updateTimeField = simpleFieldsEnabled
-            ? SimpleField.make(updateTimeRules, evalJS: hoistJS) : nil
+            ? SimpleField.make(updateTimeRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
+        let isVipField: SimpleField? = (simpleFieldsEnabled && !isVipRules.isEmpty)
+            ? SimpleField.make(isVipRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
         // A pure-template URL rule (not a .js step, so batchURLScript == nil) can be evaluated
         // per-row in Swift — no JS round trip, no batch driver. The result still passes through
         // resolveChapterURL for relative-link resolution and `,{options}` splitting.
         let urlField: SimpleField? = (simpleFieldsEnabled && batchURLScript == nil)
-            ? SimpleField.make(chapterUrlRules, evalJS: hoistJS) : nil
+            ? SimpleField.make(chapterUrlRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
+        // `urlField=swift/none` distinguishes a missed SimpleField.make (per-row pipeline
+        // still runs, urlCpu stays high) from a hit (remaining urlCpu is resolveChapterURL
+        // only) — the url= mode summary above cannot tell them apart.
+        tocShape += " urlField=\(urlField != nil ? "swift" : "none")"
+        // C3: SimpleField-covered fields no longer run JS per row; subtract their
+        // templateJSSteps from rowJSSteps so `js=` reflects actual JS invocations.
+        // `.js`-mode rules (mode == .js) can never be a SimpleField, so only the
+        // template step count needs correcting here.
+        var rowJSSteps = rowJSSteps
+        if titleField    != nil, let r = chapterNameRules.first  { rowJSSteps -= Self.templateJSSteps(r) }
+        if urlField      != nil, let r = chapterUrlRules.first   { rowJSSteps -= Self.templateJSSteps(r) }
+        if updateTimeField != nil, let r = updateTimeRules.first { rowJSSteps -= Self.templateJSSteps(r) }
+        if isVipField    != nil, let r = isVipRules.first       { rowJSSteps -= Self.templateJSSteps(r) }
         runtimeChapterScope = nil
         engine.chapter = nil
         setBookContext(runtimeVariables: bookRuntimeVariables)
@@ -1679,7 +1702,12 @@ class ModernParserBridge {
 
                     let metaClock = SourcePerfTrace.threadCPU
                     let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
-                    let isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
+                    let isVipStr: String
+                    if let isVipField, let row = element as? NSDictionary {
+                        isVipStr = isVipField.evaluate(row)
+                    } else {
+                        isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
+                    }
                     let isPayStr = isPayRules.isEmpty ? "" : engine.getString(ruleList: isPayRules)
                     let isVolume = !isVolumeStr.isEmpty && LegadoTruth.isTrue(isVolumeStr)
                     let isVip = !isVipStr.isEmpty && LegadoTruth.isTrue(isVipStr)
@@ -1833,7 +1861,10 @@ class ModernParserBridge {
         guard rule.paramSize > 0 else { return false }
         // `@get:{…}` / `$N` groups (nil): keep the conservative answer.
         guard let expressions = rule.jsTemplateExpressions else { return true }
-        return expressions.contains { !SourceRule.looksLikeRule($0) }
+        return expressions.contains {
+            !SourceRule.looksLikeRule($0)
+                && !SimpleField.isRowDependentJavaGetString($0)
+        }
     }
 
     /// JS evaluations one rule runs from its `{{…}}` expressions. `js=` counts `.js` steps;
@@ -1856,30 +1887,72 @@ class ModernParserBridge {
     /// A field rule the per-row loop reads itself instead of running `evaluateString`: one
     /// JSONPath step (`$.title`), or a pure `{{$.x}}` template (`{{$.words}} 字`, which
     /// `parseTemplateParameters` turns into a `.regex` rule whose value is the filled text).
-    /// A `##` tail, `@put`/`@get`, a `$N` group, a CSS/XPath step or any JS expression keeps
-    /// the general path. Values go through `JSONPathEvaluator.stringify`, the conversion a
-    /// JSONPath read ends in, so a number, null or object reads as it did.
+    /// A top-level `##` tail on a non-template rule, `@put`/`@get`, a `$N` group, a CSS/XPath
+    /// step or any JS expression keeps the general path. A `##` tail *inside* a `{{…}}` template
+    /// expression (e.g. `{{$.serialName##正文卷.|…}}`) is handled by the `.pathWithTail` piece:
+    /// the JSONPath is walked in Swift, then the precompiled regex is applied in-place, matching
+    /// `RegexReplacer.replaceRegex` semantics (all matches replaced, or first only for `###`).
+    /// Values go through `JSONPathEvaluator.stringify`, the conversion a JSONPath read ends in,
+    /// so a number, null or object reads as it did.
     struct SimpleField {
         enum Piece {
             case literal(String)
             case path([JSTemplatePathStep])
+            /// A JSONPath read followed by an inline `##pattern##replacement` clean-up. The
+            /// replacement runs through `RegexReplacer.replaceRegex` — the exact code the
+            /// general path uses — so `$N` templates, `###` first-only mode and Legado's
+            /// non-compiling-pattern fallbacks stay identical; only the walk is Swift-side.
+            case pathWithTail(
+                path: [JSTemplatePathStep],
+                pattern: String,
+                replacement: String,
+                replaceFirst: Bool
+            )
+            /// A JS expression whose only row reads are `java.getString('$.key')` calls: each
+            /// slot is filled from the row dictionary in Swift (the same read the bridge's
+            /// content-bound reader would do), the reduced expression then runs through the
+            /// caller's JS evaluator — a plain eval, no per-row `java.*` bridge round trip.
+            case rowExpression(
+                expression: String,
+                slots: [(call: String, key: String)]
+            )
         }
 
         private let pieces: [Piece]
         private let isTemplate: Bool
+        private let evalRowJS: (String) -> String?
+
+        /// `java.getString('$.key')` occurrences a reduced row expression may carry. The `$` is
+        /// mandatory so a plain string argument (`java.getString('.x')`) never parses as a
+        /// row read; the key is a single plain segment — anything deeper keeps the general path.
+        private static let getStringSlotPattern = try! NSRegularExpression(
+            pattern: #"java\.getString\((['"])\$\.([A-Za-z0-9_]+)\1\)"#,
+            options: []
+        )
+
+        private init(pieces: [Piece], isTemplate: Bool, evalRowJS: @escaping (String) -> String? = { _ in nil }) {
+            self.pieces = pieces
+            self.isTemplate = isTemplate
+            self.evalRowJS = evalRowJS
+        }
 
         static func make(
             _ rules: [SourceRule],
-            evalJS: (String) -> String? = { _ in nil }
+            evalJS: (String) -> String? = { _ in nil },
+            evalRowJS: @escaping (String) -> String? = { _ in nil }
         ) -> SimpleField? {
             guard rules.count == 1, let rule = rules.first,
-                  rule.putMap.isEmpty, !rule.rule.contains("##")
+                  rule.putMap.isEmpty
             else { return nil }
+            // A non-template rule carries its `##` tail as a whole-rule split (`makeUpRule`
+            // segments the rule text); a template rule's `##` lives inside its `{{…}}`
+            // expressions, where `templatePieces` splits it per expression below.
             if rule.paramSize == 0 {
-                guard rule.mode == .json, let steps = simpleJSONPathSteps(rule.rule),
+                guard !rule.rule.contains("##"), rule.mode == .json,
+                      let steps = simpleJSONPathSteps(rule.rule),
                       isPlainJSONPath(steps)
                 else { return nil }
-                return SimpleField(pieces: [.path(steps)], isTemplate: false)
+                return SimpleField(pieces: [.path(steps)], isTemplate: false, evalRowJS: evalRowJS)
             }
             guard let parts = rule.templatePieces else { return nil }
             var pieces: [Piece] = []
@@ -1890,23 +1963,49 @@ class ModernParserBridge {
                     pieces.append(.literal(text))
                 case .expression(let expression):
                     // `looksLikeRule` is the branch `makeUpRule` sends to `getString` instead
-                    // of JS; only a plain JSONPath is a read this can repeat by itself.
+                    // of JS; only a plain JSONPath is a read this can repeat by itself. A
+                    // `##pattern##replacement` tail inside the expression (松鹤庭沐's
+                    // `{{$.serialName##正文卷.|…}}`) splits off here: the path part walks the
+                    // row, the tail runs through the same replacer the general path uses.
                     if SourceRule.looksLikeRule(expression) {
-                        guard let steps = simpleJSONPathSteps(expression),
+                        let segments = expression.components(separatedBy: "##")
+                        let pathPart = segments[0]
+                        guard let steps = simpleJSONPathSteps(pathPart),
                               isPlainJSONPath(steps)
                         else { return nil }
-                        pieces.append(.path(steps))
+                        // `$N` inside the tail must keep the general path: `makeUpRule`
+                        // resolves those against the regex step's own match groups.
+                        if segments.count > 1,
+                           segments[1...].joined(separator: "##")
+                               .range(of: #"\$\d{1,2}"#, options: .regularExpression) != nil {
+                            return nil
+                        }
+                        if segments.count <= 1 {
+                            pieces.append(.path(steps))
+                        } else {
+                            pieces.append(.pathWithTail(
+                                path: steps,
+                                pattern: segments[1],
+                                replacement: segments.count > 2 ? segments[2] : "",
+                                replaceFirst: segments.count > 3
+                            ))
+                        }
                     } else if Self.isRowIndependentJS(expression) {
                         // Hoisted: the expression reads nothing of the row, so its text is
                         // the same for every row — evaluated once here, pasted as a literal.
                         guard let value = evalJS(expression) else { return nil }
                         pieces.append(.literal(value))
+                    } else if Self.isRowDependentJavaGetString(expression),
+                              let slots = Self.javaGetStringSlots(expression) {
+                        // C1: every row read is a java.getString('$.key') slot — fill each
+                        // slot from the row dictionary in Swift, then eval the reduced expression.
+                        pieces.append(.rowExpression(expression: expression, slots: slots))
                     } else {
                         return nil
                     }
                 }
             }
-            return SimpleField(pieces: pieces, isTemplate: true)
+            return SimpleField(pieces: pieces, isTemplate: true, evalRowJS: evalRowJS)
         }
 
         /// A step walk that matches `JSONPathEvaluator`'s path syntax: a key with a `-` is
@@ -1932,6 +2031,40 @@ class ModernParserBridge {
             !rowDependentTokens.contains { expression.contains($0) }
         }
 
+        /// Whether all JS row reads in `expression` are `java.getString('$.key')` calls on a
+        /// single plain key — the only form C1's slot-fill can reproduce faithfully. Any other
+        /// row-dependent token (`result`, `$.`, `chapter.`, side-effecting calls, etc.) keeps
+        /// the general path.
+        static func isRowDependentJavaGetString(_ expression: String) -> Bool {
+            guard expression.contains("java.getString") else { return false }
+            // Strip out every java.getString('$.key') occurrence and check the rest has no
+            // other row-dependent tokens.
+            let stripped = getStringSlotPattern.stringByReplacingMatches(
+                in: expression,
+                options: [],
+                range: NSRange(expression.startIndex..., in: expression),
+                withTemplate: "__SLOT__"
+            )
+            let otherTokens = rowDependentTokens.filter { $0 != "getString" && $0 != "java." }
+            return !otherTokens.contains { stripped.contains($0) }
+        }
+
+        /// Extract `(call, key)` pairs from every `java.getString('$.key')` slot in `expression`.
+        /// Returns nil when any slot key is not a plain single segment.
+        private static func javaGetStringSlots(_ expression: String) -> [(call: String, key: String)]? {
+            let range = NSRange(expression.startIndex..., in: expression)
+            let matches = getStringSlotPattern.matches(in: expression, range: range)
+            guard !matches.isEmpty else { return nil }
+            var slots: [(call: String, key: String)] = []
+            for match in matches {
+                guard let callRange = Range(match.range, in: expression),
+                      let keyRange = Range(match.range(at: 2), in: expression)
+                else { return nil }
+                slots.append((call: String(expression[callRange]), key: String(expression[keyRange])))
+            }
+            return slots
+        }
+
         func evaluate(_ row: NSDictionary) -> String {
             if !isTemplate, case .path(let steps) = pieces[0] {
                 guard let value = Self.walk(steps, in: row) else { return "" }
@@ -1946,6 +2079,29 @@ class ModernParserBridge {
                     if let value = Self.walk(steps, in: row) {
                         out += JSONPathEvaluator.stringify(value)
                     }
+                case .pathWithTail(let steps, let pattern, let replacement, let replaceFirst):
+                    guard let value = Self.walk(steps, in: row) else { continue }
+                    out += RegexReplacer.replaceRegex(
+                        result: JSONPathEvaluator.stringify(value),
+                        pattern: pattern,
+                        replacement: replacement,
+                        replaceFirst: replaceFirst
+                    )
+                case .rowExpression(let expression, let slots):
+                    // Fill each java.getString('$.key') slot from the row dictionary,
+                    // then evaluate the reduced expression — no bridge round trip per row.
+                    var reduced = expression
+                    for slot in slots {
+                        let raw = row.object(forKey: slot.key)
+                        let filled = raw.map { JSONPathEvaluator.stringify($0) } ?? ""
+                        let escaped = filled
+                            .replacingOccurrences(of: "\\", with: "\\\\")
+                            .replacingOccurrences(of: "'", with: "\\'")
+                            .replacingOccurrences(of: "\n", with: "\\n")
+                            .replacingOccurrences(of: "\r", with: "\\r")
+                        reduced = reduced.replacingOccurrences(of: slot.call, with: "'\(escaped)'")
+                    }
+                    out += evalRowJS(reduced) ?? ""
                 }
             }
             return out
