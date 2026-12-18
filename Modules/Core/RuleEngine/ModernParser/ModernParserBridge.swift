@@ -1544,21 +1544,46 @@ class ModernParserBridge {
                 "baseUrl": engine.baseUrl, "baseURL": engine.baseUrl
             ])
         }
-        let titleField = simpleFieldsEnabled
-            ? SimpleField.make(chapterNameRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
-        let updateTimeField = simpleFieldsEnabled
-            ? SimpleField.make(updateTimeRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
-        let isVipField: SimpleField? = (simpleFieldsEnabled && !isVipRules.isEmpty)
-            ? SimpleField.make(isVipRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
+        let titleBuild: (field: SimpleField?, reason: String) = simpleFieldsEnabled
+            ? SimpleField.makeWithReason(chapterNameRules, evalJS: hoistJS, evalRowJS: rowJS)
+            : (nil, "dbg")
+        let updateTimeBuild: (field: SimpleField?, reason: String) = simpleFieldsEnabled
+            ? SimpleField.makeWithReason(updateTimeRules, evalJS: hoistJS, evalRowJS: rowJS)
+            : (nil, "dbg")
+        let isVipBuild: (field: SimpleField?, reason: String) = !simpleFieldsEnabled
+            ? (nil, "dbg")
+            : (isVipRules.isEmpty
+                ? (nil, "empty")
+                : SimpleField.makeWithReason(isVipRules, evalJS: hoistJS, evalRowJS: rowJS))
         // A pure-template URL rule (not a .js step, so batchURLScript == nil) can be evaluated
         // per-row in Swift — no JS round trip, no batch driver. The result still passes through
         // resolveChapterURL for relative-link resolution and `,{options}` splitting.
-        let urlField: SimpleField? = (simpleFieldsEnabled && batchURLScript == nil)
-            ? SimpleField.make(chapterUrlRules, evalJS: hoistJS, evalRowJS: rowJS) : nil
-        // `urlField=swift/none` distinguishes a missed SimpleField.make (per-row pipeline
-        // still runs, urlCpu stays high) from a hit (remaining urlCpu is resolveChapterURL
-        // only) — the url= mode summary above cannot tell them apart.
-        tocShape += " urlField=\(urlField != nil ? "swift" : "none")"
+        let urlBuild: (field: SimpleField?, reason: String) = !simpleFieldsEnabled
+            ? (nil, "dbg")
+            : (batchURLScript != nil
+                ? (nil, "batch")
+                : SimpleField.makeWithReason(chapterUrlRules, evalJS: hoistJS, evalRowJS: rowJS))
+        let titleField = titleBuild.field
+        let updateTimeField = updateTimeBuild.field
+        let isVipField = isVipBuild.field
+        let urlField = urlBuild.field
+        // Diagnostic tags pinpoint which field missed SimpleField.make and why, plus which
+        // field(s) forced `perRowCtx=yes`, without re-reading the rule pipeline.
+        tocShape += " urlField=\(urlBuild.reason)"
+            + " titleField=\(titleBuild.reason)"
+            + " vipField=\(isVipBuild.reason)"
+            + " timeField=\(updateTimeBuild.reason)"
+        if needsPerRowContext {
+            var reasons: [String] = []
+            if !formatJs.isEmpty { reasons.append("fmt") }
+            if chapterNameRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("name") }
+            if batchURLScript == nil, chapterUrlRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("url") }
+            if isVolumeRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("vol") }
+            if isVipRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("vip") }
+            if isPayRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("pay") }
+            if updateTimeRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("time") }
+            tocShape += " ctxWhy=\(reasons.joined(separator: ","))"
+        }
         // C3: SimpleField-covered fields no longer run JS per row; subtract their
         // templateJSSteps from rowJSSteps so `js=` reflects actual JS invocations.
         // `.js`-mode rules (mode == .js) can never be a SimpleField, so only the
@@ -1935,25 +1960,46 @@ class ModernParserBridge {
             self.evalRowJS = evalRowJS
         }
 
+        private static func shortTag(_ s: String) -> String {
+            let flat = s
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\t", with: " ")
+                .replacingOccurrences(of: " ", with: "")
+            return String(flat.prefix(28))
+        }
+
         static func make(
             _ rules: [SourceRule],
             evalJS: (String) -> String? = { _ in nil },
             evalRowJS: @escaping (String) -> String? = { _ in nil }
         ) -> SimpleField? {
-            guard rules.count == 1, let rule = rules.first,
-                  rule.putMap.isEmpty
-            else { return nil }
+            makeWithReason(rules, evalJS: evalJS, evalRowJS: evalRowJS).field
+        }
+
+        static func makeWithReason(
+            _ rules: [SourceRule],
+            evalJS: (String) -> String? = { _ in nil },
+            evalRowJS: @escaping (String) -> String? = { _ in nil }
+        ) -> (field: SimpleField?, reason: String) {
+            if rules.isEmpty { return (nil, "empty") }
+            guard rules.count == 1, let rule = rules.first else {
+                return (nil, "rules=\(rules.count)")
+            }
+            guard rule.putMap.isEmpty else { return (nil, "put") }
             // A non-template rule carries its `##` tail as a whole-rule split (`makeUpRule`
             // segments the rule text); a template rule's `##` lives inside its `{{…}}`
             // expressions, where `templatePieces` splits it per expression below.
             if rule.paramSize == 0 {
-                guard !rule.rule.contains("##"), rule.mode == .json,
-                      let steps = simpleJSONPathSteps(rule.rule),
-                      isPlainJSONPath(steps)
-                else { return nil }
-                return SimpleField(pieces: [.path(steps)], isTemplate: false, evalRowJS: evalRowJS)
+                if rule.rule.contains("##") { return (nil, "tail") }
+                if rule.mode != .json { return (nil, "mode=\(rule.mode)") }
+                guard let steps = simpleJSONPathSteps(rule.rule) else {
+                    return (nil, "notJSONPath")
+                }
+                guard isPlainJSONPath(steps) else { return (nil, "nonPlainPath") }
+                return (SimpleField(pieces: [.path(steps)], isTemplate: false, evalRowJS: evalRowJS), "swift")
             }
-            guard let parts = rule.templatePieces else { return nil }
+            guard let parts = rule.templatePieces else { return (nil, "tpl=nil") }
             var pieces: [Piece] = []
             pieces.reserveCapacity(parts.count)
             for part in parts {
@@ -1969,15 +2015,18 @@ class ModernParserBridge {
                     if SourceRule.looksLikeRule(expression) {
                         let segments = expression.components(separatedBy: "##")
                         let pathPart = segments[0]
-                        guard let steps = simpleJSONPathSteps(pathPart),
-                              isPlainJSONPath(steps)
-                        else { return nil }
+                        guard let steps = simpleJSONPathSteps(pathPart) else {
+                            return (nil, "tplPath:\(shortTag(pathPart))")
+                        }
+                        guard isPlainJSONPath(steps) else {
+                            return (nil, "tplHyphen:\(shortTag(pathPart))")
+                        }
                         // `$N` inside the tail must keep the general path: `makeUpRule`
                         // resolves those against the regex step's own match groups.
                         if segments.count > 1,
                            segments[1...].joined(separator: "##")
                                .range(of: #"\$\d{1,2}"#, options: .regularExpression) != nil {
-                            return nil
+                            return (nil, "tailGroup")
                         }
                         if segments.count <= 1 {
                             pieces.append(.path(steps))
@@ -1992,19 +2041,23 @@ class ModernParserBridge {
                     } else if Self.isRowIndependentJS(expression) {
                         // Hoisted: the expression reads nothing of the row, so its text is
                         // the same for every row — evaluated once here, pasted as a literal.
-                        guard let value = evalJS(expression) else { return nil }
+                        guard let value = evalJS(expression) else {
+                            return (nil, "hoistNil:\(shortTag(expression))")
+                        }
                         pieces.append(.literal(value))
                     } else if Self.isRowDependentJavaGetString(expression),
                               let slots = Self.javaGetStringSlots(expression) {
                         // C1: every row read is a java.getString('$.key') slot — fill each
                         // slot from the row dictionary in Swift, then eval the reduced expression.
                         pieces.append(.rowExpression(expression: expression, slots: slots))
+                    } else if expression.contains("java.getString") {
+                        return (nil, "gsReject:\(shortTag(expression))")
                     } else {
-                        return nil
+                        return (nil, "expr:\(shortTag(expression))")
                     }
                 }
             }
-            return SimpleField(pieces: pieces, isTemplate: true, evalRowJS: evalRowJS)
+            return (SimpleField(pieces: pieces, isTemplate: true, evalRowJS: evalRowJS), "swift")
         }
 
         /// A step walk that matches `JSONPathEvaluator`'s path syntax: a key with a `-` is
