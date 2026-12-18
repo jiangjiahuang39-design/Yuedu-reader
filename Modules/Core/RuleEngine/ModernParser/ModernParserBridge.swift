@@ -1518,7 +1518,7 @@ class ModernParserBridge {
         // A batched URL step runs its JS once per batch, not per row: counting it here made
         // 七猫 log `js=7205` with no script running on any row.
         let urlJSSteps = batchURLScript == nil ? jsSteps(chapterUrlRules) : 0
-        let rowJSSteps = nameJSSteps + urlJSSteps + jsSteps(isVolumeRules)
+        var rowJSSteps = nameJSSteps + urlJSSteps + jsSteps(isVolumeRules)
             + jsSteps(isVipRules) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
             + (formatJs.isEmpty ? 0 : 1)
         // Fields a single JSONPath or a pure `{{$.x}}` template can read straight off the row
@@ -1563,7 +1563,6 @@ class ModernParserBridge {
         // templateJSSteps from rowJSSteps so `js=` reflects actual JS invocations.
         // `.js`-mode rules (mode == .js) can never be a SimpleField, so only the
         // template step count needs correcting here.
-        var rowJSSteps = rowJSSteps
         if titleField    != nil, let r = chapterNameRules.first  { rowJSSteps -= Self.templateJSSteps(r) }
         if urlField      != nil, let r = chapterUrlRules.first   { rowJSSteps -= Self.templateJSSteps(r) }
         if updateTimeField != nil, let r = updateTimeRules.first { rowJSSteps -= Self.templateJSSteps(r) }
@@ -1795,7 +1794,7 @@ class ModernParserBridge {
                 }
             }
             if needsPerRowContext || batchURLScript != nil {
-                jsEngine.performBatch(runBatch)
+                jsEngine.performBatch { runBatch() }
             } else {
                 runBatch()
             }
