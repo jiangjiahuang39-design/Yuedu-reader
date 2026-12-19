@@ -1450,7 +1450,13 @@ class ModernParserBridge {
 
         // Each page in its own order: the `-` reverses the whole TOC once every page is read
         // (`BookSourceFetcher.assembledTOC`).
+        let listSpan = SourcePerfTrace.cpuStart()
         let elements = engine.getElements(ruleStr: Self.tocListRule(listRule).rule)
+        SourcePerfTrace.record(
+            "toc.list",
+            "rows=\(elements.count) bytes=\(html.utf8.count) \(source.bookSourceName)",
+            since: listSpan
+        )
         guard !elements.isEmpty else {
             // Device-visible diagnostic: an empty chapter list almost always means the
             // chapterList rule's JS threw (e.g. a TDZ on `let result`, a failed java.ajax,
@@ -1893,11 +1899,17 @@ class ModernParserBridge {
                     }
                 }
             }
+            let loopSpan = SourcePerfTrace.cpuStart()
             if needsPerRowContext || batchURLScript != nil {
                 jsEngine.performBatch { runBatch() }
             } else {
                 runBatch()
             }
+            SourcePerfTrace.record(
+                "toc.loop",
+                "rows=\(rowCount) \(source.bookSourceName)",
+                since: loopSpan
+            )
         }
 
         runtimeChapterScope = nil
