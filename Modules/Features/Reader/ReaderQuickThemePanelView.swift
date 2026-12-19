@@ -304,17 +304,17 @@ struct ReaderQuickThemePanelView: View {
                         .frame(height: 32)
                         .background {
                             if isSelected {
-                                Capsule()
+                                let tabShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                tabShape
                                     .fill(palette.controlFill)
                                     .overlay(
-                                        Capsule()
-                                            .stroke(palette.accent.opacity(0.38), lineWidth: 0.8)
+                                        tabShape.stroke(palette.accent.opacity(0.38), lineWidth: 0.8)
                                     )
-                                    .shadow(color: palette.shadow, radius: 4, y: 1)
+                                    .shadow(color: palette.shadow, radius: 3, y: 1)
                                     .matchedGeometryEffect(id: "readerPanelActiveTab", in: tabNamespace)
                             }
                         }
-                        .contentShape(Capsule())
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
 
@@ -327,9 +327,9 @@ struct ReaderQuickThemePanelView: View {
             }
         }
         .padding(3.5)
-        .background(palette.recessedWell, in: Capsule())
+        .background(palette.recessedWell, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
-            Capsule()
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(palette.controlBorder.opacity(0.6), lineWidth: 0.6)
         )
     }
@@ -566,9 +566,9 @@ struct ReaderQuickThemePanelView: View {
                 fontSizeButton(delta: 1, size: 20, isPrimary: true)
             }
             .padding(4.5)
-            .background(palette.recessedWell, in: Capsule())
+            .background(palette.recessedWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                Capsule()
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(palette.controlBorder.opacity(0.55), lineWidth: 0.6)
             )
             .accessibilityStepper(
@@ -588,13 +588,13 @@ struct ReaderQuickThemePanelView: View {
                 .font(.system(size: size, weight: isPrimary ? .semibold : .regular, design: .serif))
                 .foregroundStyle(isPrimary ? palette.accent : palette.textPrimary)
                 .frame(width: 82, height: 35)
-                .background(palette.controlFill, in: Capsule())
+                .background(palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(
-                    Capsule()
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .stroke(palette.controlBorder.opacity(0.45), lineWidth: 0.6)
                 )
                 .shadow(color: palette.shadow, radius: 3, y: 1)
-                .contentShape(Capsule())
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(PanelPressScaleStyle())
         .buttonRepeatBehavior(.enabled)
@@ -611,7 +611,7 @@ struct ReaderQuickThemePanelView: View {
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 1.5)
-                        .background(palette.accentSoftFill, in: Capsule())
+                        .background(palette.accentSoftFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
@@ -731,9 +731,9 @@ struct ReaderQuickThemePanelView: View {
                         }
                         .padding(.horizontal, 14)
                         .frame(height: 40)
-                        .background(palette.controlFill, in: Capsule())
+                        .background(palette.controlFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
-                            Capsule()
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .stroke(palette.controlBorder, lineWidth: 0.7)
                         )
                     }
@@ -784,9 +784,9 @@ struct ReaderQuickThemePanelView: View {
                                 .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 32)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .overlay(
-                                    Capsule()
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
                                         .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
                                 )
                         }
@@ -816,12 +816,12 @@ struct ReaderQuickThemePanelView: View {
             .foregroundStyle(selected ? palette.accent : palette.textPrimary)
             .padding(.horizontal, 13)
             .frame(height: 32)
-            .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+            .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
-                Capsule()
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.6), lineWidth: selected ? 1.2 : 0.7)
             )
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -978,9 +978,9 @@ struct ReaderQuickThemePanelView: View {
                             .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 30)
-                            .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                            .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                             .overlay(
-                                Capsule()
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
                                     .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
                             )
                     }
@@ -1039,30 +1039,33 @@ struct ReaderQuickThemePanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 sectionTitle("翻页方式")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-                    ForEach(ReaderQuickPageTurnOption.allCases) { option in
-                        let selected = pageTurnOption == option
-                        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        Button {
-                            onSelectPageTurnOption(option)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: option.iconName)
-                                    .font(.system(size: 12))
-                                Text(localized(pageTurnTitleKey(for: option)))
-                                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                                    .lineLimit(1)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ReaderQuickPageTurnOption.allCases) { option in
+                            let selected = pageTurnOption == option
+                            let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            Button {
+                                onSelectPageTurnOption(option)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: option.iconName)
+                                        .font(.system(size: 12))
+                                    Text(localized(pageTurnTitleKey(for: option)))
+                                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .padding(.horizontal, 13)
+                                .frame(height: 36)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
+                                .overlay(
+                                    shape.stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.55), lineWidth: selected ? 1.2 : 0.7)
+                                )
                             }
-                            .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 36)
-                            .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
-                            .overlay(
-                                shape.stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.55), lineWidth: selected ? 1.2 : 0.7)
-                            )
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 1)
                 }
             }
 
@@ -1079,9 +1082,9 @@ struct ReaderQuickThemePanelView: View {
                                 .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 30)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .overlay(
-                                    Capsule().stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -1101,9 +1104,9 @@ struct ReaderQuickThemePanelView: View {
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 30)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .overlay(
-                                    Capsule().stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -1161,9 +1164,9 @@ struct ReaderQuickThemePanelView: View {
                 .foregroundStyle(palette.textPrimary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 42)
-                .background(palette.actionFill, in: Capsule())
+                .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
-                    Capsule()
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(palette.controlBorder.opacity(0.65), lineWidth: 0.7)
                 )
                 .shadow(color: palette.shadow, radius: 5, y: 1.5)
@@ -1180,9 +1183,9 @@ struct ReaderQuickThemePanelView: View {
                 .foregroundStyle(palette.textPrimary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 42)
-                .background(palette.actionFill, in: Capsule())
+                .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
-                    Capsule()
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(palette.controlBorder.opacity(0.65), lineWidth: 0.7)
                 )
                 .shadow(color: palette.shadow, radius: 5, y: 1.5)
