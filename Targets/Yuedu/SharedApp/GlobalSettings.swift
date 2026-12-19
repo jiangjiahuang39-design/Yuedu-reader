@@ -2768,7 +2768,7 @@ class GlobalSettings {
             (UserDefaults.standard.object(forKey: "yd_change_source_load_toc") as? Bool) ?? false
         changeSourceGroup = UserDefaults.standard.string(forKey: "yd_change_source_group") ?? ""
         changeSourceCheckAuthor =
-            (UserDefaults.standard.object(forKey: "yd_change_source_check_author") as? Bool) ?? false
+            (UserDefaults.standard.object(forKey: "yd_change_source_check_author") as? Bool) ?? true
         changeSourceLoadInfo =
             (UserDefaults.standard.object(forKey: "yd_change_source_load_info") as? Bool) ?? false
         changeSourceLoadWordCount =
