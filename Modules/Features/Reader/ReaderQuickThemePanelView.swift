@@ -42,92 +42,205 @@ enum ReaderBackgroundEditorRoute: Hashable {
     }
 }
 
+private enum ReaderPanelTab: String, CaseIterable, Identifiable {
+    case theme
+    case text
+    case layout
+    case paging
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .theme: return "主题"
+        case .text: return "文字"
+        case .layout: return "版式"
+        case .paging: return "翻页"
+        }
+    }
+}
+
+/// Warm frosted parchment palette with a fixed terracotta orange accent (never
+/// inherits dynamic `Color.accentColor`, eliminating the black-to-blue flash).
+private struct ReaderPanelPalette {
+    let isDark: Bool
+
+    var panelTint: Color {
+        isDark
+            ? Color(red: 0.13, green: 0.12, blue: 0.11).opacity(0.84)
+            : Color(red: 0.96, green: 0.94, blue: 0.91).opacity(0.84)
+    }
+
+    var panelBorder: Color {
+        isDark
+            ? Color.white.opacity(0.14)
+            : Color.white.opacity(0.75)
+    }
+
+    var recessedWell: Color {
+        isDark
+            ? Color.white.opacity(0.08)
+            : Color(red: 0.87, green: 0.83, blue: 0.77).opacity(0.42)
+    }
+
+    var controlFill: Color {
+        isDark
+            ? Color(red: 0.24, green: 0.22, blue: 0.20).opacity(0.92)
+            : Color(red: 0.99, green: 0.97, blue: 0.94).opacity(0.92)
+    }
+
+    var actionFill: Color {
+        isDark
+            ? Color(red: 0.22, green: 0.20, blue: 0.18).opacity(0.88)
+            : Color(red: 0.92, green: 0.89, blue: 0.84).opacity(0.82)
+    }
+
+    var actionPressedFill: Color {
+        isDark
+            ? Color(red: 0.29, green: 0.26, blue: 0.23).opacity(0.95)
+            : Color(red: 0.87, green: 0.83, blue: 0.77).opacity(0.95)
+    }
+
+    var controlBorder: Color {
+        isDark
+            ? Color.white.opacity(0.12)
+            : Color(red: 0.80, green: 0.75, blue: 0.68).opacity(0.55)
+    }
+
+    /// Soft terracotta orange accent.
+    var accent: Color {
+        isDark
+            ? Color(red: 0.86, green: 0.57, blue: 0.39)
+            : Color(red: 0.78, green: 0.48, blue: 0.29)
+    }
+
+    var accentSoftFill: Color {
+        accent.opacity(isDark ? 0.22 : 0.14)
+    }
+
+    var textPrimary: Color {
+        isDark
+            ? Color(red: 0.93, green: 0.90, blue: 0.87)
+            : Color(red: 0.19, green: 0.16, blue: 0.14)
+    }
+
+    var textSecondary: Color {
+        isDark
+            ? Color(red: 0.65, green: 0.61, blue: 0.56)
+            : Color(red: 0.47, green: 0.43, blue: 0.39)
+    }
+
+    var divider: Color {
+        isDark
+            ? Color.white.opacity(0.10)
+            : Color(red: 0.72, green: 0.67, blue: 0.60).opacity(0.32)
+    }
+
+    var shadow: Color {
+        isDark
+            ? Color.black.opacity(0.32)
+            : Color(red: 0.26, green: 0.20, blue: 0.14).opacity(0.08)
+    }
+}
+
 struct ReaderQuickThemePanelView: View {
     @Binding var fontSize: CGFloat
     @Binding var readerTheme: ReaderTheme
     let pageTurnOption: ReaderQuickPageTurnOption
     let isVerticalWritingMode: Bool
     let onSelectPageTurnOption: (ReaderQuickPageTurnOption) -> Void
-    /// Enters auto-read mode and puts every surface away. It is only an entry:
-    /// once running, the footer pill is the single route to the speed and the exit.
     let onStartAutoRead: () -> Void
     let onCustomize: () -> Void
-    /// A locked control asked for the paywall. The reader closes this sheet and presents
-    /// it from its own `onDismiss`, as it does for 自訂 — never a sheet on top of this one.
     var onOpenPaywall: ((PremiumFeature) -> Void)? = nil
-    /// Whether this book's face is the reader's to choose: 字體 shows in the panel.
     var allowsUserSelectedReaderFont = true
-    /// An EPUB: with no face chosen it is drawn in the book's own, not the system's.
     var usesPublicationFontDefault = false
 
     @Bindable private var settings = GlobalSettings.shared
+    @StateObject private var readerConfig = ReaderConfig.shared
     @ObservedObject private var subscriptionStore = SubscriptionStore.shared
     @Environment(\.colorScheme) private var colorScheme
-    /// The saved-background page pushed in this panel's own navigation.
+
+    @State private var selectedTab: ReaderPanelTab = .theme
     @State private var backgroundEditor: ReaderBackgroundEditorRoute?
-    /// Measured height of the panel's own content, so the sheet is exactly as tall
-    /// as what it holds. A fixed detent left a band of dead space under the last
-    /// row whenever the content came out shorter than the constant.
-    @State private var contentHeight = DSLayout.readerQuickPanelSheetHeight
+    @State private var contentHeight: CGFloat = 460
     @State private var bottomSafeAreaInset: CGFloat = 0
+    @State private var isDraggingBrightness = false
+    @Namespace private var tabNamespace
 
     private let minFontSize = GlobalSettings.readerFontSizeRange.lowerBound
     private let maxFontSize = GlobalSettings.readerFontSizeRange.upperBound
 
+    private var currentResolution: ReaderBackgroundResolution {
+        settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: readerTheme)
+    }
+
+    private var isDarkPanel: Bool {
+        if let custom = currentResolution.customBackground {
+            return custom.isDark
+        }
+        return currentResolution.theme == .night
+    }
+
+    private var palette: ReaderPanelPalette {
+        ReaderPanelPalette(isDark: isDarkPanel)
+    }
+
     var body: some View {
         NavigationStack {
-            // Scrolls rather than clips. The panel is no longer a fixed 508pt of
-            // which 214 went to a background pager that only ever had one page, so
-            // its height follows its content — and at the largest Dynamic Type
-            // sizes that content is taller than any detent.
-            ScrollView {
-                VStack(alignment: .leading, spacing: DSSpacing.lg) {
-                    typeAndPageTurnRow
-                    readingStyleRow
-                    brightnessSlider
-                    readingBackgroundRow
-                        .padding(.bottom, DSSpacing.sm)
-                    // Only under 綁定閱讀主題: without it the reader follows the device by
-                    // itself and there is nothing to switch (the user's call, 2026-09-30).
-                    if settings.appearanceBindReaderTheme {
-                        followSystemAppearanceToggle
+            VStack(spacing: 0) {
+                headerArea
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+                    .padding(.bottom, 12)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch selectedTab {
+                        case .theme:
+                            themeTabContent
+                        case .text:
+                            textTabContent
+                        case .layout:
+                            layoutTabContent
+                        case .paging:
+                            pagingTabContent
+                        }
                     }
-                    quickActionRow
+                    .padding(.horizontal, 20)
+                    .padding(.top, 2)
+                    .padding(.bottom, 14)
+                    .animation(.easeOut(duration: 0.18), value: selectedTab)
                 }
-                .padding(.horizontal, DSSpacing.xl)
-                .padding(.top, DSSpacing.xl)
-                .padding(.bottom, DSSpacing.xl)
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: ReaderQuickPanelContentHeightKey.self,
-                            value: proxy.size.height
-                        )
-                    }
-                )
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 330)
+
+                bottomActionRow
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, max(bottomSafeAreaInset, 14) + 4)
             }
-            .softScrollEdges()
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: ReaderQuickPanelContentHeightKey.self,
+                        value: proxy.size.height
+                    )
+                }
+            )
             .onPreferenceChange(ReaderQuickPanelContentHeightKey.self) { height in
                 guard height > 0 else { return }
                 contentHeight = height
             }
-            .scrollBounceBehavior(.basedOnSize)
-            // This panel supplies its own bottom padding. Let the scroll viewport
-            // use the whole sheet instead of reserving another home-indicator band.
-            .ignoresSafeArea(.container, edges: .bottom)
-            .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .topLeading)
+            .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
             .frame(maxWidth: .infinity, alignment: .top)
-            .pageBackgroundToolbar(for: .settings)
-            // No title bar and no close button: the panel is a short sheet the
-            // reader flicks away, and a navigation chrome on top of it ate height
-            // the controls could use.
+            .background(panelSurface)
+            .ignoresSafeArea(.container, edges: .bottom)
             .toolbar(.hidden, for: .navigationBar)
+            .tint(palette.accent)
             .navigationDestination(item: $backgroundEditor) { route in
                 ReaderCustomBackgroundEditorView(
                     original: route.backgroundID.flatMap(settings.readerCustomBackground(id:)),
                     onSave: { saved in
-                        // A new one is made to be worn; an edit leaves what is worn alone,
-                        // and the reader repaints if it was this one.
                         if route == .new {
                             wear(saved)
                         }
@@ -149,234 +262,153 @@ struct ReaderQuickThemePanelView: View {
         .onPreferenceChange(ReaderQuickPanelSafeAreaBottomKey.self) {
             bottomSafeAreaInset = $0
         }
-        // The grabber is the only way out now that the title bar is gone, so the
-        // sheet must stay draggable and the indicator visible.
-        // A height detent excludes the bottom safe area, which UIKit adds back.
-        // Our measurement already includes the panel's complete bottom padding.
-        // The saved-background page is a whole form, not a row of controls: the panel
-        // opens to full height while it is up, and goes back to fitting its content.
-        .presentationDetents(backgroundEditor == nil
-            ? [.height(max(DSLayout.minimumTapTarget, contentHeight - bottomSafeAreaInset))]
-            : [.large])
-        .presentationDragIndicator(.visible)
+        .presentationDetents(
+            backgroundEditor == nil
+                ? [.height(max(360, min(contentHeight - bottomSafeAreaInset, 540)))]
+                : [.large]
+        )
+        .presentationDragIndicator(.hidden)
+        .presentationCornerRadius(28)
+        .presentationBackground(.clear)
+        .presentationBackgroundInteraction(.enabled)
     }
 
-    // MARK: - 字級 + 翻頁
+    // MARK: - Surface
 
-    /// One row for the two things a reader reaches for mid-page. They used to sit
-    /// apart with the page-turn style behind an icon-only `Menu` — a glyph that
-    /// never said which style was active.
-    private var typeAndPageTurnRow: some View {
-        HStack(spacing: DSSpacing.md) {
-            fontSizeStepper
-            pageTurnMenu
-                .frame(width: DSLayout.readerQuickPanelTopMenuWidth)
+    private var panelSurface: some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        return ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(palette.panelTint)
+        }
+        .overlay(
+            shape.stroke(palette.panelBorder, lineWidth: 1)
+        )
+        .shadow(color: palette.shadow, radius: 18, y: -4)
+    }
+
+    // MARK: - Header & Segmented Tab Bar
+
+    private var headerArea: some View {
+        VStack(spacing: 12) {
+            Capsule()
+                .fill(palette.textSecondary.opacity(0.38))
+                .frame(width: 40, height: 4.5)
+                .accessibilityHidden(true)
+
+            Text("阅读设置")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+
+            segmentedTabBar
         }
     }
 
-    /// 小 A ── 現在的字級 ── 大 A, in one capsule.
-    ///
-    /// The size used to be reported by a row of dots under this control that
-    /// faded out after 1.8 seconds — it was gone by the time anyone looked for it,
-    /// and its appearing and disappearing made the panel change height. The number
-    /// now sits between the two buttons that change it and never moves.
-    ///
-    /// Both ends keep `.buttonRepeatBehavior(.enabled)`, so press-and-hold keeps
-    /// stepping.
-    ///
-    /// VoiceOver reads the capsule as one adjustable 字體大小 valued at the size, which a
-    /// swipe up or down moves a point. It was two buttons, 縮小字體 and 放大字體, with the
-    /// number hidden: nothing read the size, before a press or after it.
-    private var fontSizeStepper: some View {
-        HStack(spacing: 0) {
-            fontSizeStepButton(-1, textFont: DSFont.body.weight(.semibold))
+    private var segmentedTabBar: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(ReaderPanelTab.allCases.enumerated()), id: \.element.id) { index, tab in
+                let isSelected = selectedTab == tab
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    Text(tab.title)
+                        .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(palette.controlFill)
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(palette.accent.opacity(0.38), lineWidth: 0.8)
+                                    )
+                                    .shadow(color: palette.shadow, radius: 4, y: 1)
+                                    .matchedGeometryEffect(id: "readerPanelActiveTab", in: tabNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
 
-            Text("\(Int(fontSize))")
-                .font(DSFont.title3.weight(.medium).monospacedDigit())
-                .foregroundStyle(DSColor.textPrimary)
-                .frame(minWidth: DSSpacing.xxl)
-
-            fontSizeStepButton(1, textFont: DSFont.title2.weight(.semibold))
-        }
-        .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelTopControlHeight)
-        .background(DSColor.neutralControlFill, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
-        .shadow(color: DSColor.shadow, radius: 6, y: 1)
-        .accessibilityStepper(
-            localized(ReadingSettingsScopeItem.fontSize.titleKey),
-            valueText: String(format: localized("ReaderOverlay.Format.Points"), Int(fontSize)),
-            onIncrement: { adjustFontSize(1) },
-            onDecrement: { adjustFontSize(-1) }
-        )
-    }
-
-    /// 閱讀樣式 and 字體, a menu each, side by side like the row above them. No previews:
-    /// a style is picked by name (maintainer, 2026-11-21). 字體 shows only for books whose
-    /// face the reader may choose.
-    private var readingStyleRow: some View {
-        ReadingStyleStrip(
-            isProActive: subscriptionStore.hasAccess(.readingStyles),
-            onOpenPaywall: { onOpenPaywall?($0) }
-        )
-    }
-
-    /// A `Menu` behind a capsule button.
-    ///
-    /// The menu is the stock control for picking one of several styles; what
-    /// changed from the icon-only version is the label — it now says which style
-    /// is active, so the reader does not have to open it to find out.
-    private var pageTurnMenu: some View {
-        Menu {
-            Picker(
-                localized("翻頁"),
-                selection: Binding(
-                    get: { pageTurnOption },
-                    set: { onSelectPageTurnOption($0) }
-                )
-            ) {
-                ForEach(ReaderQuickPageTurnOption.allCases) { option in
-                    Label(
-                        localized(pageTurnTitleKey(for: option)),
-                        systemImage: option.iconName
-                    )
-                    .font(DSFont.body)
-                    .tag(option)
+                if index < ReaderPanelTab.allCases.count - 1 {
+                    Rectangle()
+                        .fill(palette.divider)
+                        .frame(width: 0.75, height: 14)
+                        .opacity(isSelected || selectedTab == ReaderPanelTab.allCases[index + 1] ? 0 : 1)
                 }
             }
-        } label: {
-            HStack(spacing: DSSpacing.xs) {
-                Text(localized(pageTurnTitleKey(for: pageTurnOption)))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Image(systemName: "chevron.down")
-                    .font(DSFont.footnote)
-                    .accessibilityHidden(true)
-            }
-            .font(DSFont.subheadline)
-            .foregroundStyle(DSColor.textPrimary)
-            .padding(.horizontal, DSSpacing.sm)
-            .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelTopControlHeight)
-            .background(DSColor.neutralControlFill, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
-            .shadow(color: DSColor.shadow, radius: 6, y: 1)
-            .contentShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         }
-        .accessibilityLabel(localized("翻頁"))
-        .accessibilityValue(localized(pageTurnTitleKey(for: pageTurnOption)))
+        .padding(4)
+        .background(palette.recessedWell, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(palette.controlBorder.opacity(0.6), lineWidth: 0.6)
+        )
     }
 
-    /// One half of the A / A stepper. `.buttonRepeatBehavior(.enabled)` makes
-    /// press-and-hold keep stepping, matching Apple Books.
-    private func fontSizeStepButton(_ delta: CGFloat, textFont: Font) -> some View {
-        Button {
-            adjustFontSize(delta)
-        } label: {
-            Text("A")
-                .font(textFont)
-                .foregroundStyle(DSColor.textPrimary)
-                .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelTopControlHeight)
-                .contentShape(Rectangle())
+    // MARK: - Tab 1: 主题
+
+    private var themeTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            readingBackgroundSection
+            fontSizeSection
+            brightnessSection
         }
-        .buttonStyle(QuickPanelSegmentButtonStyle())
-        .buttonRepeatBehavior(.enabled)
     }
 
-    // MARK: - Brightness
-
-    private var brightnessSlider: some View {
-        HStack(spacing: DSSpacing.md) {
-            Image(systemName: "sun.min.fill")
-                .font(DSFont.body)
-            Slider(
-                value: Binding(
-                    get: { CGFloat(settings.readerBrightness) },
-                    // `ReaderView` puts it on the screen the reader is on.
-                    set: { value in
-                        settings.followSystemBrightness = false
-                        settings.readerBrightness = Double(value)
-                    }
-                ),
-                in: 0.05...1.0
-            )
-            .tint(DSColor.textPrimary)
-            Image(systemName: "sun.max.fill")
-                .font(DSFont.body)
-        }
-        .frame(minHeight: DSLayout.minimumTapTarget)
-        .foregroundStyle(DSColor.textPrimary)
-    }
-
-    // MARK: - Reading backgrounds
-
-    /// One scrolling row, not the 3×2 paged grid this replaced: the four built-in
-    /// backgrounds, then every saved one, each by name, then 自定義 to make another.
-    private var readingBackgroundRow: some View {
-        let resolution = settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: readerTheme)
-        return VStack(alignment: .leading, spacing: DSSpacing.sm) {
-            Text(localized("閱讀背景"))
-                .font(DSFont.footnote)
-                .foregroundStyle(DSColor.textSecondary)
+    private var readingBackgroundSection: some View {
+        let resolution = currentResolution
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("阅读背景")
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: DSSpacing.md) {
+                HStack(spacing: 12) {
                     ForEach(ReaderTheme.allCases, id: \.self) { background in
-                        readingBackgroundButton(background, resolution: resolution)
-                            .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
+                        builtInThemeCard(background, resolution: resolution)
                     }
                     ForEach(ReaderCustomBackgroundLibrary.builtInPresets) { background in
-                        builtInPresetBackgroundButton(background, resolution: resolution)
-                            .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
+                        presetBackgroundCard(background, resolution: resolution)
                     }
                     ForEach(settings.readerCustomBackgrounds) { background in
-                        savedBackgroundButton(background, resolution: resolution)
-                            .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
+                        savedBackgroundCard(background, resolution: resolution)
                     }
-                    newBackgroundButton
-                        .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
+                    addBackgroundCard
                 }
-                .padding(.vertical, DSSpacing.xs)
-                .padding(.horizontal, 2)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
             }
+            .background(palette.recessedWell, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(palette.controlBorder.opacity(0.5), lineWidth: 0.6)
+            )
         }
     }
 
-    /// Whether the reader's dark mode keeps to the device's appearance, where the two
-    /// picks of 綁定閱讀主題 are worn. Off to start with; switching the reader against
-    /// the device by hand turns it back off, since the two cannot both hold.
-    private var followSystemAppearanceToggle: some View {
-        Toggle(
-            localized("跟隨裝置深淺色"),
-            isOn: Binding(
-                get: { settings.readerFollowSystemTheme },
-                set: { applyFollowSystemAppearance($0) }
-            )
-        )
-        .font(DSFont.body)
-        .foregroundStyle(DSColor.textPrimary)
-    }
-
-    private func readingBackgroundButton(
+    private func builtInThemeCard(
         _ background: ReaderTheme,
         resolution: ReaderBackgroundResolution
     ) -> some View {
-        // While the page is painted by 跟隨外觀主題 or by a saved background — a dark one
-        // sits on 黑色 — no built-in one is the one in effect.
         let selected = !resolution.paintsWithAppearanceTheme
             && resolution.customBackground == nil
             && resolution.theme == background
         return Button {
             settings.appearanceBindReaderTheme = false
             settings.setReaderDarkMode(background == .night, deviceIsDark: colorScheme == .dark)
-            // 黑色 is the reader's dark mode; the saved background stays the light mode's
-            // and comes back with it. A light built-in one takes its place there.
             if background != .night {
                 settings.readerCustomBackgroundID = nil
             }
             readerTheme = background
         } label: {
-            ReaderQuickPanelBackgroundTile(
+            paperBackgroundCard(
                 fill: background.previewBackgroundColor,
                 image: nil,
                 title: background.localizedTitle,
-                titleColor: background.previewTextColor,
+                lineColor: background.previewTextColor,
                 selected: selected
             )
         }
@@ -385,7 +417,7 @@ struct ReaderQuickThemePanelView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func builtInPresetBackgroundButton(
+    private func presetBackgroundCard(
         _ background: ReaderCustomBackground,
         resolution: ReaderBackgroundResolution
     ) -> some View {
@@ -393,11 +425,11 @@ struct ReaderQuickThemePanelView: View {
         return Button {
             wear(background)
         } label: {
-            ReaderQuickPanelBackgroundTile(
+            paperBackgroundCard(
                 fill: Color(uiColor: AppearanceThemePreset.hex(background.colorHex)),
                 image: nil,
                 title: background.name,
-                titleColor: Color(uiColor: AppearanceThemePreset.hex(background.resolvedTextColorHex)),
+                lineColor: Color(uiColor: AppearanceThemePreset.hex(background.resolvedTextColorHex)),
                 selected: selected
             )
         }
@@ -406,7 +438,7 @@ struct ReaderQuickThemePanelView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func savedBackgroundButton(
+    private func savedBackgroundCard(
         _ background: ReaderCustomBackground,
         resolution: ReaderBackgroundResolution
     ) -> some View {
@@ -414,18 +446,15 @@ struct ReaderQuickThemePanelView: View {
         return Button {
             wear(background)
         } label: {
-            ReaderQuickPanelBackgroundTile(
+            paperBackgroundCard(
                 fill: Color(uiColor: AppearanceThemePreset.hex(background.colorHex)),
                 image: background.imageFileName.flatMap(ReaderCustomBackgroundStorageManager.shared.thumbnail(fileName:)),
                 title: background.name,
-                titleColor: Color(uiColor: AppearanceThemePreset.hex(background.resolvedTextColorHex)),
+                lineColor: Color(uiColor: AppearanceThemePreset.hex(background.resolvedTextColorHex)),
                 selected: selected
             )
         }
         .buttonStyle(.plain)
-        // Plain buttons only, as on the theme grid: the delete confirmation is a submenu
-        // because a modal raised from a context-menu action can be dropped on iOS 17
-        // (Technotes/iOS17MenuModalPresentation.md).
         .contextMenu {
             Button {
                 backgroundEditor = .edit(background.id)
@@ -444,70 +473,674 @@ struct ReaderQuickThemePanelView: View {
         }
         .accessibilityLabel(background.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction(named: localized("編輯")) {
-            backgroundEditor = .edit(background.id)
+    }
+
+    private func paperBackgroundCard(
+        fill: Color,
+        image: UIImage?,
+        title: String,
+        lineColor: Color,
+        selected: Bool
+    ) -> some View {
+        let cardWidth: CGFloat = 62
+        let cardHeight: CGFloat = 78
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        return VStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                shape.fill(fill)
+
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: cardWidth, height: cardHeight)
+                        .clipped()
+                }
+
+                // Minimal text lines evoking a real paper page.
+                VStack(alignment: .leading, spacing: 5.5) {
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.30 : 0.45)).frame(width: 38, height: 3.5)
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.24 : 0.38)).frame(width: 32, height: 3.5)
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.20 : 0.32)).frame(width: 36, height: 3.5)
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.16 : 0.26)).frame(width: 24, height: 3.5)
+                }
+                .padding(.leading, 11)
+                .padding(.top, 18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .background(Circle().fill(Color.white).padding(1))
+                        .padding(5)
+                }
+            }
+            .frame(width: cardWidth, height: cardHeight)
+            .clipShape(shape)
+            .overlay(
+                shape.stroke(
+                    selected ? palette.accent : palette.controlBorder.opacity(0.65),
+                    lineWidth: selected ? 1.8 : 0.75
+                )
+            )
+            .shadow(color: selected ? palette.accent.opacity(0.22) : palette.shadow, radius: selected ? 5 : 3, y: 1.5)
+
+            Text(title)
+                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                .lineLimit(1)
+                .frame(width: cardWidth)
         }
     }
 
-    private var newBackgroundButton: some View {
-        Button {
+    private var addBackgroundCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button {
             backgroundEditor = .new
         } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
-                    .fill(DSColor.neutralControlFill)
-                VStack(spacing: DSSpacing.xs) {
+            VStack(spacing: 6) {
+                ZStack {
+                    shape.fill(palette.controlFill)
                     Image(systemName: "plus")
-                        .font(DSFont.title2.weight(.semibold))
-                        .accessibilityHidden(true)
-                    Text(localized("自定義"))
-                        .font(DSFont.subheadline)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(palette.textSecondary)
                 }
-                .foregroundStyle(DSColor.textPrimary)
+                .frame(width: 62, height: 78)
+                .overlay(
+                    shape.strokeBorder(
+                        palette.controlBorder,
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                    )
+                )
+
+                Text("自定义")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
             }
-            .frame(height: DSLayout.readerQuickPanelReadingBackgroundTileHeight)
-            .overlay(
-                RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
-                    .stroke(DSColor.separator, lineWidth: 1)
-            )
-            .shadow(color: DSColor.shadow, radius: 6, y: 1)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(localized("自定義"))
     }
 
-    // MARK: - 快捷動作
+    private var fontSizeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("字号")
 
-    /// The space the background pager gave back.
-    ///
-    /// 自動閱讀 comes first — that is where every reader that ships this feature
-    /// puts it, and until now this app had no entry for it at all: the controller
-    /// and its panel were both complete, but nothing ever set `showAutoReadPanel`.
-    private var quickActionRow: some View {
-        HStack(spacing: DSSpacing.sm) {
-            if allowsUserSelectedReaderFont {
-                ReaderFontMenu(
-                    defaultName: localized(usesPublicationFontDefault ? "書籍預設字體" : "系統字體"),
-                    compact: true
+            HStack(spacing: 0) {
+                fontSizeButton(delta: -1, size: 15, isPrimary: false)
+
+                Spacer(minLength: 8)
+
+                Text("\(Int(fontSize))pt")
+                    .font(.system(size: 17, weight: .medium).monospacedDigit())
+                    .foregroundStyle(palette.textPrimary)
+
+                Spacer(minLength: 8)
+
+                fontSizeButton(delta: 1, size: 20, isPrimary: true)
+            }
+            .padding(5)
+            .background(palette.recessedWell, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(palette.controlBorder.opacity(0.55), lineWidth: 0.6)
+            )
+            .accessibilityStepper(
+                localized(ReadingSettingsScopeItem.fontSize.titleKey),
+                valueText: "\(Int(fontSize))pt",
+                onIncrement: { adjustFontSize(1) },
+                onDecrement: { adjustFontSize(-1) }
+            )
+        }
+    }
+
+    private func fontSizeButton(delta: CGFloat, size: CGFloat, isPrimary: Bool) -> some View {
+        Button {
+            adjustFontSize(delta)
+        } label: {
+            Text("A")
+                .font(.system(size: size, weight: isPrimary ? .semibold : .regular, design: .serif))
+                .foregroundStyle(isPrimary ? palette.accent : palette.textPrimary)
+                .frame(width: 82, height: 36)
+                .background(palette.controlFill, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(palette.controlBorder.opacity(0.45), lineWidth: 0.6)
                 )
+                .shadow(color: palette.shadow, radius: 3, y: 1)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PanelPressScaleStyle())
+        .buttonRepeatBehavior(.enabled)
+    }
+
+    private var brightnessSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionTitle("亮度")
+                Spacer()
+                if isDraggingBrightness {
+                    Text("\(Int((settings.readerBrightness * 100).rounded()))%")
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(palette.accentSoftFill, in: Capsule())
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
             }
 
-            Button {
-                onStartAutoRead()
-            } label: {
-                Label(localized("自動閱讀"), systemImage: "play.fill")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+            HStack(spacing: 12) {
+                Image(systemName: "sun.min")
+                    .font(.system(size: 15))
+                    .foregroundStyle(palette.textSecondary)
+
+                WarmThinSlider(
+                    value: Binding(
+                        get: { settings.readerBrightness },
+                        set: { value in
+                            settings.followSystemBrightness = false
+                            settings.readerBrightness = value
+                        }
+                    ),
+                    range: 0.05...1.0,
+                    trackFill: palette.recessedWell,
+                    activeColor: palette.accent,
+                    thumbColor: .white,
+                    onEditingChanged: { editing in
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            isDraggingBrightness = editing
+                        }
+                    }
+                )
+
+                Image(systemName: "sun.max")
+                    .font(.system(size: 18))
+                    .foregroundStyle(palette.textPrimary)
             }
-            .buttonStyle(QuickPanelActionButtonStyle())
+            .padding(.horizontal, 4)
+            .frame(height: 30)
+        }
+    }
+
+    // MARK: - Tab 2: 文字
+
+    private var textTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Reading style horizontal strip (terracotta styling)
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle("阅读样式")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        styleChip(
+                            title: localized("ReadingStyle.None"),
+                            selected: settings.readerReadingStyleID == nil,
+                            locked: false
+                        ) {
+                            ReadingStyleActions.remove()
+                        }
+
+                        ForEach(ReadingStyleActions.mine) { style in
+                            styleChip(
+                                title: styleTitle(style),
+                                selected: settings.readerReadingStyleID == style.id,
+                                locked: !subscriptionStore.hasAccess(.readingStyles)
+                            ) {
+                                ReadingStyleActions.apply(
+                                    styleID: style.id,
+                                    isProActive: subscriptionStore.hasAccess(.readingStyles),
+                                    onOpenPaywall: { onOpenPaywall?($0) }
+                                )
+                            }
+                        }
+
+                        ForEach(ReadingStyleActions.builtInGroups, id: \.language) { group in
+                            ForEach(group.styles) { style in
+                                styleChip(
+                                    title: styleTitle(style),
+                                    selected: settings.readerReadingStyleID == style.id,
+                                    locked: !subscriptionStore.hasAccess(.readingStyles)
+                                ) {
+                                    ReadingStyleActions.apply(
+                                        styleID: style.id,
+                                        isProActive: subscriptionStore.hasAccess(.readingStyles),
+                                        onOpenPaywall: { onOpenPaywall?($0) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            if allowsUserSelectedReaderFont {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("字体")
+                    Menu {
+                        fontMenuItem(
+                            localized(usesPublicationFontDefault ? "書籍預設字體" : "系統字體"),
+                            postScriptName: nil
+                        )
+                        if let selected = settings.selectedReaderFontPostScript,
+                           !settings.userFonts.contains(where: { $0.postScriptName == selected }) {
+                            fontMenuItem(currentFontName, postScriptName: selected)
+                        }
+                        if !settings.userFonts.isEmpty {
+                            Section(localized("已匯入字體")) {
+                                ForEach(settings.userFonts, id: \.id) { font in
+                                    fontMenuItem(font.displayName, postScriptName: font.postScriptName)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(currentFontName)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(palette.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
+                        .background(palette.controlFill, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(palette.controlBorder, lineWidth: 0.75)
+                        )
+                    }
+                }
+            }
+
+            // Bold toggle card
+            panelCard {
+                Toggle(isOn: $readerConfig.readerFontBold) {
+                    Text("粗体文字")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
+                }
+                .tint(palette.accent)
+            }
+
+            // Traditional / Simplified conversion
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle("繁简转换")
+                HStack(spacing: 6) {
+                    ForEach(TextConversion.allCases, id: \.self) { mode in
+                        let selected = settings.textConversion == mode
+                        Button {
+                            settings.textConversion = mode
+                        } label: {
+                            Text(mode.localizedTitle)
+                                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 34)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func styleTitle(_ style: ReadingStyleChoice) -> String {
+        if settings.readerReadingStyleID == style.id, settings.isReadingStyleModified {
+            return String(format: localized("ReadingStyle.ModifiedFormat"), style.name)
+        }
+        return style.name
+    }
+
+    private func styleChip(
+        title: String,
+        selected: Bool,
+        locked: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                if locked {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                }
+            }
+            .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.6), lineWidth: selected ? 1.2 : 0.7)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var currentFontName: String {
+        ReaderFontDisplayName.name(
+            for: settings.selectedReaderFontPostScript,
+            defaultName: localized(usesPublicationFontDefault ? "書籍預設字體" : "系統字體")
+        )
+    }
+
+    private func fontMenuItem(_ name: String, postScriptName: String?) -> some View {
+        Button {
+            settings.selectedReaderFontPostScript = postScriptName
+        } label: {
+            if settings.selectedReaderFontPostScript == postScriptName {
+                Label(name, systemImage: "checkmark")
+            } else {
+                Text(name)
+            }
+        }
+    }
+
+    // MARK: - Tab 3: 版式 (Live preview directly on the reading page above)
+
+    private var layoutTabContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            panelCard {
+                VStack(spacing: 12) {
+                    layoutSliderRow(
+                        title: "行间距",
+                        valueText: String(format: "%.2f", readerConfig.lineHeightMultiple),
+                        value: Binding(
+                            get: { Double(readerConfig.lineHeightMultiple) },
+                            set: { readerConfig.lineHeightMultiple = CGFloat($0) }
+                        ),
+                        range: 1.0...2.4,
+                        step: 0.05
+                    )
+                    rowDivider
+                    layoutSliderRow(
+                        title: "字间距",
+                        valueText: String(format: "%.1f pt", readerConfig.letterSpacing),
+                        value: Binding(
+                            get: { Double(readerConfig.letterSpacing) },
+                            set: { readerConfig.letterSpacing = CGFloat($0) }
+                        ),
+                        range: 0...12,
+                        step: 0.5
+                    )
+                    rowDivider
+                    layoutSliderRow(
+                        title: "段间距",
+                        valueText: String(format: "%.2f", readerConfig.paragraphSpacingMultiplier),
+                        value: Binding(
+                            get: { Double(readerConfig.paragraphSpacingMultiplier) },
+                            set: { readerConfig.paragraphSpacingMultiplier = CGFloat($0) }
+                        ),
+                        range: 0.3...1.2,
+                        step: 0.05
+                    )
+                    rowDivider
+                    layoutSliderRow(
+                        title: "首行缩进",
+                        valueText: String(format: "%.1f 字", settings.readerFirstLineIndent),
+                        value: Binding(
+                            get: { Double(settings.readerFirstLineIndent) },
+                            set: { settings.readerFirstLineIndent = CGFloat($0) }
+                        ),
+                        range: Double(ReaderFirstLineIndent.range.lowerBound)...Double(ReaderFirstLineIndent.range.upperBound),
+                        step: Double(ReaderFirstLineIndent.step)
+                    )
+                }
+            }
+
+            panelCard {
+                VStack(spacing: 12) {
+                    layoutSliderRow(
+                        title: "左右边距",
+                        valueText: "\(Int(readerConfig.pageMarginH)) pt",
+                        value: Binding(
+                            get: { Double(readerConfig.pageMarginH) },
+                            set: { readerConfig.pageMarginH = CGFloat($0) }
+                        ),
+                        range: 0...60,
+                        step: 1
+                    )
+                    rowDivider
+                    layoutSliderRow(
+                        title: "上边距",
+                        valueText: "\(Int(readerConfig.pageMarginTop)) pt",
+                        value: Binding(
+                            get: { Double(readerConfig.pageMarginTop) },
+                            set: { readerConfig.pageMarginTop = CGFloat($0) }
+                        ),
+                        range: Double(ReaderVerticalMargin.range.lowerBound)...Double(ReaderVerticalMargin.range.upperBound),
+                        step: 1
+                    )
+                    rowDivider
+                    layoutSliderRow(
+                        title: "下边距",
+                        valueText: "\(Int(readerConfig.pageMarginBottom)) pt",
+                        value: Binding(
+                            get: { Double(readerConfig.pageMarginBottom) },
+                            set: { readerConfig.pageMarginBottom = CGFloat($0) }
+                        ),
+                        range: Double(ReaderVerticalMargin.range.lowerBound)...Double(ReaderVerticalMargin.range.upperBound),
+                        step: 1
+                    )
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle("对齐方式")
+                HStack(spacing: 6) {
+                    ForEach(ReaderBodyTextAlignment.allCases, id: \.self) { alignment in
+                        let selected = settings.readerTextAlignment == alignment
+                        Button {
+                            settings.readerTextAlignment = alignment
+                        } label: {
+                            Text(localized(alignment.titleKey))
+                                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 34)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func layoutSliderRow(
+        title: String,
+        valueText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double
+    ) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(palette.textPrimary)
+                Spacer()
+                Text(valueText)
+                    .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(palette.accent)
+            }
+            WarmThinSlider(
+                value: Binding(
+                    get: { value.wrappedValue },
+                    set: { newValue in
+                        let stepped = (newValue / step).rounded() * step
+                        value.wrappedValue = min(max(stepped, range.lowerBound), range.upperBound)
+                    }
+                ),
+                range: range,
+                trackFill: palette.recessedWell,
+                activeColor: palette.accent,
+                thumbColor: .white
+            )
+            .frame(height: 22)
+        }
+    }
+
+    // MARK: - Tab 4: 翻页
+
+    private var pagingTabContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle("翻页方式")
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                    ForEach(ReaderQuickPageTurnOption.allCases) { option in
+                        let selected = pageTurnOption == option
+                        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        Button {
+                            onSelectPageTurnOption(option)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: option.iconName)
+                                    .font(.system(size: 13))
+                                Text(localized(pageTurnTitleKey(for: option)))
+                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
+                            .overlay(
+                                shape.stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.55), lineWidth: selected ? 1.2 : 0.7)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            panelCard {
+                VStack(spacing: 10) {
+                    Toggle(isOn: $settings.readerTapBothSidesNextPage) {
+                        Text("全局翻页")
+                            .font(.system(size: 14))
+                            .foregroundStyle(palette.textPrimary)
+                    }
+                    .tint(palette.accent)
+                    rowDivider
+                    Toggle(isOn: $settings.readerSwipeUpToExit) {
+                        Text("上滑退出阅读")
+                            .font(.system(size: 14))
+                            .foregroundStyle(palette.textPrimary)
+                    }
+                    .tint(palette.accent)
+                    rowDivider
+                    Toggle(isOn: $settings.readerPullDownToBookmark) {
+                        Text("下拉加入书签")
+                            .font(.system(size: 14))
+                            .foregroundStyle(palette.textPrimary)
+                    }
+                    .tint(palette.accent)
+
+                    if settings.appearanceBindReaderTheme {
+                        rowDivider
+                        Toggle(
+                            "跟随装置深浅色",
+                            isOn: Binding(
+                                get: { settings.readerFollowSystemTheme },
+                                set: { applyFollowSystemAppearance($0) }
+                            )
+                        )
+                        .font(.system(size: 14))
+                        .foregroundStyle(palette.textPrimary)
+                        .tint(palette.accent)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Bottom Action Row (mirroring the top font size bar)
+
+    private var bottomActionRow: some View {
+        HStack(spacing: 12) {
+            Button(action: onStartAutoRead) {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 12))
+                    Text("自动阅读")
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .foregroundStyle(palette.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(palette.actionFill, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(palette.controlBorder.opacity(0.65), lineWidth: 0.7)
+                )
+                .shadow(color: palette.shadow, radius: 5, y: 1.5)
+            }
+            .buttonStyle(PanelPressScaleStyle())
 
             Button(action: onCustomize) {
-                Label(localized("Customize"), systemImage: "gear")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                HStack(spacing: 6) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 14))
+                    Text("更多设置")
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .foregroundStyle(palette.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(palette.actionFill, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(palette.controlBorder.opacity(0.65), lineWidth: 0.7)
+                )
+                .shadow(color: palette.shadow, radius: 5, y: 1.5)
             }
-            .buttonStyle(QuickPanelActionButtonStyle())
+            .buttonStyle(PanelPressScaleStyle())
         }
+    }
+
+    // MARK: - Reusable Layout Helpers
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(palette.textSecondary)
+            .padding(.leading, 2)
+    }
+
+    private func panelCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return content()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(palette.controlFill.opacity(0.78), in: shape)
+            .overlay(
+                shape.stroke(palette.controlBorder.opacity(0.55), lineWidth: 0.65)
+            )
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(palette.divider)
+            .frame(height: 0.6)
     }
 
     // MARK: - Actions
@@ -516,13 +1149,10 @@ struct ReaderQuickThemePanelView: View {
         fontSize = GlobalSettings.clampedReaderFontSize((fontSize + delta).rounded())
     }
 
-    /// Turning it on hands the reader's mode to the device; turning it off keeps whatever
-    /// is on screen. The reader puts the background of the mode in place.
     private func applyFollowSystemAppearance(_ isOn: Bool) {
         settings.setReaderFollowsDevice(isOn, deviceIsDark: colorScheme == .dark)
     }
 
-    /// A saved background, worn as the reader's own pick: the light mode's background.
     private func wear(_ background: ReaderCustomBackground) {
         readerTheme = settings.wearReaderCustomBackground(
             background,
@@ -534,21 +1164,83 @@ struct ReaderQuickThemePanelView: View {
     private func pageTurnTitleKey(for option: ReaderQuickPageTurnOption) -> String {
         option == .scroll && isVerticalWritingMode ? "右往左" : option.titleKey
     }
-
-
 }
 
-/// One background's tile: its colour or picture, its name, and the selection ring.
-/// Built-in and saved ones alike carry the name — only the saved ones did at first,
-/// which left the built-in half of the row unnamed (2026-09-29).
-///
-/// The tile owns its size. Its picture used to be framed by `maxWidth: .infinity`
-/// alone, and a flexible frame never shrinks a child wider than the proposal: a
-/// scaled-to-fill picture whose aspect is wider than the tile's (74×82, so any
-/// landscape picture and even a square one) came back wider than the tile, the
-/// whole `ZStack` grew to match, and the row's `.frame(width:)` only centred the
-/// result. The star badge then sat over the next tile (feedback #12, iPad).
-/// Internal, not private, so a test can measure it.
+// MARK: - Custom Warm Thin Slider
+
+private struct WarmThinSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let trackFill: Color
+    let activeColor: Color
+    let thumbColor: Color
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    @State private var isDragging = false
+
+    private var fraction: CGFloat {
+        let span = range.upperBound - range.lowerBound
+        guard span > 0 else { return 0 }
+        return CGFloat(min(max((value - range.lowerBound) / span, 0), 1))
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+            let thumbSize: CGFloat = 22
+            let trackWidth = max(width - thumbSize, 1)
+            let thumbX = fraction * trackWidth
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(trackFill)
+                    .frame(height: 4.5)
+
+                Capsule()
+                    .fill(activeColor)
+                    .frame(width: max(thumbX + thumbSize * 0.5, 4.5), height: 4.5)
+
+                Circle()
+                    .fill(thumbColor)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .shadow(color: Color.black.opacity(0.16), radius: 3.5, y: 1.5)
+                    .scaleEffect(isDragging ? 1.12 : 1.0)
+                    .offset(x: thumbX)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        if !isDragging {
+                            isDragging = true
+                            onEditingChanged(true)
+                        }
+                        let normalized = min(max((gesture.location.x - thumbSize * 0.5) / trackWidth, 0), 1)
+                        value = range.lowerBound + Double(normalized) * (range.upperBound - range.lowerBound)
+                    }
+                    .onEnded { _ in
+                        isDragging = false
+                        onEditingChanged(false)
+                    }
+            )
+            .animation(.spring(response: 0.18, dampingFraction: 0.8), value: isDragging)
+        }
+    }
+}
+
+private struct PanelPressScaleStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+/// Kept internal so existing unit tests or previews referencing `ReaderQuickPanelBackgroundTile` continue to compile.
 struct ReaderQuickPanelBackgroundTile: View {
     let fill: Color
     let image: UIImage?
@@ -561,7 +1253,7 @@ struct ReaderQuickPanelBackgroundTile: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(fill)
 
             if let image {
@@ -585,111 +1277,50 @@ struct ReaderQuickPanelBackgroundTile: View {
                 .accessibilityHidden(true)
 
             if selected {
-                Image(systemName: "asterisk")
-                    .font(DSFont.subheadline.weight(.semibold))
-                    .foregroundStyle(titleColor.opacity(0.6))
-                    .padding(.top, DSSpacing.sm)
-                    .padding(.trailing, DSSpacing.md)
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.78, green: 0.48, blue: 0.29))
+                    .padding(6)
                     .accessibilityHidden(true)
             }
         }
         .frame(width: Self.width, height: Self.height)
-        .clipShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(
-                    selected ? DSColor.textPrimary : DSColor.separator,
-                    lineWidth: selected ? 3 : 1
+                    selected ? Color(red: 0.78, green: 0.48, blue: 0.29) : DSColor.separator,
+                    lineWidth: selected ? 2 : 1
                 )
         )
         .shadow(color: DSColor.shadow, radius: 6, y: 1)
     }
 }
 
-/// Full-width quick-panel action button: darkens and gently compresses while
-/// pressed, then springs back on release.
-private struct QuickPanelActionButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Filled with the accent while auto-read is running, so the panel says what
-    /// state the reader is in without a second row of text.
-    var isProminent = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(DSFont.subheadline.weight(.semibold))
-            .foregroundStyle(isProminent ? AnyShapeStyle(DSColor.textOnAccent) : AnyShapeStyle(DSColor.textPrimary))
-            .padding(.horizontal, DSSpacing.xs)
-            .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelControlHeight)
-            .background(
-                isProminent
-                    ? DSColor.accent.opacity(configuration.isPressed ? 0.8 : 1)
-                    : (configuration.isPressed ? DSColor.neutralControlPressedFill : DSColor.neutralControlFill),
-                in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
-            )
-            .shadow(color: DSColor.shadow, radius: 6, y: 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .animation(DSAnimation.fast, value: configuration.isPressed)
+private struct ReaderQuickPanelContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
-/// Segment sharing one capsule with its neighbor in the A / A control. While
-/// pressed, an inset darker capsule appears behind the content; on release it
-/// shrinks and fades back out, echoing the Apple Books quick panel.
-private struct QuickPanelSegmentButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
-                    .fill(DSColor.neutralControlPressedFill)
-                    .padding(DSSpacing.xs)
-                    .opacity(configuration.isPressed ? 1 : 0)
-                    .scaleEffect(configuration.isPressed || reduceMotion ? 1 : 0.85)
-            )
-            .animation(
-                configuration.isPressed ? DSAnimation.fast : DSAnimation.standard,
-                value: configuration.isPressed
-            )
+private struct ReaderQuickPanelSafeAreaBottomKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
 #Preview() {
     ReaderQuickThemePanelView(
-        fontSize: .constant(18),
-        readerTheme: .constant(.white),
-        pageTurnOption: .curl,
+        fontSize: .constant(19),
+        readerTheme: .constant(.sepia),
+        pageTurnOption: .slide,
         isVerticalWritingMode: false,
         onSelectPageTurnOption: { _ in },
         onStartAutoRead: {},
         onCustomize: {}
     )
-}
-
-/// A selected tile wearing a 16:9 picture between two plain ones: the badge must stay
-/// inside its own tile and the neighbours must not be overlapped (feedback #12).
-#Preview("Background tile, landscape picture") {
-    let landscape = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).image { context in
-        // Drawn away from any view, where `UIColor(DSColor.accent)` is iOS 17's light blue
-        // in dark too; `tintColor` resolves to the system accent here (see `DSUIColor`).
-        UIColor.tintColor.setFill()
-        context.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
-        DSUIColor.textPrimary.setFill()
-        context.fill(CGRect(x: 0, y: 120, width: 320, height: 60))
-    }
-    return HStack(spacing: DSSpacing.md) {
-        ReaderQuickPanelBackgroundTile(
-            fill: DSColor.neutralControlFill, image: nil, title: "Plain",
-            titleColor: DSColor.textPrimary, selected: false
-        )
-        ReaderQuickPanelBackgroundTile(
-            fill: DSColor.neutralControlFill, image: landscape, title: "Landscape",
-            titleColor: DSColor.textPrimary, selected: true
-        )
-        ReaderQuickPanelBackgroundTile(
-            fill: DSColor.neutralControlFill, image: nil, title: "Plain",
-            titleColor: DSColor.textPrimary, selected: false
-        )
-    }
-    .padding(DSSpacing.xl)
 }
