@@ -240,7 +240,12 @@ extension ReaderView {
             onOpenBookmarks: { showBookmarkList = true },
             onToggleBookmark: { toggleCurrentPageBookmark() },
             moreActions: settings.visibleReaderSecondaryActions(readerMoreActions),
-            sourceActions: readerSourceDebugActions
+            sourceActions: readerSourceDebugActions,
+            onStartAutoRead: {
+                enterAutoRead()
+                showAutoReadPanel = false
+                setReaderChromeVisible(false)
+            }
         )
     }
 
