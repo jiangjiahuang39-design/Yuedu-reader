@@ -386,4 +386,70 @@ struct TOCParseTimingTests {
         #expect(gate("@js:var cid='{{$.id}}'; `y{{$.id}}`;") == nil) // template literal
         #expect(gate("@js:/* {{$.id}} */ 'x';") == nil) // template in a comment
     }
+
+    @Test("SimpleDOMField handles common DOM selectors and ## cleanup tails")
+    func simpleDOMFieldGateAndParity() {
+        let engine = ModernRuleEngine()
+        func domField(_ rule: String) -> ModernParserBridge.SimpleDOMField? {
+            ModernParserBridge.SimpleDOMField.make(engine.splitSourceRule(rule))
+        }
+        // Supported forms from the 287-source catalog
+        for rule in [
+            "text", "href", "a@text", "a@href", "tag.a@text", "tag.a.1@href",
+            "@css:a@title", "dd > a@text", "span.col-title@a@text", "class.w33p@tag.span@text",
+            "@text", "@href", "value",
+            "text##正文卷.|正文.|VIP卷.|默认卷.|卷_|VIP章节.|免费章节.|章节目录.|最新章节.",
+            "href##$##,{'webView': true}"
+        ] {
+            #expect(domField(rule) != nil, "expected SimpleDOMField for \(rule)")
+        }
+        // Rejected forms stay on general path
+        for rule in [
+            "$.title", "a@href@js:'x'", "a@text||b@text", "a@href&&b@href",
+            "href##/book/(\\d+)##https://host/$1", "a@text@put:{k:v}"
+        ] {
+            #expect(domField(rule) == nil, "expected rejection for \(rule)")
+        }
+
+        // End-to-end parity against engine.getString on an HTML row
+        let html = "<ul><li><a href=\"/ch/1.html\" title=\"第一章\">正文卷.第一章 开始</a></li><li><a href=\"/ch/2.html\">第二章</a></li></ul>"
+        guard let list = engine.getElements(rule: "li", content: html, baseURL: "https://item.test"),
+              let first = list.first as? RuleHTMLElement else {
+            Issue.record("expected RuleHTMLElement row")
+            return
+        }
+        let checkRules = [
+            "a@text", "a@href", "tag.a@text", "@css:a@title",
+            "a@text##正文卷.|正文."
+        ]
+        engine.setElementContent(first)
+        for rule in checkRules {
+            let parsed = engine.splitSourceRule(rule)
+            guard let field = ModernParserBridge.SimpleDOMField.make(parsed) else {
+                Issue.record("missing SimpleDOMField for \(rule)")
+                continue
+            }
+            #expect(field.evaluate(first) == engine.getString(ruleList: parsed), "\(rule)")
+        }
+    }
+
+    @Test("SimpleField accepts bare JSON keys only when assumeJSONKeys is true")
+    func simpleFieldBareJSONKeysAndCaseInsensitivePrefix() {
+        let engine = ModernRuleEngine()
+        let row: NSDictionary = ["title": "第1章 测试", "url": "/c/1", "id": 42]
+        // Default mode preserves existing simpleFieldGate contract
+        #expect(ModernParserBridge.SimpleField.make(engine.splitSourceRule("title")) == nil)
+        // JSON row mode unlocks bare keys (七猫 / 纵横 style)
+        for key in ["title", "url", "id"] {
+            let field = ModernParserBridge.SimpleField.make(
+                engine.splitSourceRule(key),
+                assumeJSONKeys: true
+            )
+            #expect(field != nil, "expected bare JSON key \(key)")
+            #expect(field?.evaluate(row) == "\(row[key] ?? "")")
+        }
+        // Case-insensitive @JSon: prefix
+        #expect(ModernParserBridge.simpleJSONPathSteps("@JSon:$.title") != nil)
+        #expect(ModernParserBridge.simpleJSONPathSteps("@json:$.data.list[0].url") != nil)
+    }
 }
