@@ -1550,7 +1550,12 @@ class ModernParserBridge {
                 "baseUrl": engine.baseUrl, "baseURL": engine.baseUrl
             ])
         }
-        let isJSONRows = elements.first is NSDictionary
+        let isJSONStringRows: Bool = {
+            guard let text = elements.first as? String else { return false }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.hasPrefix("{")
+        }()
+        let isJSONRows = (elements.first is NSDictionary) || isJSONStringRows
         let isDOMRows = elements.first is RuleHTMLElement
         let titleBuild: (field: SimpleField?, reason: String) = simpleFieldsEnabled && isJSONRows
             ? SimpleField.makeWithReason(chapterNameRules, assumeJSONKeys: true, evalJS: hoistJS, evalRowJS: rowJS)
@@ -1715,11 +1720,30 @@ class ModernParserBridge {
                         engine.setElementContent(element)
                     }
 
+                    // Reuse a single decoded dictionary across all SimpleField reads for this row.
+                    // `@js:` chapterList rules (e.g. 顶点小说) return JSON strings rather than NSDictionary.
+                    let hasSimpleJSONField = titleField != nil || urlField != nil || isVipField != nil || updateTimeField != nil
+                    let rowDict: NSDictionary?
+                    if !observeRow, hasSimpleJSONField {
+                        if let dict = element as? NSDictionary {
+                            rowDict = dict
+                        } else if isJSONStringRows,
+                                  let text = element as? String,
+                                  let data = text.data(using: .utf8),
+                                  let parsed = (try? JSONSerialization.jsonObject(with: data)) as? NSDictionary {
+                            rowDict = parsed
+                        } else {
+                            rowDict = nil
+                        }
+                    } else {
+                        rowDict = nil
+                    }
+
                     let titleClock = SourcePerfTrace.threadCPU
                     var title: String
                     if chapterNameRules.isEmpty {
                         title = ""
-                    } else if !observeRow, let titleField, let row = element as? NSDictionary {
+                    } else if !observeRow, let titleField, let row = rowDict {
                         title = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: titleField.evaluate(row))
                     } else if !observeRow, let titleDOMField, let node = element as? RuleHTMLElement {
@@ -1738,7 +1762,7 @@ class ModernParserBridge {
                         let resolveClock = SourcePerfTrace.threadCPU
                         url = engine.resolveChapterURL(batchedURLs[index - batchStart] ?? "")
                         urlCPU += SourcePerfTrace.threadCPU - resolveClock
-                    } else if !observeRow, let urlField, let row = element as? NSDictionary {
+                    } else if !observeRow, let urlField, let row = rowDict {
                         // Pure-template URL rule: all {{…}} slots are JSONPath reads or hoisted
                         // constants; no JS round trip needed.
                         let urlClock = SourcePerfTrace.threadCPU
@@ -1773,7 +1797,7 @@ class ModernParserBridge {
                     let metaClock = SourcePerfTrace.threadCPU
                     let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
                     let isVipStr: String
-                    if !observeRow, let isVipField, let row = element as? NSDictionary {
+                    if !observeRow, let isVipField, let row = rowDict {
                         isVipStr = isVipField.evaluate(row)
                     } else if !observeRow, let isVipDOMField, let node = element as? RuleHTMLElement {
                         isVipStr = isVipDOMField.evaluate(node)
@@ -1788,7 +1812,7 @@ class ModernParserBridge {
                     let updateTime: String
                     if updateTimeRules.isEmpty {
                         updateTime = ""
-                    } else if !observeRow, let updateTimeField, let row = element as? NSDictionary {
+                    } else if !observeRow, let updateTimeField, let row = rowDict {
                         updateTime = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: updateTimeField.evaluate(row))
                     } else if !observeRow, let updateTimeDOMField, let node = element as? RuleHTMLElement {
