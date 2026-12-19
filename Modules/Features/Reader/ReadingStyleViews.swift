@@ -102,9 +102,9 @@ private struct QuickPanelMenuLabel: View {
         }
         .padding(.horizontal, DSSpacing.sm)
         .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelTopControlHeight)
-        .background(DSColor.neutralControlFill, in: Capsule())
+        .background(DSColor.neutralControlFill, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         .shadow(color: DSColor.shadow, radius: 6, y: 1)
-        .contentShape(Capsule())
+        .contentShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
     }
 }
 
@@ -172,9 +172,110 @@ struct ReadingStyleMenu: View {
 
 /// 字體 in the Aa panel: the default face and the imported ones. Importing and deleting
 /// stay in 閱讀設定, which has the file picker.
+/// 閱讀樣式 in the Aa panel as a horizontal scrolling row of rounded-rectangle chips.
+struct ReadingStyleStrip: View {
+    let isProActive: Bool
+    let onOpenPaywall: (PremiumFeature) -> Void
+
+    @Bindable private var settings = GlobalSettings.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DSSpacing.sm) {
+            Text(localized("閱讀樣式"))
+                .font(DSFont.footnote)
+                .foregroundStyle(DSColor.textSecondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DSSpacing.sm) {
+                    chip(
+                        title: localized("ReadingStyle.None"),
+                        selected: settings.readerReadingStyleID == nil,
+                        locked: false
+                    ) {
+                        ReadingStyleActions.remove()
+                    }
+
+                    ForEach(ReadingStyleActions.mine) { style in
+                        chip(
+                            title: styleTitle(style),
+                            selected: settings.readerReadingStyleID == style.id,
+                            locked: !isProActive
+                        ) {
+                            ReadingStyleActions.apply(
+                                styleID: style.id,
+                                isProActive: isProActive,
+                                onOpenPaywall: onOpenPaywall
+                            )
+                        }
+                    }
+
+                    ForEach(ReadingStyleActions.builtInGroups, id: \.language) { group in
+                        ForEach(group.styles) { style in
+                            chip(
+                                title: styleTitle(style),
+                                selected: settings.readerReadingStyleID == style.id,
+                                locked: !isProActive
+                            ) {
+                                ReadingStyleActions.apply(
+                                    styleID: style.id,
+                                    isProActive: isProActive,
+                                    onOpenPaywall: onOpenPaywall
+                                )
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+                .padding(.horizontal, 2)
+            }
+        }
+    }
+
+    private func styleTitle(_ style: ReadingStyleChoice) -> String {
+        if settings.readerReadingStyleID == style.id, settings.isReadingStyleModified {
+            return String(format: localized("ReadingStyle.ModifiedFormat"), style.name)
+        }
+        return style.name
+    }
+
+    private func chip(
+        title: String,
+        selected: Bool,
+        locked: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: DSSpacing.xs) {
+                Text(title)
+                    .font(DSFont.subheadline.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                if locked {
+                    Image(systemName: "lock.fill")
+                        .font(DSFont.caption2)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(selected ? DSColor.textOnAccent : DSColor.textPrimary)
+            .padding(.horizontal, DSSpacing.md)
+            .frame(minHeight: DSLayout.readerQuickPanelTopControlHeight)
+            .background(selected ? DSColor.accent : DSColor.neutralControlFill, in: shape)
+            .overlay(
+                shape.stroke(selected ? Color.clear : DSColor.separator.opacity(0.6), lineWidth: 0.75)
+            )
+            .shadow(color: DSColor.shadow, radius: 4, y: 1)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 struct ReaderFontMenu: View {
     /// 「書籍預設字體」 for an EPUB, 「系統字體」 for the rest.
     let defaultName: String
+    /// Compact single-line style for the bottom action row.
+    var compact: Bool = false
 
     @Bindable private var settings = GlobalSettings.shared
 
@@ -195,7 +296,25 @@ struct ReaderFontMenu: View {
                 }
             }
         } label: {
-            QuickPanelMenuLabel(title: localized(ReadingSettingsScopeItem.font.titleKey), value: currentName)
+            if compact {
+                let shape = RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
+                HStack(spacing: DSSpacing.xs) {
+                    Text(localized(ReadingSettingsScopeItem.font.titleKey))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(DSFont.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .font(DSFont.subheadline.weight(.semibold))
+                .foregroundStyle(DSColor.textPrimary)
+                .padding(.horizontal, DSSpacing.sm)
+                .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelControlHeight)
+                .background(DSColor.neutralControlFill, in: shape)
+                .shadow(color: DSColor.shadow, radius: 6, y: 1)
+                .contentShape(shape)
+            } else {
+                QuickPanelMenuLabel(title: localized(ReadingSettingsScopeItem.font.titleKey), value: currentName)
+            }
         }
         .accessibilityLabel(localized(ReadingSettingsScopeItem.font.titleKey))
         .accessibilityValue(currentName)
