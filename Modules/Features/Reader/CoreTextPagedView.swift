@@ -3156,6 +3156,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     setSwipeUpExitArrowFlipped(false, animated: true)
                     animateSwipeUpExitRingClockwiseClear(duration: duration)
                     let exitAction = onSwipeUpExit
+                    exitAction()
                     UIView.animate(
                         withDuration: duration,
                         delay: 0,
@@ -3167,7 +3168,6 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                         }
                     } completion: { _ in
                         self.resetSwipeUpExitIndicatorState()
-                        exitAction()
                     }
                 } else {
                     let duration = ReaderSwipeUpExitMotion.cancelSettleDuration
