@@ -1299,20 +1299,6 @@ struct ReaderQuickPanelBackgroundTile: View {
 }
 
 
-private struct ReaderQuickPanelContentHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-private struct ReaderQuickPanelSafeAreaBottomKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 #Preview() {
     ReaderQuickThemePanelView(
         fontSize: .constant(19),
