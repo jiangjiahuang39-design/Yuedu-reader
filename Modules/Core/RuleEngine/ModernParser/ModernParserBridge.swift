@@ -2047,14 +2047,23 @@ class ModernParserBridge {
             if rule.paramSize == 0 {
                 if rule.rule.contains("##") { return (nil, "tail") }
                 if rule.mode == .json {
-                    guard let steps = simpleJSONPathSteps(rule.rule) else {
-                        return (nil, "notJSONPath")
+                    if let steps = simpleJSONPathSteps(rule.rule) {
+                        guard isPlainJSONPath(steps) else { return (nil, "nonPlainPath") }
+                        return (SimpleField(pieces: [.path(steps)], isTemplate: false, evalRowJS: evalRowJS), "swift")
                     }
-                    guard isPlainJSONPath(steps) else { return (nil, "nonPlainPath") }
-                    return (SimpleField(pieces: [.path(steps)], isTemplate: false, evalRowJS: evalRowJS), "swift")
+                    // Bare JSON key names (e.g. `name`, `url`, `title`, `id`) when the chapter
+                    // list is already confirmed to be JSON rows (顶点小说 / 七猫 / 纵横 style).
+                    if assumeJSONKeys {
+                        let trimmed = rule.rule.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty,
+                           trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+                           trimmed.first?.isNumber == false {
+                            return (SimpleField(pieces: [.path([.key(trimmed)])], isTemplate: false, evalRowJS: evalRowJS), "swift")
+                        }
+                    }
+                    return (nil, "notJSONPath")
                 }
-                // Bare JSON key names (e.g. `title`, `url`, `name`, `id`) when the chapter list
-                // is already confirmed to be JSON rows (七猫 / 纵横 / 米读 style).
+                // Bare JSON key names when SourceRule left mode as `.default` on JSON rows.
                 if assumeJSONKeys, rule.mode == .default {
                     let trimmed = rule.rule.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty,
