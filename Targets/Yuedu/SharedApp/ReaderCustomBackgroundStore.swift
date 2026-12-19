@@ -47,6 +47,7 @@ extension GlobalSettings {
 
     func readerCustomBackground(id: UUID) -> ReaderCustomBackground? {
         readerCustomBackgrounds.first { $0.id == id }
+            ?? ReaderCustomBackgroundLibrary.builtInPreset(id: id)
     }
 
     /// The saved background picked in the reader, if it still exists.
