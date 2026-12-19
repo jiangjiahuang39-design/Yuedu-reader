@@ -71,3 +71,87 @@ final class RuleHTMLElement: CustomStringConvertible {
         return clone
     }
 }
+
+// MARK: - Fast DOM Extraction
+
+/// One navigation step in `SimpleDOMField`, executed directly on `SwiftSoup.Element`
+/// without re-parsing outer HTML or entering the full `ModernRuleEngine` pipeline.
+enum FastDOMStep: Equatable {
+    case tag(String, index: Int?)
+    case className(String, index: Int?)
+    case id(String)
+    case css(String)
+}
+
+extension RuleHTMLElement {
+    /// Walk `steps` directly on the underlying `SwiftSoup.Element` and read `attr`
+    /// (`text`, `ownText`, `textNodes`, or an HTML attribute such as `href`, `title`, `value`).
+    func evaluateFastDOM(steps: [FastDOMStep], attr: String) -> String {
+        var current: [Element] = [element]
+        do {
+            for step in steps {
+                var next: [Element] = []
+                next.reserveCapacity(current.count)
+                for node in current {
+                    switch step {
+                    case .tag(let name, let index):
+                        let matched = try node.getElementsByTag(name).array()
+                        if let index {
+                            if index >= 0 && index < matched.count {
+                                next.append(matched[index])
+                            }
+                        } else {
+                            next.append(contentsOf: matched)
+                        }
+                    case .className(let name, let index):
+                        let matched = try node.getElementsByClass(name).array()
+                        if let index {
+                            if index >= 0 && index < matched.count {
+                                next.append(matched[index])
+                            }
+                        } else {
+                            next.append(contentsOf: matched)
+                        }
+                    case .id(let identifier):
+                        if let found = try node.getElementById(identifier) {
+                            next.append(found)
+                        }
+                    case .css(let selector):
+                        let matched = try node.select(selector).array()
+                        next.append(contentsOf: matched)
+                    }
+                }
+                if next.isEmpty { return "" }
+                current = next
+            }
+
+            switch attr {
+            case "text":
+                return try current.map { try $0.text() }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+            case "ownText":
+                return try current.map { $0.ownText() }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+            case "textNodes":
+                var parts: [String] = []
+                for node in current {
+                    for textNode in node.textNodes() {
+                        let trimmed = textNode.text().trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { parts.append(trimmed) }
+                    }
+                }
+                return parts.joined(separator: "\n")
+            default:
+                for node in current {
+                    let value = try node.attr(attr)
+                    if !value.isEmpty { return value }
+                }
+                return ""
+            }
+        } catch {
+            return ""
+        }
+    }
+}
