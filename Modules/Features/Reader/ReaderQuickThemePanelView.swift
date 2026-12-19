@@ -1091,9 +1091,9 @@ struct ReaderQuickThemePanelView: View {
                 // 排版范围: 跟随主题 / 跟随全局
                 HStack(spacing: 4) {
                     ForEach(ReadingSettingsScope.allCases, id: \.self) { scope in
-                        let selected = settings.readingSettingsScope == scope
+                        let selected = settings.readingSettingsScope.defaultScope == scope
                         Button {
-                            settings.readingSettingsScope = scope
+                            settings.readingSettingsScope.defaultScope = scope
                         } label: {
                             Text(localized(scope.titleKey))
                                 .font(.system(size: 12, weight: selected ? .semibold : .regular))
