@@ -83,10 +83,10 @@ struct ReaderQuickThemePanelView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DSSpacing.lg) {
                     typeAndPageTurnRow
-                    styleAndFontRow
+                    readingStyleRow
                     brightnessSlider
                     readingBackgroundRow
-                        .padding(.bottom, DSSpacing.lg)
+                        .padding(.bottom, DSSpacing.sm)
                     // Only under 綁定閱讀主題: without it the reader follows the device by
                     // itself and there is nothing to switch (the user's call, 2026-09-30).
                     if settings.appearanceBindReaderTheme {
@@ -199,7 +199,7 @@ struct ReaderQuickThemePanelView: View {
             fontSizeStepButton(1, textFont: DSFont.title2.weight(.semibold))
         }
         .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelTopControlHeight)
-        .background(DSColor.neutralControlFill, in: Capsule())
+        .background(DSColor.neutralControlFill, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         .shadow(color: DSColor.shadow, radius: 6, y: 1)
         .accessibilityStepper(
             localized(ReadingSettingsScopeItem.fontSize.titleKey),
@@ -212,16 +212,11 @@ struct ReaderQuickThemePanelView: View {
     /// 閱讀樣式 and 字體, a menu each, side by side like the row above them. No previews:
     /// a style is picked by name (maintainer, 2026-11-21). 字體 shows only for books whose
     /// face the reader may choose.
-    private var styleAndFontRow: some View {
-        HStack(spacing: DSSpacing.md) {
-            ReadingStyleMenu(
-                isProActive: subscriptionStore.hasAccess(.readingStyles),
-                onOpenPaywall: { onOpenPaywall?($0) }
-            )
-            if allowsUserSelectedReaderFont {
-                ReaderFontMenu(defaultName: localized(usesPublicationFontDefault ? "書籍預設字體" : "系統字體"))
-            }
-        }
+    private var readingStyleRow: some View {
+        ReadingStyleStrip(
+            isProActive: subscriptionStore.hasAccess(.readingStyles),
+            onOpenPaywall: { onOpenPaywall?($0) }
+        )
     }
 
     /// A `Menu` behind a capsule button.
@@ -260,9 +255,9 @@ struct ReaderQuickThemePanelView: View {
             .foregroundStyle(DSColor.textPrimary)
             .padding(.horizontal, DSSpacing.sm)
             .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelTopControlHeight)
-            .background(DSColor.neutralControlFill, in: Capsule())
+            .background(DSColor.neutralControlFill, in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
             .shadow(color: DSColor.shadow, radius: 6, y: 1)
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         }
         .accessibilityLabel(localized("翻頁"))
         .accessibilityValue(localized(pageTurnTitleKey(for: pageTurnOption)))
@@ -326,6 +321,10 @@ struct ReaderQuickThemePanelView: View {
                         readingBackgroundButton(background, resolution: resolution)
                             .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
                     }
+                    ForEach(ReaderCustomBackgroundLibrary.builtInPresets) { background in
+                        builtInPresetBackgroundButton(background, resolution: resolution)
+                            .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
+                    }
                     ForEach(settings.readerCustomBackgrounds) { background in
                         savedBackgroundButton(background, resolution: resolution)
                             .frame(width: DSLayout.readerQuickPanelBackgroundTileWidth)
@@ -386,6 +385,27 @@ struct ReaderQuickThemePanelView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func builtInPresetBackgroundButton(
+        _ background: ReaderCustomBackground,
+        resolution: ReaderBackgroundResolution
+    ) -> some View {
+        let selected = resolution.customBackground?.id == background.id
+        return Button {
+            wear(background)
+        } label: {
+            ReaderQuickPanelBackgroundTile(
+                fill: Color(uiColor: AppearanceThemePreset.hex(background.colorHex)),
+                image: nil,
+                title: background.name,
+                titleColor: Color(uiColor: AppearanceThemePreset.hex(background.resolvedTextColorHex)),
+                selected: selected
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(background.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func savedBackgroundButton(
         _ background: ReaderCustomBackground,
         resolution: ReaderBackgroundResolution
@@ -434,7 +454,7 @@ struct ReaderQuickThemePanelView: View {
             backgroundEditor = .new
         } label: {
             ZStack {
-                RoundedRectangle(cornerRadius: DSRadius.xxl, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
                     .fill(DSColor.neutralControlFill)
                 VStack(spacing: DSSpacing.xs) {
                     Image(systemName: "plus")
@@ -447,7 +467,7 @@ struct ReaderQuickThemePanelView: View {
             }
             .frame(height: DSLayout.readerQuickPanelReadingBackgroundTileHeight)
             .overlay(
-                RoundedRectangle(cornerRadius: DSRadius.xxl, style: .continuous)
+                RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
                     .stroke(DSColor.separator, lineWidth: 1)
             )
             .shadow(color: DSColor.shadow, radius: 6, y: 1)
@@ -464,16 +484,27 @@ struct ReaderQuickThemePanelView: View {
     /// puts it, and until now this app had no entry for it at all: the controller
     /// and its panel were both complete, but nothing ever set `showAutoReadPanel`.
     private var quickActionRow: some View {
-        HStack(spacing: DSSpacing.md) {
+        HStack(spacing: DSSpacing.sm) {
+            if allowsUserSelectedReaderFont {
+                ReaderFontMenu(
+                    defaultName: localized(usesPublicationFontDefault ? "書籍預設字體" : "系統字體"),
+                    compact: true
+                )
+            }
+
             Button {
                 onStartAutoRead()
             } label: {
                 Label(localized("自動閱讀"), systemImage: "play.fill")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .buttonStyle(QuickPanelActionButtonStyle())
 
             Button(action: onCustomize) {
                 Label(localized("Customize"), systemImage: "gear")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .buttonStyle(QuickPanelActionButtonStyle())
         }
@@ -530,7 +561,7 @@ struct ReaderQuickPanelBackgroundTile: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: DSRadius.xxl, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
                 .fill(fill)
 
             if let image {
@@ -563,10 +594,10 @@ struct ReaderQuickPanelBackgroundTile: View {
             }
         }
         .frame(width: Self.width, height: Self.height)
-        .clipShape(RoundedRectangle(cornerRadius: DSRadius.xxl, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: DSRadius.xxl, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: DSRadius.xxl, style: .continuous)
+            RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
                 .stroke(
                     selected ? DSColor.textPrimary : DSColor.separator,
                     lineWidth: selected ? 3 : 1
@@ -586,14 +617,15 @@ private struct QuickPanelActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(DSFont.headline)
+            .font(DSFont.subheadline.weight(.semibold))
             .foregroundStyle(isProminent ? AnyShapeStyle(DSColor.textOnAccent) : AnyShapeStyle(DSColor.textPrimary))
+            .padding(.horizontal, DSSpacing.xs)
             .frame(maxWidth: .infinity, minHeight: DSLayout.readerQuickPanelControlHeight)
             .background(
                 isProminent
                     ? DSColor.accent.opacity(configuration.isPressed ? 0.8 : 1)
                     : (configuration.isPressed ? DSColor.neutralControlPressedFill : DSColor.neutralControlFill),
-                in: Capsule()
+                in: RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous)
             )
             .shadow(color: DSColor.shadow, radius: 6, y: 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
@@ -609,7 +641,7 @@ private struct QuickPanelSegmentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                Capsule()
+                RoundedRectangle(cornerRadius: DSRadius.md, style: .continuous)
                     .fill(DSColor.neutralControlPressedFill)
                     .padding(DSSpacing.xs)
                     .opacity(configuration.isPressed ? 1 : 0)
