@@ -1550,17 +1550,23 @@ class ModernParserBridge {
                 "baseUrl": engine.baseUrl, "baseURL": engine.baseUrl
             ])
         }
-        let titleBuild: (field: SimpleField?, reason: String) = simpleFieldsEnabled
-            ? SimpleField.makeWithReason(chapterNameRules, evalJS: hoistJS, evalRowJS: rowJS)
-            : (nil, "dbg")
-        let updateTimeBuild: (field: SimpleField?, reason: String) = simpleFieldsEnabled
-            ? SimpleField.makeWithReason(updateTimeRules, evalJS: hoistJS, evalRowJS: rowJS)
-            : (nil, "dbg")
+        let isJSONRows = elements.first is NSDictionary
+        let isDOMRows = elements.first is RuleHTMLElement
+        let titleBuild: (field: SimpleField?, reason: String) = simpleFieldsEnabled && isJSONRows
+            ? SimpleField.makeWithReason(chapterNameRules, assumeJSONKeys: true, evalJS: hoistJS, evalRowJS: rowJS)
+            : (simpleFieldsEnabled
+                ? SimpleField.makeWithReason(chapterNameRules, evalJS: hoistJS, evalRowJS: rowJS)
+                : (nil, "dbg"))
+        let updateTimeBuild: (field: SimpleField?, reason: String) = simpleFieldsEnabled && isJSONRows
+            ? SimpleField.makeWithReason(updateTimeRules, assumeJSONKeys: true, evalJS: hoistJS, evalRowJS: rowJS)
+            : (simpleFieldsEnabled
+                ? SimpleField.makeWithReason(updateTimeRules, evalJS: hoistJS, evalRowJS: rowJS)
+                : (nil, "dbg"))
         let isVipBuild: (field: SimpleField?, reason: String) = !simpleFieldsEnabled
             ? (nil, "dbg")
             : (isVipRules.isEmpty
                 ? (nil, "empty")
-                : SimpleField.makeWithReason(isVipRules, evalJS: hoistJS, evalRowJS: rowJS))
+                : SimpleField.makeWithReason(isVipRules, assumeJSONKeys: isJSONRows, evalJS: hoistJS, evalRowJS: rowJS))
         // A pure-template URL rule (not a .js step, so batchURLScript == nil) can be evaluated
         // per-row in Swift — no JS round trip, no batch driver. The result still passes through
         // resolveChapterURL for relative-link resolution and `,{options}` splitting.
@@ -1568,20 +1574,40 @@ class ModernParserBridge {
             ? (nil, "dbg")
             : (batchURLScript != nil
                 ? (nil, "batch")
-                : SimpleField.makeWithReason(chapterUrlRules, evalJS: hoistJS, evalRowJS: rowJS))
+                : SimpleField.makeWithReason(chapterUrlRules, assumeJSONKeys: isJSONRows, evalJS: hoistJS, evalRowJS: rowJS))
+        let titleDOMBuild: (field: SimpleDOMField?, reason: String) = simpleFieldsEnabled && isDOMRows
+            ? SimpleDOMField.makeWithReason(chapterNameRules)
+            : (nil, "skip")
+        let updateTimeDOMBuild: (field: SimpleDOMField?, reason: String) = simpleFieldsEnabled && isDOMRows
+            ? (updateTimeRules.isEmpty ? (nil, "empty") : SimpleDOMField.makeWithReason(updateTimeRules))
+            : (nil, "skip")
+        let isVipDOMBuild: (field: SimpleDOMField?, reason: String) = simpleFieldsEnabled && isDOMRows
+            ? (isVipRules.isEmpty ? (nil, "empty") : SimpleDOMField.makeWithReason(isVipRules))
+            : (nil, "skip")
+        let urlDOMBuild: (field: SimpleDOMField?, reason: String) = simpleFieldsEnabled && isDOMRows
+            ? SimpleDOMField.makeWithReason(chapterUrlRules)
+            : (nil, "skip")
         let titleField = titleBuild.field
         let updateTimeField = updateTimeBuild.field
         let isVipField = isVipBuild.field
         let urlField = urlBuild.field
-        // Diagnostic tags pinpoint which field missed SimpleField.make and why, plus which
-        // field(s) forced `perRowCtx=yes`, without re-reading the rule pipeline.
+        let titleDOMField = titleDOMBuild.field
+        let updateTimeDOMField = updateTimeDOMBuild.field
+        let isVipDOMField = isVipDOMBuild.field
+        let urlDOMField = urlDOMBuild.field
+        // Diagnostic tags pinpoint which field missed SimpleField/SimpleDOMField and why, plus
+        // which field(s) forced `perRowCtx=yes`, without re-reading the rule pipeline.
         if savedObserver != nil {
             tocShape += " dbgSample=\(debugSampleLimit)"
         }
-        tocShape += " urlField=\(urlBuild.reason)"
-            + " titleField=\(titleBuild.reason)"
-            + " vipField=\(isVipBuild.reason)"
-            + " timeField=\(updateTimeBuild.reason)"
+        let urlTag = urlDOMField != nil ? urlDOMBuild.reason : urlBuild.reason
+        let titleTag = titleDOMField != nil ? titleDOMBuild.reason : titleBuild.reason
+        let vipTag = isVipDOMField != nil ? isVipDOMBuild.reason : isVipBuild.reason
+        let timeTag = updateTimeDOMField != nil ? updateTimeDOMBuild.reason : updateTimeBuild.reason
+        tocShape += " urlField=\(urlTag)"
+            + " titleField=\(titleTag)"
+            + " vipField=\(vipTag)"
+            + " timeField=\(timeTag)"
         if needsPerRowContext {
             var reasons: [String] = []
             if !formatJs.isEmpty { reasons.append("fmt") }
@@ -1696,6 +1722,9 @@ class ModernParserBridge {
                     } else if !observeRow, let titleField, let row = element as? NSDictionary {
                         title = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: titleField.evaluate(row))
+                    } else if !observeRow, let titleDOMField, let node = element as? RuleHTMLElement {
+                        title = ReaderHTMLUtilities.displayText(
+                            fromHTMLFragment: titleDOMField.evaluate(node))
                     } else {
                         title = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
@@ -1714,6 +1743,10 @@ class ModernParserBridge {
                         // constants; no JS round trip needed.
                         let urlClock = SourcePerfTrace.threadCPU
                         url = engine.resolveChapterURL(urlField.evaluate(row))
+                        urlCPU += SourcePerfTrace.threadCPU - urlClock
+                    } else if !observeRow, let urlDOMField, let node = element as? RuleHTMLElement {
+                        let urlClock = SourcePerfTrace.threadCPU
+                        url = engine.resolveChapterURL(urlDOMField.evaluate(node))
                         urlCPU += SourcePerfTrace.threadCPU - urlClock
                     } else {
                         let urlClock = SourcePerfTrace.threadCPU
@@ -1742,6 +1775,8 @@ class ModernParserBridge {
                     let isVipStr: String
                     if !observeRow, let isVipField, let row = element as? NSDictionary {
                         isVipStr = isVipField.evaluate(row)
+                    } else if !observeRow, let isVipDOMField, let node = element as? RuleHTMLElement {
+                        isVipStr = isVipDOMField.evaluate(node)
                     } else {
                         isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
                     }
@@ -1756,6 +1791,9 @@ class ModernParserBridge {
                     } else if !observeRow, let updateTimeField, let row = element as? NSDictionary {
                         updateTime = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: updateTimeField.evaluate(row))
+                    } else if !observeRow, let updateTimeDOMField, let node = element as? RuleHTMLElement {
+                        updateTime = ReaderHTMLUtilities.displayText(
+                            fromHTMLFragment: updateTimeDOMField.evaluate(node))
                     } else {
                         updateTime = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: engine.getString(ruleList: updateTimeRules)
@@ -1985,14 +2023,16 @@ class ModernParserBridge {
 
         static func make(
             _ rules: [SourceRule],
+            assumeJSONKeys: Bool = false,
             evalJS: (String) -> String? = { _ in nil },
             evalRowJS: @escaping (String) -> String? = { _ in nil }
         ) -> SimpleField? {
-            makeWithReason(rules, evalJS: evalJS, evalRowJS: evalRowJS).field
+            makeWithReason(rules, assumeJSONKeys: assumeJSONKeys, evalJS: evalJS, evalRowJS: evalRowJS).field
         }
 
         static func makeWithReason(
             _ rules: [SourceRule],
+            assumeJSONKeys: Bool = false,
             evalJS: (String) -> String? = { _ in nil },
             evalRowJS: @escaping (String) -> String? = { _ in nil }
         ) -> (field: SimpleField?, reason: String) {
@@ -2006,12 +2046,25 @@ class ModernParserBridge {
             // expressions, where `templatePieces` splits it per expression below.
             if rule.paramSize == 0 {
                 if rule.rule.contains("##") { return (nil, "tail") }
-                if rule.mode != .json { return (nil, "mode=\(rule.mode)") }
-                guard let steps = simpleJSONPathSteps(rule.rule) else {
-                    return (nil, "notJSONPath")
+                if rule.mode == .json {
+                    guard let steps = simpleJSONPathSteps(rule.rule) else {
+                        return (nil, "notJSONPath")
+                    }
+                    guard isPlainJSONPath(steps) else { return (nil, "nonPlainPath") }
+                    return (SimpleField(pieces: [.path(steps)], isTemplate: false, evalRowJS: evalRowJS), "swift")
                 }
-                guard isPlainJSONPath(steps) else { return (nil, "nonPlainPath") }
-                return (SimpleField(pieces: [.path(steps)], isTemplate: false, evalRowJS: evalRowJS), "swift")
+                // Bare JSON key names (e.g. `title`, `url`, `name`, `id`) when the chapter list
+                // is already confirmed to be JSON rows (七猫 / 纵横 / 米读 style).
+                if assumeJSONKeys, rule.mode == .default {
+                    let trimmed = rule.rule.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty,
+                       trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }),
+                       trimmed.first?.isNumber == false {
+                        return (SimpleField(pieces: [.path([.key(trimmed)])], isTemplate: false, evalRowJS: evalRowJS), "swift")
+                    }
+                }
+                if rule.mode != .json { return (nil, "mode=\(rule.mode)") }
+                return (nil, "notJSONPath")
             }
             guard let parts = rule.templatePieces else { return (nil, "tpl=nil") }
             var pieces: [Piece] = []
@@ -2192,6 +2245,126 @@ class ModernParserBridge {
         }
     }
 
+
+    /// Direct fast-path field reader for `RuleHTMLElement` TOC rows (pure CSS / Legado DOM
+    /// selectors with optional `##pattern(##replacement(###))` tail). Runs straight on the
+    /// underlying `SwiftSoup.Element` without re-parsing HTML or entering the full rule pipeline.
+    struct SimpleDOMField {
+        private let steps: [FastDOMStep]
+        private let attr: String
+        private let tail: (pattern: String, replacement: String, replaceFirst: Bool)?
+
+        private static let allowedDirectAttrs: Set<String> = [
+            "text", "textNodes", "ownText", "href", "src", "title", "alt", "target", "value"
+        ]
+
+        private static func isAllowedAttr(_ name: String) -> Bool {
+            allowedDirectAttrs.contains(name) || name.hasPrefix("data-")
+        }
+
+        static func make(_ rules: [SourceRule]) -> SimpleDOMField? {
+            makeWithReason(rules).field
+        }
+
+        static func makeWithReason(_ rules: [SourceRule]) -> (field: SimpleDOMField?, reason: String) {
+            if rules.isEmpty { return (nil, "empty") }
+            guard rules.count == 1, let rule = rules.first else {
+                return (nil, "rules=\(rules.count)")
+            }
+            guard rule.putMap.isEmpty else { return (nil, "put") }
+            guard rule.paramSize == 0 else { return (nil, "tpl") }
+            guard rule.mode == .default else { return (nil, "mode=\(rule.mode)") }
+
+            let raw = rule.rule.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { return (nil, "empty") }
+            if raw.contains("||") || raw.contains("&&") || raw.contains("%%") {
+                return (nil, "combo")
+            }
+
+            // Optional trailing `##pattern(##replacement(###))` clean-up.
+            let segments = raw.components(separatedBy: "##")
+            let selectorPart = segments[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !selectorPart.isEmpty else { return (nil, "emptySel") }
+
+            var tail: (pattern: String, replacement: String, replaceFirst: Bool)? = nil
+            if segments.count > 1 {
+                let replacement = segments.count > 2 ? segments[2] : ""
+                // Skip `$N` back-reference replacements to keep exact general-path semantics.
+                if replacement.range(of: #"\$\d{1,2}"#, options: .regularExpression) != nil {
+                    return (nil, "tailGroup")
+                }
+                let replaceFirst = segments.count > 3 || raw.hasSuffix("###")
+                tail = (pattern: segments[1], replacement: replacement, replaceFirst: replaceFirst)
+            }
+
+            // Strip optional `@css:` prefix (case-insensitive).
+            var normalized = selectorPart
+            if normalized.lowercased().hasPrefix("@css:") {
+                normalized = String(normalized.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !normalized.isEmpty else { return (nil, "emptySel") }
+
+            // Handle leading `@attr` (e.g. `@text`, `@href`, `@title`).
+            if normalized.hasPrefix("@") {
+                let attrName = String(normalized.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard isAllowedAttr(attrName) else { return (nil, "domAttr") }
+                let reason = tail == nil ? "dom" : "dom+re"
+                return (SimpleDOMField(steps: [], attr: attrName, tail: tail), reason)
+            }
+
+            let parts = normalized.components(separatedBy: "@")
+            guard let lastRaw = parts.last else { return (nil, "domParse") }
+            let attrName = lastRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isAllowedAttr(attrName) else { return (nil, "domAttr") }
+
+            var steps: [FastDOMStep] = []
+            for rawStep in parts.dropLast() {
+                let token = rawStep.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !token.isEmpty else { return (nil, "domStep") }
+                if token.contains("!") { return (nil, "domFilter") }
+                if token.hasPrefix("tag.") {
+                    let sub = String(token.dropFirst(4)).components(separatedBy: ".")
+                    guard let name = sub.first, !name.isEmpty, sub.count <= 2 else { return (nil, "domTag") }
+                    if sub.count == 2 {
+                        guard let idx = Int(sub[1]), idx >= 0 else { return (nil, "domIdx") }
+                        steps.append(.tag(name, index: idx))
+                    } else {
+                        steps.append(.tag(name, index: nil))
+                    }
+                } else if token.hasPrefix("class.") {
+                    let sub = String(token.dropFirst(6)).components(separatedBy: ".")
+                    guard let name = sub.first, !name.isEmpty, sub.count <= 2 else { return (nil, "domClass") }
+                    if sub.count == 2 {
+                        guard let idx = Int(sub[1]), idx >= 0 else { return (nil, "domIdx") }
+                        steps.append(.className(name, index: idx))
+                    } else {
+                        steps.append(.className(name, index: nil))
+                    }
+                } else if token.hasPrefix("id.") {
+                    let name = String(token.dropFirst(3))
+                    guard !name.isEmpty, !name.contains(".") else { return (nil, "domId") }
+                    steps.append(.id(name))
+                } else {
+                    steps.append(.css(token))
+                }
+            }
+
+            let reason = tail == nil ? "dom" : "dom+re"
+            return (SimpleDOMField(steps: steps, attr: attrName, tail: tail), reason)
+        }
+
+        func evaluate(_ node: RuleHTMLElement) -> String {
+            let value = node.evaluateFastDOM(steps: steps, attr: attr)
+            guard let tail, !value.isEmpty else { return value }
+            return RegexReplacer.replaceRegex(
+                result: value,
+                pattern: tail.pattern,
+                replacement: tail.replacement,
+                replaceFirst: tail.replaceFirst
+            )
+        }
+    }
+
     /// A rule list a whole batch of rows can run in one JS entry: exactly one `.js` step, no
     /// `@put`, no `##` replacement, templates (when present) all simple JSONPath reads of the
     /// row, and a script that neither writes variables, reads rules, nor goes to the network
@@ -2236,7 +2409,10 @@ class ModernParserBridge {
     /// `$.id`, `$.chapter.id`, `$.list[0].id`, `$['a-b']` — a JSONPath a batch walks itself.
     /// Nil for anything else (wildcards, filters, slices, functions), which stays per-row.
     static func simpleJSONPathSteps(_ expression: String) -> [JSTemplatePathStep]? {
-        let text = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.lowercased().hasPrefix("@json:") {
+            text = String(text.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard text.hasPrefix("$") else { return nil }
         var steps: [JSTemplatePathStep] = []
         var index = text.index(after: text.startIndex)
