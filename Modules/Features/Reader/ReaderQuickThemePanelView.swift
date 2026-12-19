@@ -67,20 +67,26 @@ private struct ReaderPanelPalette {
 
     var panelTint: Color {
         isDark
-            ? Color(red: 0.13, green: 0.12, blue: 0.11).opacity(0.84)
-            : Color(red: 0.96, green: 0.94, blue: 0.91).opacity(0.84)
+            ? Color(red: 0.13, green: 0.12, blue: 0.11).opacity(0.86)
+            : Color(red: 0.96, green: 0.94, blue: 0.91).opacity(0.86)
     }
 
     var panelBorder: Color {
         isDark
             ? Color.white.opacity(0.14)
-            : Color.white.opacity(0.75)
+            : Color.white.opacity(0.78)
     }
 
     var recessedWell: Color {
         isDark
             ? Color.white.opacity(0.08)
             : Color(red: 0.87, green: 0.83, blue: 0.77).opacity(0.42)
+    }
+
+    var trackUIColor: UIColor {
+        isDark
+            ? UIColor.white.withAlphaComponent(0.15)
+            : UIColor(red: 0.83, green: 0.79, blue: 0.73, alpha: 0.72)
     }
 
     var controlFill: Color {
@@ -92,13 +98,7 @@ private struct ReaderPanelPalette {
     var actionFill: Color {
         isDark
             ? Color(red: 0.22, green: 0.20, blue: 0.18).opacity(0.88)
-            : Color(red: 0.92, green: 0.89, blue: 0.84).opacity(0.82)
-    }
-
-    var actionPressedFill: Color {
-        isDark
-            ? Color(red: 0.29, green: 0.26, blue: 0.23).opacity(0.95)
-            : Color(red: 0.87, green: 0.83, blue: 0.77).opacity(0.95)
+            : Color(red: 0.92, green: 0.89, blue: 0.84).opacity(0.84)
     }
 
     var controlBorder: Color {
@@ -112,6 +112,12 @@ private struct ReaderPanelPalette {
         isDark
             ? Color(red: 0.86, green: 0.57, blue: 0.39)
             : Color(red: 0.78, green: 0.48, blue: 0.29)
+    }
+
+    var accentUIColor: UIColor {
+        isDark
+            ? UIColor(red: 0.86, green: 0.57, blue: 0.39, alpha: 1)
+            : UIColor(red: 0.78, green: 0.48, blue: 0.29, alpha: 1)
     }
 
     var accentSoftFill: Color {
@@ -162,10 +168,12 @@ struct ReaderQuickThemePanelView: View {
 
     @State private var selectedTab: ReaderPanelTab = .theme
     @State private var backgroundEditor: ReaderBackgroundEditorRoute?
-    @State private var contentHeight: CGFloat = 460
-    @State private var bottomSafeAreaInset: CGFloat = 0
     @State private var isDraggingBrightness = false
     @Namespace private var tabNamespace
+
+    /// Fixed panel height so the sheet opens directly to its final position
+    /// without pausing mid-way for dynamic `GeometryReader` measurements.
+    private static let fixedPanelDetentHeight: CGFloat = 482
 
     private let minFontSize = GlobalSettings.readerFontSizeRange.lowerBound
     private let maxFontSize = GlobalSettings.readerFontSizeRange.upperBound
@@ -189,12 +197,12 @@ struct ReaderQuickThemePanelView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 headerArea
-                    .padding(.horizontal, 20)
-                    .padding(.top, 14)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 11)
+                    .padding(.bottom, 10)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 11) {
                         switch selectedTab {
                         case .theme:
                             themeTabContent
@@ -206,35 +214,22 @@ struct ReaderQuickThemePanelView: View {
                             pagingTabContent
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                     .padding(.top, 2)
-                    .padding(.bottom, 14)
-                    .animation(.easeOut(duration: 0.18), value: selectedTab)
+                    .padding(.bottom, 10)
+                    .animation(.easeOut(duration: 0.16), value: selectedTab)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 330)
+                .frame(maxHeight: .infinity, alignment: .top)
 
                 bottomActionRow
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                     .padding(.top, 8)
-                    .padding(.bottom, max(bottomSafeAreaInset, 14) + 4)
-            }
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: ReaderQuickPanelContentHeightKey.self,
-                        value: proxy.size.height
-                    )
-                }
-            )
-            .onPreferenceChange(ReaderQuickPanelContentHeightKey.self) { height in
-                guard height > 0 else { return }
-                contentHeight = height
+                    .padding(.bottom, 10)
             }
             .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
-            .frame(maxWidth: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(panelSurface)
-            .ignoresSafeArea(.container, edges: .bottom)
             .toolbar(.hidden, for: .navigationBar)
             .tint(palette.accent)
             .navigationDestination(item: $backgroundEditor) { route in
@@ -251,20 +246,9 @@ struct ReaderQuickThemePanelView: View {
                 )
             }
         }
-        .background {
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: ReaderQuickPanelSafeAreaBottomKey.self,
-                    value: proxy.safeAreaInsets.bottom
-                )
-            }
-        }
-        .onPreferenceChange(ReaderQuickPanelSafeAreaBottomKey.self) {
-            bottomSafeAreaInset = $0
-        }
         .presentationDetents(
             backgroundEditor == nil
-                ? [.height(max(360, min(contentHeight - bottomSafeAreaInset, 540)))]
+                ? [.height(Self.fixedPanelDetentHeight)]
                 : [.large]
         )
         .presentationDragIndicator(.hidden)
@@ -290,14 +274,14 @@ struct ReaderQuickThemePanelView: View {
     // MARK: - Header & Segmented Tab Bar
 
     private var headerArea: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Capsule()
                 .fill(palette.textSecondary.opacity(0.38))
-                .frame(width: 40, height: 4.5)
+                .frame(width: 38, height: 4)
                 .accessibilityHidden(true)
 
             Text("阅读设置")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(palette.textPrimary)
 
             segmentedTabBar
@@ -309,15 +293,15 @@ struct ReaderQuickThemePanelView: View {
             ForEach(Array(ReaderPanelTab.allCases.enumerated()), id: \.element.id) { index, tab in
                 let isSelected = selectedTab == tab
                 Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                         selectedTab = tab
                     }
                 } label: {
                     Text(tab.title)
-                        .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 34)
+                        .frame(height: 32)
                         .background {
                             if isSelected {
                                 Capsule()
@@ -337,12 +321,12 @@ struct ReaderQuickThemePanelView: View {
                 if index < ReaderPanelTab.allCases.count - 1 {
                     Rectangle()
                         .fill(palette.divider)
-                        .frame(width: 0.75, height: 14)
+                        .frame(width: 0.75, height: 13)
                         .opacity(isSelected || selectedTab == ReaderPanelTab.allCases[index + 1] ? 0 : 1)
                 }
             }
         }
-        .padding(4)
+        .padding(3.5)
         .background(palette.recessedWell, in: Capsule())
         .overlay(
             Capsule()
@@ -353,7 +337,7 @@ struct ReaderQuickThemePanelView: View {
     // MARK: - Tab 1: 主题
 
     private var themeTabContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             readingBackgroundSection
             fontSizeSection
             brightnessSection
@@ -362,11 +346,11 @@ struct ReaderQuickThemePanelView: View {
 
     private var readingBackgroundSection: some View {
         let resolution = currentResolution
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 7) {
             sectionTitle("阅读背景")
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: 11) {
                     ForEach(ReaderTheme.allCases, id: \.self) { background in
                         builtInThemeCard(background, resolution: resolution)
                     }
@@ -378,8 +362,8 @@ struct ReaderQuickThemePanelView: View {
                     }
                     addBackgroundCard
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 10)
             }
             .background(palette.recessedWell, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
@@ -482,11 +466,11 @@ struct ReaderQuickThemePanelView: View {
         lineColor: Color,
         selected: Bool
     ) -> some View {
-        let cardWidth: CGFloat = 62
-        let cardHeight: CGFloat = 78
+        let cardWidth: CGFloat = 60
+        let cardHeight: CGFloat = 76
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
-        return VStack(spacing: 6) {
+        return VStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
                 shape.fill(fill)
 
@@ -498,20 +482,19 @@ struct ReaderQuickThemePanelView: View {
                         .clipped()
                 }
 
-                // Minimal text lines evoking a real paper page.
-                VStack(alignment: .leading, spacing: 5.5) {
-                    Capsule().fill(lineColor.opacity(image == nil ? 0.30 : 0.45)).frame(width: 38, height: 3.5)
-                    Capsule().fill(lineColor.opacity(image == nil ? 0.24 : 0.38)).frame(width: 32, height: 3.5)
-                    Capsule().fill(lineColor.opacity(image == nil ? 0.20 : 0.32)).frame(width: 36, height: 3.5)
-                    Capsule().fill(lineColor.opacity(image == nil ? 0.16 : 0.26)).frame(width: 24, height: 3.5)
+                VStack(alignment: .leading, spacing: 5) {
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.28 : 0.45)).frame(width: 36, height: 3.2)
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.22 : 0.38)).frame(width: 30, height: 3.2)
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.18 : 0.32)).frame(width: 34, height: 3.2)
+                    Capsule().fill(lineColor.opacity(image == nil ? 0.14 : 0.26)).frame(width: 22, height: 3.2)
                 }
-                .padding(.leading, 11)
-                .padding(.top, 18)
+                .padding(.leading, 10)
+                .padding(.top, 17)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(palette.accent)
                         .background(Circle().fill(Color.white).padding(1))
                         .padding(5)
@@ -528,7 +511,7 @@ struct ReaderQuickThemePanelView: View {
             .shadow(color: selected ? palette.accent.opacity(0.22) : palette.shadow, radius: selected ? 5 : 3, y: 1.5)
 
             Text(title)
-                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                 .lineLimit(1)
                 .frame(width: cardWidth)
@@ -540,14 +523,14 @@ struct ReaderQuickThemePanelView: View {
         return Button {
             backgroundEditor = .new
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 ZStack {
                     shape.fill(palette.controlFill)
                     Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(palette.textSecondary)
                 }
-                .frame(width: 62, height: 78)
+                .frame(width: 60, height: 76)
                 .overlay(
                     shape.strokeBorder(
                         palette.controlBorder,
@@ -556,7 +539,7 @@ struct ReaderQuickThemePanelView: View {
                 )
 
                 Text("自定义")
-                    .font(.system(size: 12))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(palette.textSecondary)
                     .lineLimit(1)
             }
@@ -566,7 +549,7 @@ struct ReaderQuickThemePanelView: View {
     }
 
     private var fontSizeSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             sectionTitle("字号")
 
             HStack(spacing: 0) {
@@ -575,14 +558,14 @@ struct ReaderQuickThemePanelView: View {
                 Spacer(minLength: 8)
 
                 Text("\(Int(fontSize))pt")
-                    .font(.system(size: 17, weight: .medium).monospacedDigit())
+                    .font(.system(size: 16.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(palette.textPrimary)
 
                 Spacer(minLength: 8)
 
                 fontSizeButton(delta: 1, size: 20, isPrimary: true)
             }
-            .padding(5)
+            .padding(4.5)
             .background(palette.recessedWell, in: Capsule())
             .overlay(
                 Capsule()
@@ -604,7 +587,7 @@ struct ReaderQuickThemePanelView: View {
             Text("A")
                 .font(.system(size: size, weight: isPrimary ? .semibold : .regular, design: .serif))
                 .foregroundStyle(isPrimary ? palette.accent : palette.textPrimary)
-                .frame(width: 82, height: 36)
+                .frame(width: 82, height: 35)
                 .background(palette.controlFill, in: Capsule())
                 .overlay(
                     Capsule()
@@ -618,27 +601,27 @@ struct ReaderQuickThemePanelView: View {
     }
 
     private var brightnessSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 sectionTitle("亮度")
                 Spacer()
                 if isDraggingBrightness {
                     Text("\(Int((settings.readerBrightness * 100).rounded()))%")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1.5)
                         .background(palette.accentSoftFill, in: Capsule())
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Image(systemName: "sun.min")
-                    .font(.system(size: 15))
+                    .font(.system(size: 14.5))
                     .foregroundStyle(palette.textSecondary)
 
-                WarmThinSlider(
+                WarmUISlider(
                     value: Binding(
                         get: { settings.readerBrightness },
                         set: { value in
@@ -647,31 +630,30 @@ struct ReaderQuickThemePanelView: View {
                         }
                     ),
                     range: 0.05...1.0,
-                    trackFill: palette.recessedWell,
-                    activeColor: palette.accent,
-                    thumbColor: .white,
+                    activeColor: palette.accentUIColor,
+                    trackColor: palette.trackUIColor,
                     onEditingChanged: { editing in
-                        withAnimation(.easeOut(duration: 0.16)) {
+                        withAnimation(.easeOut(duration: 0.14)) {
                             isDraggingBrightness = editing
                         }
                     }
                 )
+                .frame(height: 28)
 
                 Image(systemName: "sun.max")
-                    .font(.system(size: 18))
+                    .font(.system(size: 17.5))
                     .foregroundStyle(palette.textPrimary)
             }
-            .padding(.horizontal, 4)
-            .frame(height: 30)
+            .padding(.horizontal, 2)
         }
     }
 
     // MARK: - Tab 2: 文字
 
     private var textTabContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Reading style horizontal strip (terracotta styling)
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 11) {
+            // Reading style horizontal strip (no "(已修改)" suffix)
+            VStack(alignment: .leading, spacing: 6) {
                 sectionTitle("阅读样式")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -685,7 +667,7 @@ struct ReaderQuickThemePanelView: View {
 
                         ForEach(ReadingStyleActions.mine) { style in
                             styleChip(
-                                title: styleTitle(style),
+                                title: style.name,
                                 selected: settings.readerReadingStyleID == style.id,
                                 locked: !subscriptionStore.hasAccess(.readingStyles)
                             ) {
@@ -700,7 +682,7 @@ struct ReaderQuickThemePanelView: View {
                         ForEach(ReadingStyleActions.builtInGroups, id: \.language) { group in
                             ForEach(group.styles) { style in
                                 styleChip(
-                                    title: styleTitle(style),
+                                    title: style.name,
                                     selected: settings.readerReadingStyleID == style.id,
                                     locked: !subscriptionStore.hasAccess(.readingStyles)
                                 ) {
@@ -713,12 +695,12 @@ struct ReaderQuickThemePanelView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 1)
                 }
             }
 
             if allowsUserSelectedReaderFont {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     sectionTitle("字体")
                     Menu {
                         fontMenuItem(
@@ -739,37 +721,57 @@ struct ReaderQuickThemePanelView: View {
                     } label: {
                         HStack {
                             Text(currentFontName)
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.system(size: 14.5, weight: .medium))
                                 .foregroundStyle(palette.textPrimary)
                                 .lineLimit(1)
                             Spacer()
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(palette.textSecondary)
                         }
-                        .padding(.horizontal, 16)
-                        .frame(height: 44)
+                        .padding(.horizontal, 14)
+                        .frame(height: 40)
                         .background(palette.controlFill, in: Capsule())
                         .overlay(
                             Capsule()
-                                .stroke(palette.controlBorder, lineWidth: 0.75)
+                                .stroke(palette.controlBorder, lineWidth: 0.7)
                         )
                     }
                 }
             }
 
-            // Bold toggle card
-            panelCard {
-                Toggle(isOn: $readerConfig.readerFontBold) {
-                    Text("粗体文字")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(palette.textPrimary)
+            panelCard(verticalPadding: 9) {
+                VStack(spacing: 9) {
+                    Toggle(isOn: $readerConfig.readerFontBold) {
+                        Text("粗体文字")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                    }
+                    .tint(palette.accent)
+
+                    rowDivider
+
+                    HStack {
+                        Text("文字颜色")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                        Spacer()
+                        if hasReaderTextColorOverride {
+                            Button("恢复默认") {
+                                setReaderTextColor(nil)
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.accent)
+                            .padding(.trailing, 4)
+                        }
+                        ColorPicker("", selection: readerTextColorBinding, supportsOpacity: false)
+                            .labelsHidden()
+                            .scaleEffect(0.92)
+                    }
                 }
-                .tint(palette.accent)
             }
 
-            // Traditional / Simplified conversion
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 sectionTitle("繁简转换")
                 HStack(spacing: 6) {
                     ForEach(TextConversion.allCases, id: \.self) { mode in
@@ -781,7 +783,7 @@ struct ReaderQuickThemePanelView: View {
                                 .font(.system(size: 13, weight: selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 34)
+                                .frame(height: 32)
                                 .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
                                 .overlay(
                                     Capsule()
@@ -795,13 +797,6 @@ struct ReaderQuickThemePanelView: View {
         }
     }
 
-    private func styleTitle(_ style: ReadingStyleChoice) -> String {
-        if settings.readerReadingStyleID == style.id, settings.isReadingStyleModified {
-            return String(format: localized("ReadingStyle.ModifiedFormat"), style.name)
-        }
-        return style.name
-    }
-
     private func styleChip(
         title: String,
         selected: Bool,
@@ -811,7 +806,7 @@ struct ReaderQuickThemePanelView: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
                 if locked {
                     Image(systemName: "lock.fill")
@@ -819,8 +814,8 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
             .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-            .padding(.horizontal, 14)
-            .frame(height: 34)
+            .padding(.horizontal, 13)
+            .frame(height: 32)
             .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
             .overlay(
                 Capsule()
@@ -838,6 +833,39 @@ struct ReaderQuickThemePanelView: View {
         )
     }
 
+    private var wornSavedBackground: ReaderCustomBackground? {
+        readerTheme.activeReaderBackgroundID.flatMap(settings.readerCustomBackground(id:))
+    }
+
+    private var hasReaderTextColorOverride: Bool {
+        if let background = wornSavedBackground { return background.textColorHex != nil }
+        return settings.readerTextColorOverride(for: readerTheme) != nil
+    }
+
+    private func setReaderTextColor(_ rgbHex: UInt32?) {
+        if let background = wornSavedBackground {
+            settings.setReaderCustomBackgroundTextColor(rgbHex, id: background.id)
+        } else {
+            settings.setReaderTextColorOverride(rgbHex, for: readerTheme)
+        }
+    }
+
+    private var readerTextColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(uiColor: readerTheme.uiTextColor) },
+            set: { newColor in
+                let uiColor = UIColor(newColor)
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+                    let hex = (UInt32((r * 255).rounded()) << 16)
+                        | (UInt32((g * 255).rounded()) << 8)
+                        | UInt32((b * 255).rounded())
+                    setReaderTextColor(hex)
+                }
+            }
+        )
+    }
+
     private func fontMenuItem(_ name: String, postScriptName: String?) -> some View {
         Button {
             settings.selectedReaderFontPostScript = postScriptName
@@ -850,13 +878,13 @@ struct ReaderQuickThemePanelView: View {
         }
     }
 
-    // MARK: - Tab 3: 版式 (Live preview directly on the reading page above)
+    // MARK: - Tab 3: 版式 (Compact single-line sliders, native UISlider gesture safety)
 
     private var layoutTabContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            panelCard {
-                VStack(spacing: 12) {
-                    layoutSliderRow(
+        VStack(alignment: .leading, spacing: 9) {
+            panelCard(verticalPadding: 8) {
+                VStack(spacing: 4) {
+                    inlineSliderRow(
                         title: "行间距",
                         valueText: String(format: "%.2f", readerConfig.lineHeightMultiple),
                         value: Binding(
@@ -867,9 +895,9 @@ struct ReaderQuickThemePanelView: View {
                         step: 0.05
                     )
                     rowDivider
-                    layoutSliderRow(
+                    inlineSliderRow(
                         title: "字间距",
-                        valueText: String(format: "%.1f pt", readerConfig.letterSpacing),
+                        valueText: String(format: "%.1f", readerConfig.letterSpacing),
                         value: Binding(
                             get: { Double(readerConfig.letterSpacing) },
                             set: { readerConfig.letterSpacing = CGFloat($0) }
@@ -878,7 +906,7 @@ struct ReaderQuickThemePanelView: View {
                         step: 0.5
                     )
                     rowDivider
-                    layoutSliderRow(
+                    inlineSliderRow(
                         title: "段间距",
                         valueText: String(format: "%.2f", readerConfig.paragraphSpacingMultiplier),
                         value: Binding(
@@ -889,9 +917,9 @@ struct ReaderQuickThemePanelView: View {
                         step: 0.05
                     )
                     rowDivider
-                    layoutSliderRow(
+                    inlineSliderRow(
                         title: "首行缩进",
-                        valueText: String(format: "%.1f 字", settings.readerFirstLineIndent),
+                        valueText: String(format: "%.1f字", settings.readerFirstLineIndent),
                         value: Binding(
                             get: { Double(settings.readerFirstLineIndent) },
                             set: { settings.readerFirstLineIndent = CGFloat($0) }
@@ -902,11 +930,11 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
 
-            panelCard {
-                VStack(spacing: 12) {
-                    layoutSliderRow(
+            panelCard(verticalPadding: 8) {
+                VStack(spacing: 4) {
+                    inlineSliderRow(
                         title: "左右边距",
-                        valueText: "\(Int(readerConfig.pageMarginH)) pt",
+                        valueText: "\(Int(readerConfig.pageMarginH))pt",
                         value: Binding(
                             get: { Double(readerConfig.pageMarginH) },
                             set: { readerConfig.pageMarginH = CGFloat($0) }
@@ -915,9 +943,9 @@ struct ReaderQuickThemePanelView: View {
                         step: 1
                     )
                     rowDivider
-                    layoutSliderRow(
+                    inlineSliderRow(
                         title: "上边距",
-                        valueText: "\(Int(readerConfig.pageMarginTop)) pt",
+                        valueText: "\(Int(readerConfig.pageMarginTop))pt",
                         value: Binding(
                             get: { Double(readerConfig.pageMarginTop) },
                             set: { readerConfig.pageMarginTop = CGFloat($0) }
@@ -926,9 +954,9 @@ struct ReaderQuickThemePanelView: View {
                         step: 1
                     )
                     rowDivider
-                    layoutSliderRow(
+                    inlineSliderRow(
                         title: "下边距",
-                        valueText: "\(Int(readerConfig.pageMarginBottom)) pt",
+                        valueText: "\(Int(readerConfig.pageMarginBottom))pt",
                         value: Binding(
                             get: { Double(readerConfig.pageMarginBottom) },
                             set: { readerConfig.pageMarginBottom = CGFloat($0) }
@@ -939,50 +967,52 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("对齐方式")
-                HStack(spacing: 6) {
-                    ForEach(ReaderBodyTextAlignment.allCases, id: \.self) { alignment in
-                        let selected = settings.readerTextAlignment == alignment
-                        Button {
-                            settings.readerTextAlignment = alignment
-                        } label: {
-                            Text(localized(alignment.titleKey))
-                                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 34)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
-                                )
-                        }
-                        .buttonStyle(.plain)
+            HStack(spacing: 8) {
+                ForEach(ReaderBodyTextAlignment.allCases, id: \.self) { alignment in
+                    let selected = settings.readerTextAlignment == alignment
+                    Button {
+                        settings.readerTextAlignment = alignment
+                    } label: {
+                        Text(localized(alignment.titleKey))
+                            .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
+                            )
                     }
+                    .buttonStyle(.plain)
                 }
+            }
+
+            panelCard(verticalPadding: 8) {
+                Toggle(isOn: $settings.readerBottomJustify) {
+                    Text("底部齐平")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
+                }
+                .tint(palette.accent)
             }
         }
     }
 
-    private func layoutSliderRow(
+    private func inlineSliderRow(
         title: String,
         valueText: String,
         value: Binding<Double>,
         range: ClosedRange<Double>,
         step: Double
     ) -> some View {
-        VStack(spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(palette.textPrimary)
-                Spacer()
-                Text(valueText)
-                    .font(.system(size: 12.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(palette.accent)
-            }
-            WarmThinSlider(
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(palette.textPrimary)
+                .frame(width: 56, alignment: .leading)
+
+            WarmUISlider(
                 value: Binding(
                     get: { value.wrappedValue },
                     set: { newValue in
@@ -991,37 +1021,41 @@ struct ReaderQuickThemePanelView: View {
                     }
                 ),
                 range: range,
-                trackFill: palette.recessedWell,
-                activeColor: palette.accent,
-                thumbColor: .white
+                activeColor: palette.accentUIColor,
+                trackColor: palette.trackUIColor
             )
-            .frame(height: 22)
+            .frame(height: 26)
+
+            Text(valueText)
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(palette.accent)
+                .frame(width: 44, alignment: .trailing)
         }
     }
 
     // MARK: - Tab 4: 翻页
 
     private var pagingTabContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 sectionTitle("翻页方式")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
                     ForEach(ReaderQuickPageTurnOption.allCases) { option in
                         let selected = pageTurnOption == option
-                        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
                         Button {
                             onSelectPageTurnOption(option)
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 4) {
                                 Image(systemName: option.iconName)
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 12))
                                 Text(localized(pageTurnTitleKey(for: option)))
-                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
                                     .lineLimit(1)
                             }
                             .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 40)
+                            .frame(height: 36)
                             .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
                             .overlay(
                                 shape.stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.55), lineWidth: selected ? 1.2 : 0.7)
@@ -1032,45 +1066,85 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
 
-            panelCard {
-                VStack(spacing: 10) {
-                    Toggle(isOn: $settings.readerTapBothSidesNextPage) {
-                        Text("全局翻页")
-                            .font(.system(size: 14))
-                            .foregroundStyle(palette.textPrimary)
+            HStack(spacing: 8) {
+                // 页面显示: 单页 / 双页
+                HStack(spacing: 4) {
+                    ForEach(ReaderSpreadMode.settingsCases, id: \.self) { mode in
+                        let selected = settings.readerSpreadMode.normalizedForUserSelection == mode
+                        Button {
+                            settings.readerSpreadMode = mode
+                        } label: {
+                            Text(mode == .doublePage ? "双页" : "单页")
+                                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                                .overlay(
+                                    Capsule().stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .tint(palette.accent)
+                }
+
+                // 排版范围: 跟随主题 / 跟随全局
+                HStack(spacing: 4) {
+                    ForEach(ReadingSettingsScope.allCases, id: \.self) { scope in
+                        let selected = settings.readingSettingsScope == scope
+                        Button {
+                            settings.readingSettingsScope = scope
+                        } label: {
+                            Text(localized(scope.titleKey))
+                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: Capsule())
+                                .overlay(
+                                    Capsule().stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            panelCard(verticalPadding: 8) {
+                VStack(spacing: 7) {
+                    compactToggle("全局翻页", isOn: $settings.readerTapBothSidesNextPage)
                     rowDivider
-                    Toggle(isOn: $settings.readerSwipeUpToExit) {
-                        Text("上滑退出阅读")
-                            .font(.system(size: 14))
-                            .foregroundStyle(palette.textPrimary)
-                    }
-                    .tint(palette.accent)
+                    compactToggle("上滑退出阅读", isOn: $settings.readerSwipeUpToExit)
                     rowDivider
-                    Toggle(isOn: $settings.readerPullDownToBookmark) {
-                        Text("下拉加入书签")
-                            .font(.system(size: 14))
-                            .foregroundStyle(palette.textPrimary)
-                    }
-                    .tint(palette.accent)
+                    compactToggle("下拉加入书签", isOn: $settings.readerPullDownToBookmark)
+                    rowDivider
+                    compactToggle("保持屏幕常亮", isOn: $settings.readerKeepsScreenAwake)
+                    rowDivider
+                    compactToggle("自动接续阅读", isOn: $settings.readerAutoResume)
 
                     if settings.appearanceBindReaderTheme {
                         rowDivider
-                        Toggle(
+                        compactToggle(
                             "跟随装置深浅色",
                             isOn: Binding(
                                 get: { settings.readerFollowSystemTheme },
                                 set: { applyFollowSystemAppearance($0) }
                             )
                         )
-                        .font(.system(size: 14))
-                        .foregroundStyle(palette.textPrimary)
-                        .tint(palette.accent)
                     }
                 }
             }
         }
+    }
+
+    private func compactToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title)
+                .font(.system(size: 13.5))
+                .foregroundStyle(palette.textPrimary)
+        }
+        .tint(palette.accent)
     }
 
     // MARK: - Bottom Action Row (mirroring the top font size bar)
@@ -1082,11 +1156,11 @@ struct ReaderQuickThemePanelView: View {
                     Image(systemName: "play.fill")
                         .font(.system(size: 12))
                     Text("自动阅读")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 14.5, weight: .medium))
                 }
                 .foregroundStyle(palette.textPrimary)
                 .frame(maxWidth: .infinity)
-                .frame(height: 44)
+                .frame(height: 42)
                 .background(palette.actionFill, in: Capsule())
                 .overlay(
                     Capsule()
@@ -1099,13 +1173,13 @@ struct ReaderQuickThemePanelView: View {
             Button(action: onCustomize) {
                 HStack(spacing: 6) {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 14))
+                        .font(.system(size: 13.5))
                     Text("更多设置")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 14.5, weight: .medium))
                 }
                 .foregroundStyle(palette.textPrimary)
                 .frame(maxWidth: .infinity)
-                .frame(height: 44)
+                .frame(height: 42)
                 .background(palette.actionFill, in: Capsule())
                 .overlay(
                     Capsule()
@@ -1121,16 +1195,19 @@ struct ReaderQuickThemePanelView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(palette.textSecondary)
             .padding(.leading, 2)
     }
 
-    private func panelCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+    private func panelCard<Content: View>(
+        verticalPadding: CGFloat = 10,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
         return content()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 13)
+            .padding(.vertical, verticalPadding)
             .background(palette.controlFill.opacity(0.78), in: shape)
             .overlay(
                 shape.stroke(palette.controlBorder.opacity(0.55), lineWidth: 0.65)
@@ -1166,65 +1243,76 @@ struct ReaderQuickThemePanelView: View {
     }
 }
 
-// MARK: - Custom Warm Thin Slider
+// MARK: - Native UISlider Wrapper (Zero ScrollView Gesture Conflict)
 
-private struct WarmThinSlider: View {
+private struct WarmUISlider: UIViewRepresentable {
     @Binding var value: Double
     let range: ClosedRange<Double>
-    let trackFill: Color
-    let activeColor: Color
-    let thumbColor: Color
+    let activeColor: UIColor
+    let trackColor: UIColor
     var onEditingChanged: (Bool) -> Void = { _ in }
 
-    @State private var isDragging = false
-
-    private var fraction: CGFloat {
-        let span = range.upperBound - range.lowerBound
-        guard span > 0 else { return 0 }
-        return CGFloat(min(max((value - range.lowerBound) / span, 0), 1))
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
     }
 
-    var body: some View {
-        GeometryReader { proxy in
-            let width = max(proxy.size.width, 1)
-            let thumbSize: CGFloat = 22
-            let trackWidth = max(width - thumbSize, 1)
-            let thumbX = fraction * trackWidth
+    func makeUIView(context: Context) -> UISlider {
+        let slider = UISlider()
+        slider.minimumValue = Float(range.lowerBound)
+        slider.maximumValue = Float(range.upperBound)
+        slider.value = Float(value)
+        slider.minimumTrackTintColor = activeColor
+        slider.maximumTrackTintColor = trackColor
+        slider.setThumbImage(Self.makeThumbImage(diameter: 20), for: .normal)
+        slider.setThumbImage(Self.makeThumbImage(diameter: 22), for: .highlighted)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.valueChanged(_:)), for: .valueChanged)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.touchDown), for: .touchDown)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.touchUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        return slider
+    }
 
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(trackFill)
-                    .frame(height: 4.5)
+    func updateUIView(_ slider: UISlider, context: Context) {
+        context.coordinator.parent = self
+        slider.minimumValue = Float(range.lowerBound)
+        slider.maximumValue = Float(range.upperBound)
+        slider.minimumTrackTintColor = activeColor
+        slider.maximumTrackTintColor = trackColor
+        if !slider.isTracking && abs(Double(slider.value) - value) > 0.0005 {
+            slider.value = Float(value)
+        }
+    }
 
-                Capsule()
-                    .fill(activeColor)
-                    .frame(width: max(thumbX + thumbSize * 0.5, 4.5), height: 4.5)
-
-                Circle()
-                    .fill(thumbColor)
-                    .frame(width: thumbSize, height: thumbSize)
-                    .shadow(color: Color.black.opacity(0.16), radius: 3.5, y: 1.5)
-                    .scaleEffect(isDragging ? 1.12 : 1.0)
-                    .offset(x: thumbX)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        if !isDragging {
-                            isDragging = true
-                            onEditingChanged(true)
-                        }
-                        let normalized = min(max((gesture.location.x - thumbSize * 0.5) / trackWidth, 0), 1)
-                        value = range.lowerBound + Double(normalized) * (range.upperBound - range.lowerBound)
-                    }
-                    .onEnded { _ in
-                        isDragging = false
-                        onEditingChanged(false)
-                    }
+    private static func makeThumbImage(diameter: CGFloat) -> UIImage {
+        let shadowPadding: CGFloat = 5
+        let size = CGSize(width: diameter + shadowPadding * 2, height: diameter + shadowPadding * 2)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.setShadow(
+                offset: CGSize(width: 0, height: 1.5),
+                blur: 3.5,
+                color: UIColor.black.withAlphaComponent(0.18).cgColor
             )
-            .animation(.spring(response: 0.18, dampingFraction: 0.8), value: isDragging)
+            cg.setFillColor(UIColor.white.cgColor)
+            let rect = CGRect(x: shadowPadding, y: shadowPadding, width: diameter, height: diameter)
+            cg.fillEllipse(in: rect)
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: WarmUISlider
+        init(_ parent: WarmUISlider) { self.parent = parent }
+
+        @objc func valueChanged(_ sender: UISlider) {
+            parent.value = Double(sender.value)
+        }
+
+        @objc func touchDown() {
+            parent.onEditingChanged(true)
+        }
+
+        @objc func touchUp() {
+            parent.onEditingChanged(false)
         }
     }
 }
@@ -1297,7 +1385,6 @@ struct ReaderQuickPanelBackgroundTile: View {
         .shadow(color: DSColor.shadow, radius: 6, y: 1)
     }
 }
-
 
 #Preview() {
     ReaderQuickThemePanelView(
