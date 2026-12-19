@@ -46,6 +46,8 @@ struct ReaderModernBottomControlBar: View {
     /// 複製正文網址 and 調試正文 for an online chapter (`ReaderSourceDebugActions`), a group of
     /// their own below `moreActions`.
     var sourceActions: [ReaderSecondaryAction] = []
+    /// Optional floating quick action for 自動閱讀 placed above the bottom bar.
+    var onStartAutoRead: (() -> Void)? = nil
 
     @Bindable private var settings = GlobalSettings.shared
 
@@ -117,9 +119,71 @@ struct ReaderModernBottomControlBar: View {
             if chapterSliderDraft != nil {
                 scrubPreview
                     .offset(y: -DSSpacing.sm)
+            } else {
+                floatingQuickModeRow
+                    .offset(y: -54)
             }
         }
         .animation(DSAnimation.fast, value: chapterSliderDraft == nil)
+    }
+
+    // MARK: - Floating Quick Mode Row (听书 / 自动阅读 / 夜间)
+
+    private var floatingQuickModeRow: some View {
+        HStack(spacing: 14) {
+            floatingModeButton(
+                systemImage: "headphones",
+                label: localized("聽書"),
+                isActive: false,
+                action: onListen
+            )
+            if let onStartAutoRead {
+                floatingModeButton(
+                    systemImage: "play.circle",
+                    label: localized("自動閱讀"),
+                    isActive: false,
+                    action: onStartAutoRead
+                )
+            }
+            floatingModeButton(
+                systemImage: isDarkMode ? "sun.max" : "moon.stars",
+                label: localized(isDarkMode ? "白天" : "深色"),
+                isActive: isDarkMode,
+                action: onToggleDarkMode
+            )
+        }
+    }
+
+    private func floatingModeButton(
+        systemImage: String,
+        label: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(isActive ? Color(red: 0.78, green: 0.48, blue: 0.29) : palette.bottomIcon)
+                .frame(width: 44, height: 42)
+                .background(palette.bottomFill.opacity(0.94), in: shape)
+                .overlay(
+                    shape.stroke(
+                        isActive
+                            ? Color(red: 0.78, green: 0.48, blue: 0.29).opacity(0.55)
+                            : palette.bottomIcon.opacity(0.14),
+                        lineWidth: 0.8
+                    )
+                )
+                .shadow(
+                    color: Color.black.opacity(readerTheme == .night ? 0.30 : 0.08),
+                    radius: 6,
+                    y: 2
+                )
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     // MARK: - Scrubber
