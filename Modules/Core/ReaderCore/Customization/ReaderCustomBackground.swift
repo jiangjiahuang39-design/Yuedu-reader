@@ -89,6 +89,57 @@ enum ReaderCustomBackgroundLibrary {
         while taken.contains("\(base) \(index)") { index += 1 }
         return "\(base) \(index)"
     }
+
+    /// Built-in preset reading backgrounds shown alongside the four `ReaderTheme` tiles.
+    /// Fixed UUIDs keep selections stable across launches without polluting iCloud sync.
+    static let builtInPresets: [ReaderCustomBackground] = [
+        ReaderCustomBackground(
+            id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000001")!,
+            name: "纸张",
+            colorHex: 0xEFEBE4,
+            textColorHex: 0x2E322F,
+            isDark: false
+        ),
+        ReaderCustomBackground(
+            id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000002")!,
+            name: "羊皮纸",
+            colorHex: 0xF2E6CE,
+            textColorHex: 0x3E3427,
+            isDark: false
+        ),
+        ReaderCustomBackground(
+            id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000003")!,
+            name: "蓝灰",
+            colorHex: 0xDCE4EC,
+            textColorHex: 0x26323D,
+            isDark: false
+        ),
+        ReaderCustomBackground(
+            id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000004")!,
+            name: "暗蓝派",
+            colorHex: 0x2D3748,
+            textColorHex: 0xCFD8E3,
+            isDark: true
+        ),
+        ReaderCustomBackground(
+            id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000005")!,
+            name: "柔粉",
+            colorHex: 0xF6E4E9,
+            textColorHex: 0x4A2F37,
+            isDark: false
+        ),
+        ReaderCustomBackground(
+            id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000006")!,
+            name: "青灰",
+            colorHex: 0xDCE6E1,
+            textColorHex: 0x273530,
+            isDark: false
+        ),
+    ]
+
+    static func builtInPreset(id: UUID) -> ReaderCustomBackground? {
+        builtInPresets.first { $0.id == id }
+    }
 }
 
 /// Whether a background is dark: light text reads better on it than dark text, by the
