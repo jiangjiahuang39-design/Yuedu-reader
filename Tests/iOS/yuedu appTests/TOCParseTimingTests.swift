@@ -413,7 +413,9 @@ struct TOCParseTimingTests {
 
         // End-to-end parity against engine.getString on an HTML row
         let html = "<ul><li><a href=\"/ch/1.html\" title=\"第一章\">正文卷.第一章 开始</a></li><li><a href=\"/ch/2.html\">第二章</a></li></ul>"
-        guard let list = engine.getElements(rule: "li", content: html, baseURL: "https://item.test"),
+        engine.setContent(html, baseUrl: "https://item.test")
+        let list = engine.getElements(ruleStr: "li")
+        guard !list.isEmpty,
               let first = list.first as? RuleHTMLElement else {
             Issue.record("expected RuleHTMLElement row")
             return
