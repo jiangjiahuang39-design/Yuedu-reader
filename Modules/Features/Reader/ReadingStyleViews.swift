@@ -256,7 +256,7 @@ struct ReadingStyleStrip: View {
                         .accessibilityHidden(true)
                 }
             }
-            .foregroundStyle(selected ? DSColor.textOnAccent : DSColor.textPrimary)
+            .foregroundStyle(selected ? AnyShapeStyle(DSColor.textOnAccent) : AnyShapeStyle(DSColor.textPrimary))
             .padding(.horizontal, DSSpacing.md)
             .frame(minHeight: DSLayout.readerQuickPanelTopControlHeight)
             .background(selected ? DSColor.accent : DSColor.neutralControlFill, in: shape)
