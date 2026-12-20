@@ -241,14 +241,13 @@ struct ReaderQuickThemePanelView: View {
                     .animation(.easeOut(duration: 0.16), value: selectedTab)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .clipped()
                 .frame(maxHeight: .infinity, alignment: .top)
             }
             .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.bottom, 8)
             .background(panelSurface(palette: palette))
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .environment(\.colorScheme, palette.isDark ? .dark : .light)
             .toolbar(.hidden, for: .navigationBar)
             .tint(palette.accent)
             .navigationDestination(item: $backgroundEditor) { route in
@@ -1028,34 +1027,30 @@ struct ReaderTypographyPanelView: View {
                     bodyLayoutTab
                         .padding(.horizontal, 18)
                         .padding(.top, 2)
-                        .padding(.bottom, 22)
+                        .padding(.bottom, 28)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .clipped()
                 .frame(maxHeight: .infinity, alignment: .top)
 
             case .headerFooter:
                 ReaderBarLayoutEditorView(
                     theme: readerTheme,
                     readerSafeTop: readerSafeTop,
-                    readerSafeBottom: readerSafeBottom
+                    readerSafeBottom: readerSafeBottom,
+                    embedsInPanel: true
                 )
-                .scrollContentBackground(.hidden)
-                .clipped()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             case .chapterTitle:
-                ChapterTitleStyleSettingsView()
-                    .scrollContentBackground(.hidden)
-                    .clipped()
+                ChapterTitleStyleSettingsView(embedsInPanel: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.bottom, 8)
         .background(panelSurface(palette: palette))
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .environment(\.colorScheme, palette.isDark ? .dark : .light)
         .tint(palette.accent)
         .presentationDetents([.height(Self.fixedPanelDetentHeight)])
         .presentationDragIndicator(.hidden)
