@@ -45,7 +45,6 @@ enum ReaderBackgroundEditorRoute: Hashable {
 private enum ReaderPanelTab: String, CaseIterable, Identifiable {
     case theme
     case text
-    case layout
     case paging
 
     var id: String { rawValue }
@@ -54,21 +53,44 @@ private enum ReaderPanelTab: String, CaseIterable, Identifiable {
         switch self {
         case .theme: return "主题"
         case .text: return "文字"
-        case .layout: return "版式"
         case .paging: return "翻页"
         }
     }
 }
 
-/// Warm frosted parchment palette with a fixed terracotta orange accent (never
-/// inherits dynamic `Color.accentColor`, eliminating the black-to-blue flash).
-private struct ReaderPanelPalette {
+private enum ReaderTypographyTab: String, CaseIterable, Identifiable {
+    case body
+    case headerFooter
+    case chapterTitle
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .body: return "正文"
+        case .headerFooter: return "页眉页脚"
+        case .chapterTitle: return "章节标题"
+        }
+    }
+}
+
+/// Warm frosted parchment palette shared by the top bar, bottom bar, floating
+/// quick-mode tray, `主题` panel, and `排版` panel. Uses a fixed terracotta
+/// orange accent instead of dynamic `Color.accentColor` (eliminating the
+/// black-to-blue flash on first presentation).
+struct ReaderPanelPalette {
     let isDark: Bool
 
     var panelTint: Color {
         isDark
             ? Color(red: 0.13, green: 0.12, blue: 0.11).opacity(0.86)
             : Color(red: 0.96, green: 0.94, blue: 0.91).opacity(0.86)
+    }
+
+    var barTint: Color {
+        isDark
+            ? Color(red: 0.13, green: 0.12, blue: 0.11).opacity(0.82)
+            : Color(red: 0.96, green: 0.94, blue: 0.91).opacity(0.84)
     }
 
     var panelBorder: Color {
@@ -93,12 +115,6 @@ private struct ReaderPanelPalette {
         isDark
             ? Color(red: 0.24, green: 0.22, blue: 0.20).opacity(0.92)
             : Color(red: 0.99, green: 0.97, blue: 0.94).opacity(0.92)
-    }
-
-    var actionFill: Color {
-        isDark
-            ? Color(red: 0.22, green: 0.20, blue: 0.18).opacity(0.88)
-            : Color(red: 0.92, green: 0.89, blue: 0.84).opacity(0.84)
     }
 
     var controlBorder: Color {
@@ -138,8 +154,8 @@ private struct ReaderPanelPalette {
 
     var divider: Color {
         isDark
-            ? Color.white.opacity(0.10)
-            : Color(red: 0.72, green: 0.67, blue: 0.60).opacity(0.32)
+            ? Color.white.opacity(0.12)
+            : Color(red: 0.72, green: 0.67, blue: 0.60).opacity(0.36)
     }
 
     var shadow: Color {
@@ -147,7 +163,18 @@ private struct ReaderPanelPalette {
             ? Color.black.opacity(0.32)
             : Color(red: 0.26, green: 0.20, blue: 0.14).opacity(0.08)
     }
+
+    @MainActor
+    static func isDarkBackground(theme: ReaderTheme, settings: GlobalSettings) -> Bool {
+        let resolution = settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: theme)
+        if let custom = resolution.customBackground {
+            return custom.isDark
+        }
+        return resolution.theme == .night
+    }
 }
+
+// MARK: - 主题面板 (主题 / 文字 / 翻页)
 
 struct ReaderQuickThemePanelView: View {
     @Binding var fontSize: CGFloat
@@ -171,12 +198,8 @@ struct ReaderQuickThemePanelView: View {
     @State private var isDraggingBrightness = false
     @Namespace private var tabNamespace
 
-    /// Fixed panel height so the sheet opens directly to its final position
-    /// without pausing mid-way for dynamic `GeometryReader` measurements.
-    private static let fixedPanelDetentHeight: CGFloat = 482
-
-    private let minFontSize = GlobalSettings.readerFontSizeRange.lowerBound
-    private let maxFontSize = GlobalSettings.readerFontSizeRange.upperBound
+    /// Slimmer fixed height now that bottom quick action buttons moved out.
+    private static let fixedPanelDetentHeight: CGFloat = 414
 
     private var currentResolution: ReaderBackgroundResolution {
         settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: readerTheme)
@@ -198,7 +221,7 @@ struct ReaderQuickThemePanelView: View {
             VStack(spacing: 0) {
                 headerArea
                     .padding(.horizontal, 18)
-                    .padding(.top, 11)
+                    .padding(.top, 10)
                     .padding(.bottom, 10)
 
                 ScrollView(.vertical, showsIndicators: false) {
@@ -208,28 +231,21 @@ struct ReaderQuickThemePanelView: View {
                             themeTabContent
                         case .text:
                             textTabContent
-                        case .layout:
-                            layoutTabContent
                         case .paging:
                             pagingTabContent
                         }
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 2)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 14)
                     .animation(.easeOut(duration: 0.16), value: selectedTab)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: .infinity, alignment: .top)
-
-                bottomActionRow
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
             }
             .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(panelSurface)
+            .background(panelSurface(palette: palette))
             .toolbar(.hidden, for: .navigationBar)
             .tint(palette.accent)
             .navigationDestination(item: $backgroundEditor) { route in
@@ -257,20 +273,6 @@ struct ReaderQuickThemePanelView: View {
         .presentationBackgroundInteraction(.enabled)
     }
 
-    // MARK: - Surface
-
-    private var panelSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        return ZStack {
-            shape.fill(.ultraThinMaterial)
-            shape.fill(palette.panelTint)
-        }
-        .overlay(
-            shape.stroke(palette.panelBorder, lineWidth: 1)
-        )
-        .shadow(color: palette.shadow, radius: 18, y: -4)
-    }
-
     // MARK: - Header & Segmented Tab Bar
 
     private var headerArea: some View {
@@ -280,7 +282,7 @@ struct ReaderQuickThemePanelView: View {
                 .frame(width: 38, height: 4)
                 .accessibilityHidden(true)
 
-            Text("阅读设置")
+            Text("主题设置")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(palette.textPrimary)
 
@@ -292,6 +294,7 @@ struct ReaderQuickThemePanelView: View {
         HStack(spacing: 2) {
             ForEach(Array(ReaderPanelTab.allCases.enumerated()), id: \.element.id) { index, tab in
                 let isSelected = selectedTab == tab
+                let tabShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
                 Button {
                     withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                         selectedTab = tab
@@ -304,17 +307,16 @@ struct ReaderQuickThemePanelView: View {
                         .frame(height: 32)
                         .background {
                             if isSelected {
-                                let tabShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 tabShape
                                     .fill(palette.controlFill)
                                     .overlay(
                                         tabShape.stroke(palette.accent.opacity(0.38), lineWidth: 0.8)
                                     )
                                     .shadow(color: palette.shadow, radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "readerPanelActiveTab", in: tabNamespace)
+                                    .matchedGeometryEffect(id: "readerThemeActiveTab", in: tabNamespace)
                             }
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(tabShape)
                 }
                 .buttonStyle(.plain)
 
@@ -365,9 +367,9 @@ struct ReaderQuickThemePanelView: View {
                 .padding(.horizontal, 11)
                 .padding(.vertical, 10)
             }
-            .background(palette.recessedWell, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(palette.recessedWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(palette.controlBorder.opacity(0.5), lineWidth: 0.6)
             )
         }
@@ -468,7 +470,7 @@ struct ReaderQuickThemePanelView: View {
     ) -> some View {
         let cardWidth: CGFloat = 60
         let cardHeight: CGFloat = 76
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
         return VStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
@@ -519,7 +521,7 @@ struct ReaderQuickThemePanelView: View {
     }
 
     private var addBackgroundCard: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         return Button {
             backgroundEditor = .new
         } label: {
@@ -581,20 +583,20 @@ struct ReaderQuickThemePanelView: View {
     }
 
     private func fontSizeButton(delta: CGFloat, size: CGFloat, isPrimary: Bool) -> some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return Button {
             adjustFontSize(delta)
         } label: {
             Text("A")
                 .font(.system(size: size, weight: isPrimary ? .semibold : .regular, design: .serif))
                 .foregroundStyle(isPrimary ? palette.accent : palette.textPrimary)
                 .frame(width: 82, height: 35)
-                .background(palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(palette.controlFill, in: shape)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(palette.controlBorder.opacity(0.45), lineWidth: 0.6)
+                    shape.stroke(palette.controlBorder.opacity(0.45), lineWidth: 0.6)
                 )
                 .shadow(color: palette.shadow, radius: 3, y: 1)
-                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(shape)
         }
         .buttonStyle(PanelPressScaleStyle())
         .buttonRepeatBehavior(.enabled)
@@ -652,7 +654,6 @@ struct ReaderQuickThemePanelView: View {
 
     private var textTabContent: some View {
         VStack(alignment: .leading, spacing: 11) {
-            // Reading style horizontal strip (no "(已修改)" suffix)
             VStack(alignment: .leading, spacing: 6) {
                 sectionTitle("阅读样式")
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -719,6 +720,7 @@ struct ReaderQuickThemePanelView: View {
                             }
                         }
                     } label: {
+                        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                         HStack {
                             Text(currentFontName)
                                 .font(.system(size: 14.5, weight: .medium))
@@ -731,16 +733,13 @@ struct ReaderQuickThemePanelView: View {
                         }
                         .padding(.horizontal, 14)
                         .frame(height: 40)
-                        .background(palette.controlFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(palette.controlBorder, lineWidth: 0.7)
-                        )
+                        .background(palette.controlFill, in: shape)
+                        .overlay(shape.stroke(palette.controlBorder, lineWidth: 0.7))
                     }
                 }
             }
 
-            panelCard(verticalPadding: 9) {
+            panelCard(palette: palette, verticalPadding: 9) {
                 VStack(spacing: 9) {
                     Toggle(isOn: $readerConfig.readerFontBold) {
                         Text("粗体文字")
@@ -776,6 +775,7 @@ struct ReaderQuickThemePanelView: View {
                 HStack(spacing: 6) {
                     ForEach(TextConversion.allCases, id: \.self) { mode in
                         let selected = settings.textConversion == mode
+                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                         Button {
                             settings.textConversion = mode
                         } label: {
@@ -784,10 +784,9 @@ struct ReaderQuickThemePanelView: View {
                                 .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 32)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
+                                    shape.stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -803,7 +802,8 @@ struct ReaderQuickThemePanelView: View {
         locked: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return Button(action: action) {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
@@ -816,12 +816,11 @@ struct ReaderQuickThemePanelView: View {
             .foregroundStyle(selected ? palette.accent : palette.textPrimary)
             .padding(.horizontal, 13)
             .frame(height: 32)
-            .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.6), lineWidth: selected ? 1.2 : 0.7)
+                shape.stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.6), lineWidth: selected ? 1.2 : 0.7)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
     }
@@ -878,11 +877,281 @@ struct ReaderQuickThemePanelView: View {
         }
     }
 
-    // MARK: - Tab 3: 版式 (Compact single-line sliders, native UISlider gesture safety)
+    // MARK: - Tab 3: 翻页
 
-    private var layoutTabContent: some View {
+    private var pagingTabContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                sectionTitle("翻页方式")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ReaderQuickPageTurnOption.allCases) { option in
+                            let selected = pageTurnOption == option
+                            let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            Button {
+                                onSelectPageTurnOption(option)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: option.iconName)
+                                        .font(.system(size: 12))
+                                    Text(localized(pageTurnTitleKey(for: option)))
+                                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .padding(.horizontal, 13)
+                                .frame(height: 36)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
+                                .overlay(
+                                    shape.stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.55), lineWidth: selected ? 1.2 : 0.7)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(ReaderSpreadMode.settingsCases, id: \.self) { mode in
+                        let selected = settings.readerSpreadMode.normalizedForUserSelection == mode
+                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        Button {
+                            settings.readerSpreadMode = mode
+                        } label: {
+                            Text(mode == .doublePage ? "双页" : "单页")
+                                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
+                                .overlay(
+                                    shape.stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 4) {
+                    ForEach(ReadingSettingsScope.allCases, id: \.self) { scope in
+                        let selected = settings.readingSettingsScope.defaultScope == scope
+                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        Button {
+                            settings.readingSettingsScope.defaultScope = scope
+                        } label: {
+                            Text(localized(scope.titleKey))
+                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
+                                .overlay(
+                                    shape.stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            panelCard(palette: palette, verticalPadding: 8) {
+                VStack(spacing: 7) {
+                    compactToggle("全局翻页", isOn: $settings.readerTapBothSidesNextPage)
+                    rowDivider
+                    compactToggle("上滑退出阅读", isOn: $settings.readerSwipeUpToExit)
+                    rowDivider
+                    compactToggle("下拉加入书签", isOn: $settings.readerPullDownToBookmark)
+                    rowDivider
+                    compactToggle("保持屏幕常亮", isOn: $settings.readerKeepsScreenAwake)
+                    rowDivider
+                    compactToggle("自动接续阅读", isOn: $settings.readerAutoResume)
+
+                    if settings.appearanceBindReaderTheme {
+                        rowDivider
+                        compactToggle(
+                            "跟随装置深浅色",
+                            isOn: Binding(
+                                get: { settings.readerFollowSystemTheme },
+                                set: { applyFollowSystemAppearance($0) }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func compactToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title)
+                .font(.system(size: 13.5))
+                .foregroundStyle(palette.textPrimary)
+        }
+        .tint(palette.accent)
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(palette.textSecondary)
+            .padding(.leading, 2)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(palette.divider)
+            .frame(height: 0.6)
+    }
+
+    // MARK: - Actions
+
+    private func adjustFontSize(_ delta: CGFloat) {
+        fontSize = GlobalSettings.clampedReaderFontSize((fontSize + delta).rounded())
+    }
+
+    private func applyFollowSystemAppearance(_ isOn: Bool) {
+        settings.setReaderFollowsDevice(isOn, deviceIsDark: colorScheme == .dark)
+    }
+
+    private func wear(_ background: ReaderCustomBackground) {
+        readerTheme = settings.wearReaderCustomBackground(
+            background,
+            over: readerTheme,
+            deviceIsDark: colorScheme == .dark
+        )
+    }
+
+    private func pageTurnTitleKey(for option: ReaderQuickPageTurnOption) -> String {
+        option == .scroll && isVerticalWritingMode ? "右往左" : option.titleKey
+    }
+}
+
+// MARK: - 排版面板 (正文 / 页眉页脚 / 章节标题)
+
+struct ReaderTypographyPanelView: View {
+    let readerTheme: ReaderTheme
+    var readerSafeTop: CGFloat = 0
+    var readerSafeBottom: CGFloat = 0
+
+    @Bindable private var settings = GlobalSettings.shared
+    @StateObject private var readerConfig = ReaderConfig.shared
+    @State private var selectedTab: ReaderTypographyTab = .body
+    @Namespace private var tabNamespace
+
+    private static let fixedPanelDetentHeight: CGFloat = 438
+
+    private var palette: ReaderPanelPalette {
+        ReaderPanelPalette(isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                Capsule()
+                    .fill(palette.textSecondary.opacity(0.38))
+                    .frame(width: 38, height: 4)
+                    .accessibilityHidden(true)
+
+                Text("排版设置")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+
+                typographyTabBar
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+
+            switch selectedTab {
+            case .body:
+                ScrollView(.vertical, showsIndicators: false) {
+                    bodyLayoutTab
+                        .padding(.horizontal, 18)
+                        .padding(.top, 2)
+                        .padding(.bottom, 16)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: .infinity, alignment: .top)
+
+            case .headerFooter:
+                ReaderBarLayoutEditorView(
+                    theme: readerTheme,
+                    readerSafeTop: readerSafeTop,
+                    readerSafeBottom: readerSafeBottom
+                )
+                .scrollContentBackground(.hidden)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            case .chapterTitle:
+                ChapterTitleStyleSettingsView()
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(panelSurface(palette: palette))
+        .tint(palette.accent)
+        .presentationDetents([.height(Self.fixedPanelDetentHeight)])
+        .presentationDragIndicator(.hidden)
+        .presentationCornerRadius(28)
+        .presentationBackground(.clear)
+        .presentationBackgroundInteraction(.enabled)
+    }
+
+    private var typographyTabBar: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(ReaderTypographyTab.allCases.enumerated()), id: \.element.id) { index, tab in
+                let isSelected = selectedTab == tab
+                let tabShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    Text(tab.title)
+                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background {
+                            if isSelected {
+                                tabShape
+                                    .fill(palette.controlFill)
+                                    .overlay(
+                                        tabShape.stroke(palette.accent.opacity(0.38), lineWidth: 0.8)
+                                    )
+                                    .shadow(color: palette.shadow, radius: 3, y: 1)
+                                    .matchedGeometryEffect(id: "readerTypographyActiveTab", in: tabNamespace)
+                            }
+                        }
+                        .contentShape(tabShape)
+                }
+                .buttonStyle(.plain)
+
+                if index < ReaderTypographyTab.allCases.count - 1 {
+                    Rectangle()
+                        .fill(palette.divider)
+                        .frame(width: 0.75, height: 13)
+                        .opacity(isSelected || selectedTab == ReaderTypographyTab.allCases[index + 1] ? 0 : 1)
+                }
+            }
+        }
+        .padding(3.5)
+        .background(palette.recessedWell, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(palette.controlBorder.opacity(0.6), lineWidth: 0.6)
+        )
+    }
+
+    private var bodyLayoutTab: some View {
         VStack(alignment: .leading, spacing: 9) {
-            panelCard(verticalPadding: 8) {
+            panelCard(palette: palette, verticalPadding: 8) {
                 VStack(spacing: 4) {
                     inlineSliderRow(
                         title: "行间距",
@@ -930,7 +1199,7 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
 
-            panelCard(verticalPadding: 8) {
+            panelCard(palette: palette, verticalPadding: 8) {
                 VStack(spacing: 4) {
                     inlineSliderRow(
                         title: "左右边距",
@@ -970,6 +1239,7 @@ struct ReaderQuickThemePanelView: View {
             HStack(spacing: 8) {
                 ForEach(ReaderBodyTextAlignment.allCases, id: \.self) { alignment in
                     let selected = settings.readerTextAlignment == alignment
+                    let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                     Button {
                         settings.readerTextAlignment = alignment
                     } label: {
@@ -978,17 +1248,16 @@ struct ReaderQuickThemePanelView: View {
                             .foregroundStyle(selected ? palette.accent : palette.textPrimary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 30)
-                            .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
+                                shape.stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.8)
                             )
                     }
                     .buttonStyle(.plain)
                 }
             }
 
-            panelCard(verticalPadding: 8) {
+            panelCard(palette: palette, verticalPadding: 8) {
                 Toggle(isOn: $settings.readerBottomJustify) {
                     Text("底部齐平")
                         .font(.system(size: 13.5, weight: .medium))
@@ -1033,222 +1302,43 @@ struct ReaderQuickThemePanelView: View {
         }
     }
 
-    // MARK: - Tab 4: 翻页
-
-    private var pagingTabContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                sectionTitle("翻页方式")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(ReaderQuickPageTurnOption.allCases) { option in
-                            let selected = pageTurnOption == option
-                            let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            Button {
-                                onSelectPageTurnOption(option)
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: option.iconName)
-                                        .font(.system(size: 12))
-                                    Text(localized(pageTurnTitleKey(for: option)))
-                                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-                                .padding(.horizontal, 13)
-                                .frame(height: 36)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
-                                .overlay(
-                                    shape.stroke(selected ? palette.accent.opacity(0.75) : palette.controlBorder.opacity(0.55), lineWidth: selected ? 1.2 : 0.7)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 1)
-                }
-            }
-
-            HStack(spacing: 8) {
-                // 页面显示: 单页 / 双页
-                HStack(spacing: 4) {
-                    ForEach(ReaderSpreadMode.settingsCases, id: \.self) { mode in
-                        let selected = settings.readerSpreadMode.normalizedForUserSelection == mode
-                        Button {
-                            settings.readerSpreadMode = mode
-                        } label: {
-                            Text(mode == .doublePage ? "双页" : "单页")
-                                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 30)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                // 排版范围: 跟随主题 / 跟随全局
-                HStack(spacing: 4) {
-                    ForEach(ReadingSettingsScope.allCases, id: \.self) { scope in
-                        let selected = settings.readingSettingsScope.defaultScope == scope
-                        Button {
-                            settings.readingSettingsScope.defaultScope = scope
-                        } label: {
-                            Text(localized(scope.titleKey))
-                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 30)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            panelCard(verticalPadding: 8) {
-                VStack(spacing: 7) {
-                    compactToggle("全局翻页", isOn: $settings.readerTapBothSidesNextPage)
-                    rowDivider
-                    compactToggle("上滑退出阅读", isOn: $settings.readerSwipeUpToExit)
-                    rowDivider
-                    compactToggle("下拉加入书签", isOn: $settings.readerPullDownToBookmark)
-                    rowDivider
-                    compactToggle("保持屏幕常亮", isOn: $settings.readerKeepsScreenAwake)
-                    rowDivider
-                    compactToggle("自动接续阅读", isOn: $settings.readerAutoResume)
-
-                    if settings.appearanceBindReaderTheme {
-                        rowDivider
-                        compactToggle(
-                            "跟随装置深浅色",
-                            isOn: Binding(
-                                get: { settings.readerFollowSystemTheme },
-                                set: { applyFollowSystemAppearance($0) }
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private func compactToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .font(.system(size: 13.5))
-                .foregroundStyle(palette.textPrimary)
-        }
-        .tint(palette.accent)
-    }
-
-    // MARK: - Bottom Action Row (mirroring the top font size bar)
-
-    private var bottomActionRow: some View {
-        HStack(spacing: 12) {
-            Button(action: onStartAutoRead) {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 12))
-                    Text("自动阅读")
-                        .font(.system(size: 14.5, weight: .medium))
-                }
-                .foregroundStyle(palette.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 42)
-                .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(palette.controlBorder.opacity(0.65), lineWidth: 0.7)
-                )
-                .shadow(color: palette.shadow, radius: 5, y: 1.5)
-            }
-            .buttonStyle(PanelPressScaleStyle())
-
-            Button(action: onCustomize) {
-                HStack(spacing: 6) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 13.5))
-                    Text("更多设置")
-                        .font(.system(size: 14.5, weight: .medium))
-                }
-                .foregroundStyle(palette.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 42)
-                .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(palette.controlBorder.opacity(0.65), lineWidth: 0.7)
-                )
-                .shadow(color: palette.shadow, radius: 5, y: 1.5)
-            }
-            .buttonStyle(PanelPressScaleStyle())
-        }
-    }
-
-    // MARK: - Reusable Layout Helpers
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(palette.textSecondary)
-            .padding(.leading, 2)
-    }
-
-    private func panelCard<Content: View>(
-        verticalPadding: CGFloat = 10,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        return content()
-            .padding(.horizontal, 13)
-            .padding(.vertical, verticalPadding)
-            .background(palette.controlFill.opacity(0.78), in: shape)
-            .overlay(
-                shape.stroke(palette.controlBorder.opacity(0.55), lineWidth: 0.65)
-            )
-    }
-
     private var rowDivider: some View {
         Rectangle()
             .fill(palette.divider)
             .frame(height: 0.6)
     }
-
-    // MARK: - Actions
-
-    private func adjustFontSize(_ delta: CGFloat) {
-        fontSize = GlobalSettings.clampedReaderFontSize((fontSize + delta).rounded())
-    }
-
-    private func applyFollowSystemAppearance(_ isOn: Bool) {
-        settings.setReaderFollowsDevice(isOn, deviceIsDark: colorScheme == .dark)
-    }
-
-    private func wear(_ background: ReaderCustomBackground) {
-        readerTheme = settings.wearReaderCustomBackground(
-            background,
-            over: readerTheme,
-            deviceIsDark: colorScheme == .dark
-        )
-    }
-
-    private func pageTurnTitleKey(for option: ReaderQuickPageTurnOption) -> String {
-        option == .scroll && isVerticalWritingMode ? "右往左" : option.titleKey
-    }
 }
 
-// MARK: - Native UISlider Wrapper (Zero ScrollView Gesture Conflict)
+// MARK: - Shared Surface & Controls
 
-private struct WarmUISlider: UIViewRepresentable {
+private func panelSurface(palette: ReaderPanelPalette) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+    return ZStack {
+        shape.fill(.ultraThinMaterial)
+        shape.fill(palette.panelTint)
+    }
+    .overlay(
+        shape.stroke(palette.panelBorder, lineWidth: 1)
+    )
+    .shadow(color: palette.shadow, radius: 18, y: -4)
+}
+
+private func panelCard<Content: View>(
+    palette: ReaderPanelPalette,
+    verticalPadding: CGFloat = 10,
+    @ViewBuilder content: () -> Content
+) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+    return content()
+        .padding(.horizontal, 13)
+        .padding(.vertical, verticalPadding)
+        .background(palette.controlFill.opacity(0.78), in: shape)
+        .overlay(
+            shape.stroke(palette.controlBorder.opacity(0.55), lineWidth: 0.65)
+        )
+}
+
+struct WarmUISlider: UIViewRepresentable {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let activeColor: UIColor
@@ -1344,7 +1434,7 @@ struct ReaderQuickPanelBackgroundTile: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(fill)
 
             if let image {
@@ -1376,10 +1466,10 @@ struct ReaderQuickPanelBackgroundTile: View {
             }
         }
         .frame(width: Self.width, height: Self.height)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(
                     selected ? Color(red: 0.78, green: 0.48, blue: 0.29) : DSColor.separator,
                     lineWidth: selected ? 2 : 1
@@ -1389,7 +1479,7 @@ struct ReaderQuickPanelBackgroundTile: View {
     }
 }
 
-#Preview() {
+#Preview("主题面板") {
     ReaderQuickThemePanelView(
         fontSize: .constant(19),
         readerTheme: .constant(.sepia),
@@ -1399,4 +1489,8 @@ struct ReaderQuickPanelBackgroundTile: View {
         onStartAutoRead: {},
         onCustomize: {}
     )
+}
+
+#Preview("排版面板") {
+    ReaderTypographyPanelView(readerTheme: .sepia)
 }
