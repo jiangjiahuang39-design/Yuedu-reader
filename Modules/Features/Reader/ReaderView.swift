@@ -101,6 +101,7 @@ struct ReaderView: View {
         DismissalSequencedPresentation<ReaderSettingsDeferredPresentationRoute>()
     @State private var readerStyleImportRoute: ReaderStyleImportRoute?
     @State var showQuickThemePanel = false
+    @State var showTypographyPanel = false
     /// What the quick panel asked to open. iOS drops a sheet requested while the
     /// sheet it came from is still dismissing, so the request is recorded here and
     /// run from the panel's real `onDismiss` — the same contract
@@ -1919,6 +1920,7 @@ struct ReaderView: View {
                     || pendingTOCSelection != nil
                     || showSettings
                     || showQuickThemePanel
+                    || showTypographyPanel
                     || showTTSPanel
                     || showAIAssistantPanel
                     || showBookmarkList
@@ -3220,6 +3222,13 @@ struct ReaderView: View {
                 },
                 allowsUserSelectedReaderFont: book?.allowsUserSelectedReaderFont == true,
                 usesPublicationFontDefault: book?.resolvedPipelineKind == .epub
+            )
+        }
+        .sheet(isPresented: $showTypographyPanel) {
+            ReaderTypographyPanelView(
+                readerTheme: readerTheme,
+                readerSafeTop: effectiveReaderSafeTop,
+                readerSafeBottom: effectiveReaderSafeBottom
             )
         }
         .sheet(isPresented: $showReaderSearch, onDismiss: { bookSearchSheetDidDismiss() }) {
