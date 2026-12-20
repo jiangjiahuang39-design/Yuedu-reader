@@ -18,6 +18,7 @@ struct ChapterTitleStyleSettingsView: View {
     /// Opens the style importer. Non-nil only where a first-level presenter can
     /// own the document picker — see `Technotes/iOS17MenuModalPresentation.md`.
     var onOpenImporter: (() -> Void)?
+    var embedsInPanel: Bool = false
 
     @Bindable private var settings = GlobalSettings.shared
     @StateObject private var readerConfig = ReaderConfig.shared
@@ -50,7 +51,7 @@ struct ChapterTitleStyleSettingsView: View {
         .softScrollEdges()
         .navigationTitle(localized("章節標題樣式"))
         .toolbarTitleDisplayMode(.inline)
-        .themedAppSurface(for: .settings)
+        .modifier(ChapterTitleSurfaceModifier(embedsInPanel: embedsInPanel))
         .onDisappear {
             // ReaderView observes the immutable render-settings snapshot and
             // submits the refresh after any title-style mutation.
@@ -647,5 +648,19 @@ private struct TitleStyleAlert: Identifiable {
 #Preview {
     NavigationStack {
         ChapterTitleStyleSettingsView()
+    }
+}
+
+
+private struct ChapterTitleSurfaceModifier: ViewModifier {
+    let embedsInPanel: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if embedsInPanel {
+            content.scrollContentBackground(.hidden)
+        } else {
+            content.themedAppSurface(for: .settings)
+        }
     }
 }
