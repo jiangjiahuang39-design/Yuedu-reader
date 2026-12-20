@@ -2422,6 +2422,7 @@ struct ReaderView: View {
                     }
                     .padding(.bottom, effectiveReaderSafeBottom + DSSpacing.sm)
                 }
+                .environment(\.colorScheme, readerColorScheme)
                 .transition(.opacity)
                 .zIndex(44)
             }
@@ -2457,6 +2458,7 @@ struct ReaderView: View {
                     )
                     .padding(.bottom, effectiveReaderSafeBottom + DSSpacing.sm)
                 }
+                .environment(\.colorScheme, readerColorScheme)
                 .transition(
                     accessibilityReduceMotion
                         ? .opacity
@@ -2529,6 +2531,7 @@ struct ReaderView: View {
                 barsVisible: showBars,
                 presentDestination: { artworkDestination = $0 }
             )
+            .environment(\.colorScheme, readerColorScheme)
             .zIndex(50)
 
             if let notice = ttsCoordinator.preparationNotice {
