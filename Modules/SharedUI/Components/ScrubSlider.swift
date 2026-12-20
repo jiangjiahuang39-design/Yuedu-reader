@@ -31,6 +31,8 @@ struct ScrubSlider: UIViewRepresentable {
     /// as the finger does wherever it lands (UIKit's `.thumbless`, iOS 26). Before iOS 26 a
     /// small dot stands in for the thumb.
     var isThumbless = false
+    /// Optional custom circular thumb diameter (pt). Nil uses the system default thumb.
+    var thumbDiameter: CGFloat? = nil
     /// The value under the finger while it scrubs; nil once the scrub is cancelled.
     var onScrub: (Double?) -> Void
     /// The value the finger was lifted at.
@@ -50,8 +52,29 @@ struct ScrubSlider: UIViewRepresentable {
         slider.addAction(UIAction { [unowned slider] _ in coordinator.parent.onCommit(Double(slider.value)) },
                          for: [.touchUpInside, .touchUpOutside])
         slider.addAction(UIAction { _ in coordinator.parent.onScrub(nil) }, for: .touchCancel)
-        if isThumbless { Self.makeThumbless(slider, dot: UIColor(tint)) }
+        if isThumbless {
+            Self.makeThumbless(slider, dot: UIColor(tint))
+        } else if let thumbDiameter {
+            let thumb = Self.makeCircularThumb(diameter: thumbDiameter)
+            slider.setThumbImage(thumb, for: .normal)
+            slider.setThumbImage(thumb, for: .highlighted)
+        }
         return slider
+    }
+
+    static func makeCircularThumb(diameter: CGFloat) -> UIImage {
+        let shadowPadding: CGFloat = 4
+        let size = CGSize(width: diameter + shadowPadding * 2, height: diameter + shadowPadding * 2)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            let cg = ctx.cgContext
+            cg.setShadow(
+                offset: CGSize(width: 0, height: 1),
+                blur: 3,
+                color: UIColor.black.withAlphaComponent(0.18).cgColor
+            )
+            cg.setFillColor(UIColor.white.cgColor)
+            cg.fillEllipse(in: CGRect(x: shadowPadding, y: shadowPadding, width: diameter, height: diameter))
+        }
     }
 
     /// `.thumbless` where UIKit has it; a small dot in the tint before iOS 26.
