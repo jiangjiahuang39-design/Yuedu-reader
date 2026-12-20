@@ -237,15 +237,18 @@ struct ReaderQuickThemePanelView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 2)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 22)
                     .animation(.easeOut(duration: 0.16), value: selectedTab)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .clipped()
                 .frame(maxHeight: .infinity, alignment: .top)
             }
             .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.bottom, 8)
             .background(panelSurface(palette: palette))
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .toolbar(.hidden, for: .navigationBar)
             .tint(palette.accent)
             .navigationDestination(item: $backgroundEditor) { route in
@@ -913,55 +916,8 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
 
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    ForEach(ReaderSpreadMode.settingsCases, id: \.self) { mode in
-                        let selected = settings.readerSpreadMode.normalizedForUserSelection == mode
-                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        Button {
-                            settings.readerSpreadMode = mode
-                        } label: {
-                            Text(mode == .doublePage ? "双页" : "单页")
-                                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 30)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
-                                .overlay(
-                                    shape.stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack(spacing: 4) {
-                    ForEach(ReadingSettingsScope.allCases, id: \.self) { scope in
-                        let selected = settings.readingSettingsScope.defaultScope == scope
-                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        Button {
-                            settings.readingSettingsScope.defaultScope = scope
-                        } label: {
-                            Text(localized(scope.titleKey))
-                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? palette.accent : palette.textPrimary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 30)
-                                .background(selected ? palette.accentSoftFill : palette.controlFill, in: shape)
-                                .overlay(
-                                    shape.stroke(selected ? palette.accent.opacity(0.6) : palette.controlBorder.opacity(0.5), lineWidth: 0.75)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
             panelCard(palette: palette, verticalPadding: 8) {
                 VStack(spacing: 7) {
-                    compactToggle("全局翻页", isOn: $settings.readerTapBothSidesNextPage)
-                    rowDivider
                     compactToggle("上滑退出阅读", isOn: $settings.readerSwipeUpToExit)
                     rowDivider
                     compactToggle("下拉加入书签", isOn: $settings.readerPullDownToBookmark)
@@ -1072,9 +1028,10 @@ struct ReaderTypographyPanelView: View {
                     bodyLayoutTab
                         .padding(.horizontal, 18)
                         .padding(.top, 2)
-                        .padding(.bottom, 16)
+                        .padding(.bottom, 22)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .clipped()
                 .frame(maxHeight: .infinity, alignment: .top)
 
             case .headerFooter:
@@ -1084,17 +1041,21 @@ struct ReaderTypographyPanelView: View {
                     readerSafeBottom: readerSafeBottom
                 )
                 .scrollContentBackground(.hidden)
+                .clipped()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             case .chapterTitle:
                 ChapterTitleStyleSettingsView()
                     .scrollContentBackground(.hidden)
+                    .clipped()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: DSLayout.readableCompactWidth, alignment: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.bottom, 8)
         .background(panelSurface(palette: palette))
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .tint(palette.accent)
         .presentationDetents([.height(Self.fixedPanelDetentHeight)])
         .presentationDragIndicator(.hidden)
