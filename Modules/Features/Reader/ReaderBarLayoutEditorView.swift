@@ -24,6 +24,7 @@ struct ReaderBarLayoutEditorView: View {
     var readerSafeTop: CGFloat = 0
     var readerSafeBottom: CGFloat = 0
     var svgAssetStore: ReaderOverlaySVGAssetStore?
+    var embedsInPanel: Bool = false
 
     @State private var saveFailed = false
     @State private var editsChapterOpening = false
@@ -51,7 +52,7 @@ struct ReaderBarLayoutEditorView: View {
         .softScrollEdges()
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .background(DSColor.groupedBackground)
+        .background(embedsInPanel ? Color.clear : DSColor.groupedBackground)
         .navigationTitle(localized("頁首頁尾"))
         .toolbarTitleDisplayMode(.inline)
         .alert(localized("無法儲存頁首頁尾設定"), isPresented: $saveFailed) {
