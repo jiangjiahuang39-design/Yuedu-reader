@@ -138,17 +138,16 @@ struct ReaderModernBottomControlBar: View {
                     .offset(y: -DSSpacing.sm)
             } else {
                 floatingQuickModeRow
-                    .offset(y: -49)
+                    .offset(y: -56)
             }
         }
         .animation(DSAnimation.fast, value: chapterSliderDraft == nil)
     }
 
-    // MARK: - Floating Quick Mode Strip (听书 | 自动阅读 | 夜间/白天)
+    // MARK: - Floating Quick Mode Row (听书 · 自动阅读 · 夜间/白天)
 
     private var floatingQuickModeRow: some View {
-        let trayShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        return HStack(spacing: 0) {
+        HStack(spacing: 22) {
             floatingModeButton(
                 systemImage: "headphones",
                 label: localized("聽書"),
@@ -156,7 +155,6 @@ struct ReaderModernBottomControlBar: View {
                 action: onListen
             )
             if let onStartAutoRead {
-                floatingModeDivider
                 floatingModeButton(
                     systemImage: "play.circle",
                     label: localized("自動閱讀"),
@@ -164,7 +162,6 @@ struct ReaderModernBottomControlBar: View {
                     action: onStartAutoRead
                 )
             }
-            floatingModeDivider
             floatingModeButton(
                 systemImage: isDarkMode ? "sun.max" : "moon.stars",
                 label: localized(isDarkMode ? "白天" : "深色"),
@@ -172,28 +169,6 @@ struct ReaderModernBottomControlBar: View {
                 action: onToggleDarkMode
             )
         }
-        .frame(height: 40)
-        .background {
-            ZStack {
-                trayShape.fill(.ultraThinMaterial)
-                trayShape.fill(panelPalette.barTint)
-            }
-        }
-        .overlay(
-            trayShape.stroke(panelPalette.panelBorder, lineWidth: 0.7)
-        )
-        .shadow(
-            color: panelPalette.shadow,
-            radius: 8,
-            x: 0,
-            y: 2
-        )
-    }
-
-    private var floatingModeDivider: some View {
-        Rectangle()
-            .fill(panelPalette.divider)
-            .frame(width: 0.6, height: 18)
     }
 
     private func floatingModeButton(
@@ -202,19 +177,31 @@ struct ReaderModernBottomControlBar: View {
         isActive: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 16.5, weight: isActive ? .semibold : .medium))
+                .font(.system(size: 17.5, weight: isActive ? .semibold : .medium))
                 .foregroundStyle(isActive ? panelPalette.accent : panelPalette.textPrimary)
-                .frame(width: 54, height: 40)
+                .frame(width: 44, height: 42)
                 .background {
-                    if isActive {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(panelPalette.accentSoftFill)
-                            .padding(4)
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(isActive ? panelPalette.accentSoftFill : panelPalette.barTint)
                     }
                 }
-                .contentShape(Rectangle())
+                .overlay(
+                    shape.stroke(
+                        isActive ? panelPalette.accent.opacity(0.55) : panelPalette.panelBorder,
+                        lineWidth: 0.75
+                    )
+                )
+                .shadow(
+                    color: panelPalette.shadow,
+                    radius: 8,
+                    x: 0,
+                    y: 2
+                )
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -237,37 +224,33 @@ struct ReaderModernBottomControlBar: View {
                 action: onPrevChapter
             )
 
-            ZStack {
+            VStack(spacing: 2) {
                 ScrubSlider(
                     value: sliderProgress,
                     tint: panelPalette.accent,
+                    thumbDiameter: 17,
                     onScrub: { chapterSliderDraft = $0 },
                     onCommit: { value in
                         applyChapterSliderProgress(value)
                         chapterSliderDraft = nil
                     },
-                    // A chapter per swipe, as ⏮ / ⏭ beside it: the slider's own step is a tenth
-                    // of its range, which in scroll mode (one notch per spine item) can round back
-                    // to the chapter it started from.
                     onIncrement: canGoNextChapter ? onNextChapter : nil,
                     onDecrement: canGoPrevChapter ? onPrevChapter : nil
                 )
+                .frame(height: 24)
                 .accessibilityLabel(localized("閱讀進度"))
                 .accessibilityValue(progressPercentText)
 
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
+                if !progressText.isEmpty {
                     Text(progressText)
                         .font(DSFont.caption2.monospacedDigit())
                         .foregroundStyle(panelPalette.textSecondary)
                         .lineLimit(1)
-                        .accessibilityHidden(progressText.isEmpty)
                 }
-                .padding(.bottom, DSSpacing.xs)
             }
-            // A fixed height: the Spacer above the caption is flexible and would
-            // otherwise take the space the bar's own top Spacer leaves above it.
-            .frame(height: rowHeight)
+            .padding(.top, 2)
+            .padding(.bottom, 2)
+            .frame(minHeight: rowHeight)
 
             chapterButton(
                 .nextChapter,
@@ -315,17 +298,17 @@ struct ReaderModernBottomControlBar: View {
         let items = bottomBarPrimaryItems
         return HStack(spacing: 0) {
             ForEach(items) { item in
+                if showsMore {
+                    toolButton(for: item).hidden()
+                } else {
+                    toolButton(for: item)
+                }
                 if item == .settings, let onOpenTypography {
                     if showsMore {
                         typographyButton(action: onOpenTypography).hidden()
                     } else {
                         typographyButton(action: onOpenTypography)
                     }
-                }
-                if showsMore {
-                    toolButton(for: item).hidden()
-                } else {
-                    toolButton(for: item)
                 }
             }
             if !items.contains(.settings), let onOpenTypography {
@@ -347,7 +330,7 @@ struct ReaderModernBottomControlBar: View {
     private func typographyButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             toolLabel(localized("排版")) {
-                Image(systemName: "textformat.size")
+                Image(systemName: "text.alignleft")
                     .imageScale(.large)
                     .foregroundStyle(panelPalette.textPrimary)
             }
@@ -424,9 +407,8 @@ struct ReaderModernBottomControlBar: View {
                 .scaledToFit()
                 .frame(width: DSLayout.readerModernToolGlyphHeight, height: DSLayout.readerModernToolGlyphHeight)
         } else if item == .settings {
-            // 主題 is the serif "Aa" Apple Books uses for its themes button.
-            Text(verbatim: "Aa")
-                .font(GlobalAppTypography.font(.headline, weight: .bold, systemDesign: .serif))
+            Image(systemName: "paintpalette")
+                .imageScale(.large)
                 .foregroundStyle(panelPalette.textPrimary)
         } else {
             Image(systemName: item.systemImage(isNight: isDarkMode))
