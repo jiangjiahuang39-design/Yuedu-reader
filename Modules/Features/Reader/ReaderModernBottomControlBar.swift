@@ -224,33 +224,21 @@ struct ReaderModernBottomControlBar: View {
                 action: onPrevChapter
             )
 
-            VStack(spacing: 2) {
-                ScrubSlider(
-                    value: sliderProgress,
-                    tint: panelPalette.accent,
-                    thumbDiameter: 17,
-                    onScrub: { chapterSliderDraft = $0 },
-                    onCommit: { value in
-                        applyChapterSliderProgress(value)
-                        chapterSliderDraft = nil
-                    },
-                    onIncrement: canGoNextChapter ? onNextChapter : nil,
-                    onDecrement: canGoPrevChapter ? onPrevChapter : nil
-                )
-                .frame(height: 24)
-                .accessibilityLabel(localized("閱讀進度"))
-                .accessibilityValue(progressPercentText)
-
-                if !progressText.isEmpty {
-                    Text(progressText)
-                        .font(DSFont.caption2.monospacedDigit())
-                        .foregroundStyle(panelPalette.textSecondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.top, 2)
-            .padding(.bottom, 2)
-            .frame(minHeight: rowHeight)
+            ScrubSlider(
+                value: sliderProgress,
+                tint: panelPalette.accent,
+                thumbDiameter: 17,
+                onScrub: { chapterSliderDraft = $0 },
+                onCommit: { value in
+                    applyChapterSliderProgress(value)
+                    chapterSliderDraft = nil
+                },
+                onIncrement: canGoNextChapter ? onNextChapter : nil,
+                onDecrement: canGoPrevChapter ? onPrevChapter : nil
+            )
+            .frame(height: DSLayout.minimumTapTarget)
+            .accessibilityLabel(localized("閱讀進度"))
+            .accessibilityValue(progressPercentText)
 
             chapterButton(
                 .nextChapter,
