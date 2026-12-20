@@ -90,8 +90,10 @@ extension ReaderView {
     /// they take that bar's slots — 自定義 reaches them the same way it reaches the bar
     /// itself. This is the only place that pair is resolved.
     var autoReadChrome: (fill: Color, tint: Color, accent: Color) {
-        let palette = ReaderChromePalette(theme: readerTheme, settings: settings)
-        return (palette.bottomFill, palette.bottomIcon, palette.bottomAccent)
+        let panel = ReaderPanelPalette(
+            isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings)
+        )
+        return (panel.barTint, panel.textPrimary, panel.accent)
     }
 
     /// Stage one of the two taps the middle of the page now has to serve: put the
