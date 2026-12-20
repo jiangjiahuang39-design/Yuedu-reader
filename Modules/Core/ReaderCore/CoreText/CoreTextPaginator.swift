@@ -406,6 +406,9 @@ final class CoreTextPaginator: Sendable {
                 options: []
             ) { value, effectiveRange, _ in
                 if let cssColor = value as? UIColor {
+                    if readerStyleAppearance == .dark && Self.isTooDarkForDarkBackground(cssColor) {
+                        return
+                    }
                     updated.addAttribute(.foregroundColor, value: cssColor, range: effectiveRange)
                 }
             }
@@ -636,6 +639,9 @@ final class CoreTextPaginator: Sendable {
                 options: []
             ) { value, range, _ in
                 if let cssColor = value as? UIColor {
+                    if appearance == .dark && Self.isTooDarkForDarkBackground(cssColor) {
+                        return
+                    }
                     updated.addAttribute(.foregroundColor, value: cssColor, range: range)
                 }
             }
@@ -1626,6 +1632,24 @@ final class CoreTextPaginator: Sendable {
     /// This swaps the dark palette in for dark appearance without touching the theme text color
     /// (already baked by the build); scroll mode rebuilds documents on appearance changes, so this
     /// runs on every build rather than on the cheap recolor path the paged engine uses.
+    private static func isTooDarkForDarkBackground(_ color: UIColor) -> Bool {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            guard a > 0.3 else { return false }
+            let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return luminance < 0.25
+        }
+        var white: CGFloat = 0
+        if color.getWhite(&white, alpha: &a) {
+            guard a > 0.3 else { return false }
+            return white < 0.25
+        }
+        return false
+    }
+
     static func scrollAppearanceRecolor(
         _ source: NSAttributedString,
         appearance: ReaderStyleAppearance
@@ -1633,6 +1657,18 @@ final class CoreTextPaginator: Sendable {
         guard appearance == .dark, source.length > 0 else { return source }
         let updated = NSMutableAttributedString(attributedString: source)
         let fullRange = NSRange(location: 0, length: updated.length)
+
+        // Prevent hardcoded dark CSS colors (e.g. black EPUB TOC links) from turning invisible
+        // on dark backgrounds when the EPUB omits a `@media (prefers-color-scheme: dark)` rule.
+        updated.enumerateAttribute(
+            HTMLAttributedStringBuilder.cssSpecifiedForegroundColorAttribute,
+            in: fullRange,
+            options: []
+        ) { value, effectiveRange, _ in
+            if let cssColor = value as? UIColor, Self.isTooDarkForDarkBackground(cssColor) {
+                updated.addAttribute(.foregroundColor, value: UIColor(white: 0.85, alpha: 1.0), range: effectiveRange)
+            }
+        }
 
         // Dark CSS text colors override the light palette baked at build time. Ranges without a
         // dark variant keep the authored light color, matching the EPUB's own cascade.
