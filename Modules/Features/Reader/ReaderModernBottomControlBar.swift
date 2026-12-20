@@ -48,6 +48,10 @@ struct ReaderModernBottomControlBar: View {
     var sourceActions: [ReaderSecondaryAction] = []
     /// Optional floating quick action for 自動閱讀 placed above the bottom bar.
     var onStartAutoRead: (() -> Void)? = nil
+    /// Opens the dedicated 排版 half-sheet panel (正文 / 页眉页脚 / 章节标题).
+    var onOpenTypography: (() -> Void)? = nil
+    /// Opens full reader settings (更多設置) moved into the 更多 menu.
+    var onOpenMoreSettings: (() -> Void)? = nil
 
     @Bindable private var settings = GlobalSettings.shared
 
@@ -63,11 +67,16 @@ struct ReaderModernBottomControlBar: View {
     private enum MoreRoute: Hashable {
         case bookmarks
         case toggleBookmark
+        case moreSettings
         case action(ReaderSecondaryAction.ID)
     }
 
     private var palette: ReaderChromePalette {
         ReaderChromePalette(theme: readerTheme, settings: settings)
+    }
+
+    private var panelPalette: ReaderPanelPalette {
+        ReaderPanelPalette(isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings))
     }
 
     /// The reader's own dark mode, which 深色／白天 switches — not whether the background
@@ -91,7 +100,7 @@ struct ReaderModernBottomControlBar: View {
             scrubberRow
                 .frame(maxWidth: .infinity, minHeight: rowHeight)
             Rectangle()
-                .fill(palette.bottomIcon.opacity(0.08))
+                .fill(panelPalette.divider)
                 .frame(height: 0.5)
                 .padding(.horizontal, DSSpacing.md)
             toolRow(showsMore: false)
@@ -106,12 +115,20 @@ struct ReaderModernBottomControlBar: View {
         .padding(.bottom, DSSpacing.xs)
         .frame(maxWidth: .infinity)
         .background {
-            palette.bottomFill.opacity(0.94)
-                .ignoresSafeArea(edges: .bottom)
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                panelPalette.barTint
+            }
+            .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(panelPalette.panelBorder)
+                .frame(height: 0.6)
         }
         .shadow(
-            color: Color.black.opacity(readerTheme == .night ? 0.30 : 0.08),
-            radius: 8,
+            color: panelPalette.shadow,
+            radius: 10,
             x: 0,
             y: -3
         )
@@ -121,16 +138,17 @@ struct ReaderModernBottomControlBar: View {
                     .offset(y: -DSSpacing.sm)
             } else {
                 floatingQuickModeRow
-                    .offset(y: -54)
+                    .offset(y: -49)
             }
         }
         .animation(DSAnimation.fast, value: chapterSliderDraft == nil)
     }
 
-    // MARK: - Floating Quick Mode Row (听书 / 自动阅读 / 夜间)
+    // MARK: - Floating Quick Mode Strip (听书 | 自动阅读 | 夜间/白天)
 
     private var floatingQuickModeRow: some View {
-        HStack(spacing: 14) {
+        let trayShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return HStack(spacing: 0) {
             floatingModeButton(
                 systemImage: "headphones",
                 label: localized("聽書"),
@@ -138,6 +156,7 @@ struct ReaderModernBottomControlBar: View {
                 action: onListen
             )
             if let onStartAutoRead {
+                floatingModeDivider
                 floatingModeButton(
                     systemImage: "play.circle",
                     label: localized("自動閱讀"),
@@ -145,6 +164,7 @@ struct ReaderModernBottomControlBar: View {
                     action: onStartAutoRead
                 )
             }
+            floatingModeDivider
             floatingModeButton(
                 systemImage: isDarkMode ? "sun.max" : "moon.stars",
                 label: localized(isDarkMode ? "白天" : "深色"),
@@ -152,6 +172,28 @@ struct ReaderModernBottomControlBar: View {
                 action: onToggleDarkMode
             )
         }
+        .frame(height: 40)
+        .background {
+            ZStack {
+                trayShape.fill(.ultraThinMaterial)
+                trayShape.fill(panelPalette.barTint)
+            }
+        }
+        .overlay(
+            trayShape.stroke(panelPalette.panelBorder, lineWidth: 0.7)
+        )
+        .shadow(
+            color: panelPalette.shadow,
+            radius: 8,
+            x: 0,
+            y: 2
+        )
+    }
+
+    private var floatingModeDivider: some View {
+        Rectangle()
+            .fill(panelPalette.divider)
+            .frame(width: 0.6, height: 18)
     }
 
     private func floatingModeButton(
@@ -160,30 +202,23 @@ struct ReaderModernBottomControlBar: View {
         isActive: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return Button(action: action) {
+        Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(isActive ? Color(red: 0.78, green: 0.48, blue: 0.29) : palette.bottomIcon)
-                .frame(width: 44, height: 42)
-                .background(palette.bottomFill.opacity(0.94), in: shape)
-                .overlay(
-                    shape.stroke(
-                        isActive
-                            ? Color(red: 0.78, green: 0.48, blue: 0.29).opacity(0.55)
-                            : palette.bottomIcon.opacity(0.14),
-                        lineWidth: 0.8
-                    )
-                )
-                .shadow(
-                    color: Color.black.opacity(readerTheme == .night ? 0.30 : 0.08),
-                    radius: 6,
-                    y: 2
-                )
-                .contentShape(shape)
+                .font(.system(size: 16.5, weight: isActive ? .semibold : .medium))
+                .foregroundStyle(isActive ? panelPalette.accent : panelPalette.textPrimary)
+                .frame(width: 54, height: 40)
+                .background {
+                    if isActive {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(panelPalette.accentSoftFill)
+                            .padding(4)
+                    }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Scrubber
@@ -205,7 +240,7 @@ struct ReaderModernBottomControlBar: View {
             ZStack {
                 ScrubSlider(
                     value: sliderProgress,
-                    tint: palette.bottomIcon,
+                    tint: panelPalette.accent,
                     onScrub: { chapterSliderDraft = $0 },
                     onCommit: { value in
                         applyChapterSliderProgress(value)
@@ -224,7 +259,7 @@ struct ReaderModernBottomControlBar: View {
                     Spacer(minLength: 0)
                     Text(progressText)
                         .font(DSFont.caption2.monospacedDigit())
-                        .foregroundStyle(palette.bottomIcon.opacity(0.62))
+                        .foregroundStyle(panelPalette.textSecondary)
                         .lineLimit(1)
                         .accessibilityHidden(progressText.isEmpty)
                 }
@@ -271,13 +306,33 @@ struct ReaderModernBottomControlBar: View {
     ///
     /// Drawn twice over the same layout, so every slot lines up: once in the glass with
     /// the tools and an empty slot for 更多, once over it with only 更多 (see `body`).
+    private var bottomBarPrimaryItems: [ReaderChromeToolItem] {
+        // 听书 / 深色 have moved to the floating quick-mode strip above the bar.
+        settings.visibleReaderChromeToolItems.filter { $0 != .listen && $0 != .nightMode }
+    }
+
     private func toolRow(showsMore: Bool) -> some View {
-        HStack(spacing: 0) {
-            ForEach(settings.visibleReaderChromeToolItems) { item in
+        let items = bottomBarPrimaryItems
+        return HStack(spacing: 0) {
+            ForEach(items) { item in
+                if item == .settings, let onOpenTypography {
+                    if showsMore {
+                        typographyButton(action: onOpenTypography).hidden()
+                    } else {
+                        typographyButton(action: onOpenTypography)
+                    }
+                }
                 if showsMore {
                     toolButton(for: item).hidden()
                 } else {
                     toolButton(for: item)
+                }
+            }
+            if !items.contains(.settings), let onOpenTypography {
+                if showsMore {
+                    typographyButton(action: onOpenTypography).hidden()
+                } else {
+                    typographyButton(action: onOpenTypography)
                 }
             }
             if showsMore {
@@ -287,6 +342,19 @@ struct ReaderModernBottomControlBar: View {
             }
         }
         .padding(.horizontal, DSSpacing.sm)
+    }
+
+    private func typographyButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            toolLabel(localized("排版")) {
+                Image(systemName: "textformat.size")
+                    .imageScale(.large)
+                    .foregroundStyle(panelPalette.textPrimary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reader_tool_typography")
+        .accessibilityLabel(localized("排版"))
     }
 
     @ViewBuilder
@@ -339,7 +407,7 @@ struct ReaderModernBottomControlBar: View {
             Text(label)
                 .font(DSFont.caption2)
                 .lineLimit(1)
-                .foregroundStyle(active ? palette.bottomAccent : palette.bottomIcon)
+                .foregroundStyle(active ? panelPalette.accent : panelPalette.textPrimary)
         }
         .frame(maxWidth: .infinity, minHeight: DSLayout.minimumTapTarget)
         .contentShape(Rectangle())
@@ -359,11 +427,11 @@ struct ReaderModernBottomControlBar: View {
             // 主題 is the serif "Aa" Apple Books uses for its themes button.
             Text(verbatim: "Aa")
                 .font(GlobalAppTypography.font(.headline, weight: .bold, systemDesign: .serif))
-                .foregroundStyle(palette.bottomIcon)
+                .foregroundStyle(panelPalette.textPrimary)
         } else {
             Image(systemName: item.systemImage(isNight: isDarkMode))
                 .imageScale(.large)
-                .foregroundStyle(active ? palette.bottomAccent : palette.bottomIcon)
+                .foregroundStyle(active ? panelPalette.accent : panelPalette.textPrimary)
         }
     }
 
@@ -404,7 +472,13 @@ struct ReaderModernBottomControlBar: View {
                                 title: bookmarkToggleTitle,
                                 systemImage: bookmarkToggleSymbol
                             ),
-                        ] + (moreActions + sourceActions).map { action in
+                        ] + (onOpenMoreSettings != nil ? [
+                            DismissalSequencedAction(
+                                route: MoreRoute.moreSettings,
+                                title: localized("更多設置"),
+                                systemImage: "gearshape"
+                            )
+                        ] : []) + (moreActions + sourceActions).map { action in
                             DismissalSequencedAction(
                                 route: MoreRoute.action(action.id),
                                 title: action.label,
@@ -423,6 +497,13 @@ struct ReaderModernBottomControlBar: View {
                 }
                 Button(action: onToggleBookmark) {
                     Label(bookmarkToggleTitle, systemImage: bookmarkToggleSymbol)
+                }
+                if let onOpenMoreSettings {
+                    Divider()
+                    Button(action: onOpenMoreSettings) {
+                        Label(localized("更多設置"), systemImage: "gearshape")
+                    }
+                    .accessibilityIdentifier("reader_more_settings")
                 }
                 if !moreActions.isEmpty {
                     Section {
@@ -484,7 +565,7 @@ struct ReaderModernBottomControlBar: View {
         } else {
             Image(systemName: item.defaultSystemImage)
                 .imageScale(imageScale)
-                .foregroundStyle(palette.bottomIcon)
+                .foregroundStyle(panelPalette.textPrimary)
         }
     }
 
@@ -503,6 +584,7 @@ struct ReaderModernBottomControlBar: View {
         switch legacyMoreSequence.consumeAfterDismissal() {
         case .bookmarks: onOpenBookmarks()
         case .toggleBookmark: onToggleBookmark()
+        case .moreSettings: onOpenMoreSettings?()
         case .action(let id): (moreActions + sourceActions).first { $0.id == id }?.action()
         case nil: break
         }
