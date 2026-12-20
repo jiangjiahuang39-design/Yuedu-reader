@@ -16,7 +16,10 @@ extension ReaderView {
     }
 
     var modernTopBar: some View {
-        ZStack {
+        let panelPalette = ReaderPanelPalette(
+            isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings)
+        )
+        return ZStack {
             HStack {
                 modernBackButton
                     .frame(minWidth: DSLayout.minimumTapTarget, minHeight: DSLayout.minimumTapTarget, alignment: .leading)
@@ -31,11 +34,19 @@ extension ReaderView {
         .frame(height: 52)
         .frame(maxWidth: .infinity)
         .background {
-            modernPalette.bottomFill.opacity(0.94)
-                .ignoresSafeArea(edges: .top)
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                panelPalette.barTint
+            }
+            .ignoresSafeArea(edges: .top)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(panelPalette.panelBorder)
+                .frame(height: 0.6)
         }
         .shadow(
-            color: Color.black.opacity(readerTheme == .night ? 0.30 : 0.08),
+            color: panelPalette.shadow,
             radius: 8,
             x: 0,
             y: 3
@@ -245,7 +256,9 @@ extension ReaderView {
                 enterAutoRead()
                 showAutoReadPanel = false
                 setReaderChromeVisible(false)
-            }
+            },
+            onOpenTypography: { showTypographyPanel = true },
+            onOpenMoreSettings: { showSettings = true }
         )
     }
 
