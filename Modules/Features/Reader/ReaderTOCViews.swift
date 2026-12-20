@@ -707,25 +707,15 @@ struct ReaderTOCView: View, @MainActor Equatable {
                         .frame(width: max(0, CGFloat(chapter.level) * DSSpacing.lg - 6))
                 }
 
-                VStack(alignment: .leading, spacing: DSSpacing.xs) {
-                    SingleLineScrollableTitle(
-                        text: chapter.title,
-                        font: chapter.level == 0 ? DSFont.body : DSFont.subheadline,
-                        weight: drawerTheme != nil && current ? .semibold : .regular,
-                        color: primaryColor,
-                        onTap: {
-                            selectChapter(chapter)
-                        }
-                    )
-
-                    // The source's 更新時間, verbatim; a row without one takes no extra line.
-                    if let updateTime = chapter.updateTime {
-                        Text(updateTime)
-                            .font(DSFont.caption)
-                            .foregroundStyle(secondaryColor)
-                            .lineLimit(1)
+                SingleLineScrollableTitle(
+                    text: chapter.title,
+                    font: chapter.level == 0 ? DSFont.body : DSFont.subheadline,
+                    weight: drawerTheme != nil && current ? .semibold : .regular,
+                    color: primaryColor,
+                    onTap: {
+                        selectChapter(chapter)
                     }
-                }
+                )
 
                 Spacer(minLength: 4)
 
