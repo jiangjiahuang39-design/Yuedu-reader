@@ -406,7 +406,7 @@ final class CoreTextPaginator: Sendable {
                 options: []
             ) { value, effectiveRange, _ in
                 if let cssColor = value as? UIColor {
-                    if readerStyleAppearance == .dark && Self.isTooDarkForDarkBackground(cssColor) {
+                    if readerStyleAppearance == .dark && CoreTextPaginator.isTooDarkForDarkBackground(cssColor) {
                         return
                     }
                     updated.addAttribute(.foregroundColor, value: cssColor, range: effectiveRange)
@@ -639,7 +639,7 @@ final class CoreTextPaginator: Sendable {
                 options: []
             ) { value, range, _ in
                 if let cssColor = value as? UIColor {
-                    if appearance == .dark && Self.isTooDarkForDarkBackground(cssColor) {
+                    if appearance == .dark && CoreTextPaginator.isTooDarkForDarkBackground(cssColor) {
                         return
                     }
                     updated.addAttribute(.foregroundColor, value: cssColor, range: range)
@@ -1632,7 +1632,7 @@ final class CoreTextPaginator: Sendable {
     /// This swaps the dark palette in for dark appearance without touching the theme text color
     /// (already baked by the build); scroll mode rebuilds documents on appearance changes, so this
     /// runs on every build rather than on the cheap recolor path the paged engine uses.
-    private static func isTooDarkForDarkBackground(_ color: UIColor) -> Bool {
+    fileprivate static func isTooDarkForDarkBackground(_ color: UIColor) -> Bool {
         var r: CGFloat = 0
         var g: CGFloat = 0
         var b: CGFloat = 0
@@ -1665,7 +1665,7 @@ final class CoreTextPaginator: Sendable {
             in: fullRange,
             options: []
         ) { value, effectiveRange, _ in
-            if let cssColor = value as? UIColor, Self.isTooDarkForDarkBackground(cssColor) {
+            if let cssColor = value as? UIColor, CoreTextPaginator.isTooDarkForDarkBackground(cssColor) {
                 updated.addAttribute(.foregroundColor, value: UIColor(white: 0.85, alpha: 1.0), range: effectiveRange)
             }
         }
