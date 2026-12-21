@@ -540,8 +540,8 @@ extension GlobalSettings {
 
         // 綁定閱讀主題 before 跟隨裝置深淺色: turning the binding on switches that off in
         // its own `didSet`, which must not overwrite the value the setup asks for.
-        assign(\.appearanceBindReaderTheme, reading.bindsAppearanceReaderTheme)
-        assign(\.readerFollowSystemTheme, reading.followsSystemTheme)
+        // Keep 绑定阅读主题 and 跟随系统 as global switches across all themes instead of
+        // resetting them whenever the user switches to a different appearance theme.
         assign(\.appearanceBoundLightReaderTheme, reading.boundLightReaderTheme.map {
             liveBoundReaderTheme($0, for: .light)
         })
