@@ -335,7 +335,10 @@ struct ReaderChromePalette {
         topIcon = picked(.topIcon) ?? theme.textColor
         bottomFill = picked(.bottomFill) ?? theme.barColor
         bottomIcon = picked(.bottomIcon) ?? theme.textColor
-        bottomAccent = picked(.bottomAccent) ?? theme.accentColor
+        let activeAppTheme = theme == .night
+            ? AppearanceThemePreset.activeAppThemes.dark
+            : AppearanceThemePreset.activeAppThemes.light
+        bottomAccent = picked(.bottomAccent) ?? activeAppTheme?.accentColor ?? theme.accentColor
         panelFill = picked(.panelFill) ?? theme.barColor
         panelText = picked(.panelText) ?? theme.textColor
     }
