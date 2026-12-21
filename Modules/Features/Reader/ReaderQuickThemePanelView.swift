@@ -385,10 +385,20 @@ struct ReaderQuickThemePanelView: View {
             && resolution.customBackground == nil
             && resolution.theme == background
         return Button {
-            settings.appearanceBindReaderTheme = false
-            settings.setReaderDarkMode(background == .night, deviceIsDark: colorScheme == .dark)
-            if background != .night {
-                settings.readerCustomBackgroundID = nil
+            let targetDark = (background == .night)
+            if settings.appearanceBindReaderTheme {
+                let storage = ReaderBoundTheme.reading(background).storageValue
+                if targetDark {
+                    settings.appearanceBoundDarkReaderTheme = storage
+                } else {
+                    settings.appearanceBoundLightReaderTheme = storage
+                }
+                settings.setReaderDarkMode(targetDark, deviceIsDark: colorScheme == .dark)
+            } else {
+                settings.setReaderDarkMode(targetDark, deviceIsDark: colorScheme == .dark)
+                if !targetDark {
+                    settings.readerCustomBackgroundID = nil
+                }
             }
             readerTheme = background
         } label: {
@@ -958,16 +968,7 @@ struct ReaderQuickThemePanelView: View {
                         }
                     }
 
-                    if settings.appearanceBindReaderTheme {
-                        rowDivider
-                        compactToggle(
-                            "跟随装置深浅色",
-                            isOn: Binding(
-                                get: { settings.readerFollowSystemTheme },
-                                set: { applyFollowSystemAppearance($0) }
-                            )
-                        )
-                    }
+
                 }
             }
         }
