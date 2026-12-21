@@ -924,6 +924,39 @@ struct ReaderQuickThemePanelView: View {
                     compactToggle("保持屏幕常亮", isOn: $settings.readerKeepsScreenAwake)
                     rowDivider
                     compactToggle("自动接续阅读", isOn: $settings.readerAutoResume)
+                    rowDivider
+                    compactToggle(
+                        "早上自动关闭深色模式",
+                        isOn: Binding(
+                            get: { settings.autoDisableDarkModeEnabled },
+                            set: { settings.autoDisableDarkModeEnabled = $0 }
+                        )
+                    )
+                    if settings.autoDisableDarkModeEnabled {
+                        HStack {
+                            Text("关闭时间")
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(palette.textSecondary)
+                            Spacer()
+                            DatePicker(
+                                "",
+                                selection: Binding(
+                                    get: {
+                                        let cal = Calendar.current
+                                        let mins = settings.autoDisableDarkModeMinutes
+                                        return cal.date(bySettingHour: mins / 60, minute: mins % 60, second: 0, of: Date()) ?? Date()
+                                    },
+                                    set: { newDate in
+                                        let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                                        settings.autoDisableDarkModeMinutes = (comps.hour ?? 7) * 60 + (comps.minute ?? 0)
+                                    }
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+                            .labelsHidden()
+                            .tint(palette.accent)
+                        }
+                    }
 
                     if settings.appearanceBindReaderTheme {
                         rowDivider
