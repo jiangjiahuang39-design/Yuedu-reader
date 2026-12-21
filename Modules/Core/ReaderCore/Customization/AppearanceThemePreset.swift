@@ -466,18 +466,21 @@ struct AppearanceThemePreset: Identifiable, Hashable {
     )
 
     static var allDefaultPresets: [AppearanceThemePreset] {
-        [classic] + freeSolidPresets + bundledThemePacks
+        guard let warmPaper = freeSolidPresets.first else {
+            return [classic] + freeSolidPresets + bundledThemePacks
+        }
+        return [warmPaper, classic] + Array(freeSolidPresets.dropFirst()) + bundledThemePacks
     }
 
-    /// Low-saturation six-hue palette (blue/orange/green/purple/pink/gold).
+    /// Low-saturation six-hue palette (warm paper/orange/green/purple/pink/gold).
     /// IDs are stable storage keys — do not rename when display names change.
     static let freeSolidPresets: [AppearanceThemePreset] = [
         AppearanceThemePreset(
-            id: "ocean_blue", nameKey: "海霧藍",
-            displayName: nil,
-            background: hex(0xEAF2FC), text: hex(0x263443),
-            bar: hex(0xDCE9F8), accent: hex(0x3478F6), dialogue: hex(0xD4E4F7),
-            previewBackground: hex(0xDCE9F8),
+            id: "ocean_blue", nameKey: "暖紙",
+            displayName: "暖纸",
+            background: hex(0xF6F1E9), text: hex(0x312924),
+            bar: hex(0xEFE8DD), accent: hex(0xC87A4B), dialogue: hex(0xEFE0D2),
+            previewBackground: hex(0xEFE8DD),
             relativePreviewImagePath: nil, imagePaths: [],
             requiresPro: false, isImagePreset: false, isCustom: false
         ),
