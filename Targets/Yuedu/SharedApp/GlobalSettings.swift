@@ -3319,11 +3319,74 @@ class GlobalSettings {
     /// The 淺色／深色 tab picked. With 跟隨系統 off it is the app's appearance and stays;
     /// it used to be a preview there too, gone on leaving the page, and the appearance
     /// held since the switch was turned off could not be changed at all (2026-10-05).
+    // MARK: - Unified Light/Dark & Morning Auto-Disable
+
+    private static let autoDisableDarkModeEnabledKey = "yd_auto_disable_dark_mode_enabled"
+    private static let autoDisableDarkModeMinutesKey = "yd_auto_disable_dark_mode_minutes"
+    private static let lastAutoDisableDarkModeDateKey = "yd_last_auto_disable_dark_mode_date"
+
+    var autoDisableDarkModeEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.autoDisableDarkModeEnabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.autoDisableDarkModeEnabledKey) }
+    }
+
+    /// Minutes after midnight (default 420 = 07:00).
+    var autoDisableDarkModeMinutes: Int {
+        get {
+            let defaults = UserDefaults.standard
+            if defaults.object(forKey: Self.autoDisableDarkModeMinutesKey) == nil {
+                return 7 * 60
+            }
+            return max(0, min(23 * 60 + 59, defaults.integer(forKey: Self.autoDisableDarkModeMinutesKey)))
+        }
+        set {
+            let clamped = max(0, min(23 * 60 + 59, newValue))
+            UserDefaults.standard.set(clamped, forKey: Self.autoDisableDarkModeMinutesKey)
+        }
+    }
+
+    /// Switches both the App window appearance and the reader dark mode together.
+    func applyUnifiedDarkMode(_ isDark: Bool) {
+        let target: AppearanceColorScheme = isDark ? .dark : .light
+        if appearanceFollowsSystem { appearanceFollowsSystem = false }
+        if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
+        if appearanceOnScreen != target { appearanceOnScreen = target }
+        if readerFollowSystemTheme { readerFollowSystemTheme = false }
+        if readerDarkMode != isDark { readerDarkMode = isDark }
+    }
+
+    /// Turns dark mode off once per calendar day after the configured morning time.
+    func checkAutoDisableDarkModeIfNeeded(now: Date = Date()) {
+        guard autoDisableDarkModeEnabled else { return }
+        let isCurrentlyDark = readerDarkMode || (!appearanceFollowsSystem && appearancePinnedColorScheme == .dark)
+        guard isCurrentlyDark else { return }
+
+        let calendar = Calendar.current
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+        guard let year = comps.year, let month = comps.month, let day = comps.day,
+              let hour = comps.hour, let minute = comps.minute else { return }
+        let currentMinutes = hour * 60 + minute
+        guard currentMinutes >= autoDisableDarkModeMinutes else { return }
+
+        let todayKey = String(format: "%04d-%02d-%02d", year, month, day)
+        let lastKey = UserDefaults.standard.string(forKey: Self.lastAutoDisableDarkModeDateKey)
+        guard lastKey != todayKey else { return }
+
+        UserDefaults.standard.set(todayKey, forKey: Self.lastAutoDisableDarkModeDateKey)
+        applyUnifiedDarkMode(false)
+    }
+
     func pickAppearanceSlot(_ scheme: ColorScheme) {
         if appearanceFollowsSystem {
             appearanceSlotPreview = AppearanceColorScheme(scheme)
         } else {
+            let isDark = (scheme == .dark)
             appearancePinnedColorScheme = AppearanceColorScheme(scheme)
+            appearanceOnScreen = AppearanceColorScheme(scheme)
+            if readerDarkMode != isDark {
+                readerFollowSystemTheme = false
+                readerDarkMode = isDark
+            }
         }
     }
 
