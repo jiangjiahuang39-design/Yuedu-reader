@@ -128,10 +128,19 @@ struct ContentView: View {
         // the scene coming back hands over the appearance it comes back to.
         .onChange(of: effectiveColorScheme, initial: true) { _, scheme in
             gs.noteAppearanceOnScreen(scheme, in: scenePhase)
+            if scenePhase == .active {
+                let isDark = (scheme == .dark)
+                if gs.readerDarkMode != isDark {
+                    gs.readerDarkMode = isDark
+                }
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             SourcePerfTrace.span("content.scene.\(phase)", thresholdMs: 5) {
                 gs.noteAppearanceOnScreen(effectiveColorScheme, in: phase)
+                if phase == .active {
+                    gs.checkAutoDisableDarkModeIfNeeded()
+                }
             }
         }
         .font(DSFont.body)
