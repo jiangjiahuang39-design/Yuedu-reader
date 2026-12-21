@@ -78,11 +78,16 @@ extension GlobalSettings {
     /// hold. Without 綁定閱讀主題, where no switch shows, a mode set back to the device's
     /// appearance follows it again.
     func setReaderDarkMode(_ isDark: Bool, deviceIsDark: Bool) {
-        let target: AppearanceColorScheme = isDark ? .dark : .light
-        if appearanceFollowsSystem { appearanceFollowsSystem = false }
-        if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
-        if appearanceOnScreen != target { appearanceOnScreen = target }
-        if readerFollowSystemTheme { readerFollowSystemTheme = false }
+        if appearanceBindReaderTheme {
+            if isDark != deviceIsDark, readerFollowSystemTheme { readerFollowSystemTheme = false }
+            if !appearanceFollowsSystem {
+                let target: AppearanceColorScheme = isDark ? .dark : .light
+                if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
+                if appearanceOnScreen != target { appearanceOnScreen = target }
+            }
+        } else {
+            setReaderFollowsDeviceByItself(isDark == deviceIsDark)
+        }
         if readerDarkMode != isDark { readerDarkMode = isDark }
     }
 
