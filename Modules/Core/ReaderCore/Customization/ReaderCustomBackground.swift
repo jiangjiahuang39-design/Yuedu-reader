@@ -92,7 +92,24 @@ enum ReaderCustomBackgroundLibrary {
 
     /// Built-in preset reading backgrounds shown alongside the four `ReaderTheme` tiles.
     /// Fixed UUIDs keep selections stable across launches without polluting iCloud sync.
+    static let warmWhitePresetID = UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000007")!
+    static let warmGrayPresetID = UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000008")!
+
     static let builtInPresets: [ReaderCustomBackground] = [
+        ReaderCustomBackground(
+            id: warmWhitePresetID,
+            name: "暖白",
+            colorHex: 0xF6F1E9,
+            textColorHex: 0x312924,
+            isDark: false
+        ),
+        ReaderCustomBackground(
+            id: warmGrayPresetID,
+            name: "暖灰",
+            colorHex: 0x22201E,
+            textColorHex: 0xDDD5CB,
+            isDark: true
+        ),
         ReaderCustomBackground(
             id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000001")!,
             name: "纸张",
