@@ -456,8 +456,8 @@ struct AppearanceThemePreset: Identifiable, Hashable {
     /// Selecting it applies no tint override (see `ContentView`); the colors
     /// here only drive the preview tile and serve as a base for custom copies.
     static let classic = AppearanceThemePreset(
-        id: classicID, nameKey: "默認",
-        displayName: nil,
+        id: classicID, nameKey: "海洋藍",
+        displayName: "海洋蓝",
         background: hex(0xF4F5F7), text: hex(0x333333),
         bar: .white, accent: hex(0x007AFF), dialogue: hex(0xD8E9FB),
         previewBackground: .white,
@@ -476,8 +476,8 @@ struct AppearanceThemePreset: Identifiable, Hashable {
     /// IDs are stable storage keys — do not rename when display names change.
     static let freeSolidPresets: [AppearanceThemePreset] = [
         AppearanceThemePreset(
-            id: "ocean_blue", nameKey: "暖紙",
-            displayName: "暖纸",
+            id: "ocean_blue", nameKey: "默認",
+            displayName: "默认",
             background: hex(0xF6F1E9), text: hex(0x312924),
             bar: hex(0xEFE8DD), accent: hex(0xC87A4B), dialogue: hex(0xEFE0D2),
             previewBackground: hex(0xEFE8DD),
