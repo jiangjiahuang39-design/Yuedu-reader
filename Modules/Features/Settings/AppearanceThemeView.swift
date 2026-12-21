@@ -298,8 +298,11 @@ struct AppearanceThemeView: View {
             LazyVGrid(columns: gridColumns, spacing: DSSpacing.lg) {
                 // As coloured in 顏色與字體, not as shipped: the tile's dot and the ring
                 // round the selected one are 強調色, so an edited accent shows here too.
+                if let warmPaper = AppearanceThemePreset.freeSolidPresets.first {
+                    themeOption(settings.builtInThemePreset(warmPaper, isProActive: isProActive))
+                }
                 themeOption(settings.builtInThemePreset(AppearanceThemePreset.classic, isProActive: isProActive))
-                ForEach(AppearanceThemePreset.freeSolidPresets) { preset in
+                ForEach(Array(AppearanceThemePreset.freeSolidPresets.dropFirst())) { preset in
                     themeOption(settings.builtInThemePreset(preset, isProActive: isProActive))
                 }
                 newThemeButton
