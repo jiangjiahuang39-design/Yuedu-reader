@@ -128,7 +128,7 @@ struct ContentView: View {
         // the scene coming back hands over the appearance it comes back to.
         .onChange(of: effectiveColorScheme, initial: true) { _, scheme in
             gs.noteAppearanceOnScreen(scheme, in: scenePhase)
-            if scenePhase == .active {
+            if scenePhase == .active, gs.appearanceBindReaderTheme, gs.appearanceSlotPreview == nil {
                 let isDark = (scheme == .dark)
                 if gs.readerDarkMode != isDark {
                     gs.readerDarkMode = isDark
