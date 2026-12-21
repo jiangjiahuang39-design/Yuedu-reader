@@ -565,7 +565,7 @@ class GlobalSettings {
     static let defaultBookshelfCoverCornerRadius: Double = 8
     /// "默認" (classic) — the app's original look; also the fallback when a
     /// selected Pro theme becomes unavailable (entitlement lapse / deletion).
-    nonisolated static let defaultAppearanceThemeID = AppearanceThemePreset.classicID
+    nonisolated static let defaultAppearanceThemeID = "ocean_blue"
     static let defaultAppearanceFollowsSystem = true
     private static let appearanceThemeIDKey = "yd_appearance_theme_id"
     private static let appearanceDarkThemeIDKey = "yd_appearance_dark_theme_id"
@@ -2665,15 +2665,15 @@ class GlobalSettings {
         appearanceOnScreen = AppearanceColorScheme(
             storageValue: UserDefaults.standard.string(forKey: Self.appearanceOnScreenKey)
         )
-        appearanceBindReaderTheme = UserDefaults.standard.bool(forKey: Self.appearanceBindReaderThemeKey)
-        // Defaults reproduce what binding did before it was configurable: the
-        // appearance theme paints the reader in light mode, dark mode is 黑色.
+        appearanceBindReaderTheme =
+            (UserDefaults.standard.object(forKey: Self.appearanceBindReaderThemeKey) as? Bool) ?? true
+        // Default to 暖白 (light) and 暖灰 (dark) so fresh installs match the warm theme.
         appearanceBoundLightReaderTheme =
             UserDefaults.standard.string(forKey: Self.appearanceBoundLightReaderThemeKey)
-            ?? ReaderBoundTheme.followAppearanceTheme.storageValue
+            ?? ReaderBoundTheme.custom(ReaderCustomBackgroundLibrary.warmWhitePresetID).storageValue
         appearanceBoundDarkReaderTheme =
             UserDefaults.standard.string(forKey: Self.appearanceBoundDarkReaderThemeKey)
-            ?? ReaderBoundTheme.reading(.night).storageValue
+            ?? ReaderBoundTheme.custom(ReaderCustomBackgroundLibrary.warmGrayPresetID).storageValue
         launchImageEnabled = UserDefaults.standard.bool(forKey: Self.launchImageEnabledKey)
         launchImageLightFileName = UserDefaults.standard.string(forKey: Self.launchImageLightFileNameKey)
         launchImageDarkFileName = UserDefaults.standard.string(forKey: Self.launchImageDarkFileNameKey)
