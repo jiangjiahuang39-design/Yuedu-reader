@@ -3383,8 +3383,7 @@ class GlobalSettings {
             let isDark = (scheme == .dark)
             appearancePinnedColorScheme = AppearanceColorScheme(scheme)
             appearanceOnScreen = AppearanceColorScheme(scheme)
-            if readerDarkMode != isDark {
-                readerFollowSystemTheme = false
+            if appearanceBindReaderTheme, readerDarkMode != isDark {
                 readerDarkMode = isDark
             }
         }
