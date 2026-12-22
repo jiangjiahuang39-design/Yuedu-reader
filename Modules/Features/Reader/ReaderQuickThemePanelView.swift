@@ -399,7 +399,7 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
             AppearanceThemePreset.activeReaderTheme = nil
-            withAnimation(.easeInOut(duration: 0.24)) {
+            withAnimation(.easeInOut(duration: 0.45)) {
                 readerTheme = background
             }
         } label: {
