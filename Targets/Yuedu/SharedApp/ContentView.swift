@@ -123,6 +123,9 @@ struct ContentView: View {
         .tint(appearanceTheme?.accentColor)
         .accentColor(appearanceTheme?.accentColor)
         .preferredColorScheme(preferredAppearanceColorScheme)
+        .onChange(of: preferredAppearanceColorScheme, initial: true) { _, _ in
+            gs.applyWindowInterfaceStyle()
+        }
         // While 單獨設定深色主題 is on, the appearance on screen picks whose theme is worn.
         // Not in the background, where the light／dark is the app-switcher snapshots';
         // the scene coming back hands over the appearance it comes back to.
