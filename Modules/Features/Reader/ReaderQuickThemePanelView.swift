@@ -166,11 +166,7 @@ struct ReaderPanelPalette {
 
     @MainActor
     static func isDarkBackground(theme: ReaderTheme, settings: GlobalSettings) -> Bool {
-        let resolution = settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: theme)
-        if let custom = resolution.customBackground {
-            return custom.isDark
-        }
-        return resolution.theme == .night
+        settings.readerDarkMode
     }
 }
 
@@ -198,18 +194,15 @@ struct ReaderQuickThemePanelView: View {
     @State private var isDraggingBrightness = false
     @Namespace private var tabNamespace
 
-    /// Slimmer fixed height now that bottom quick action buttons moved out.
-    private static let fixedPanelDetentHeight: CGFloat = 414
+    /// Slimmer fixed height now that header title and morning auto-disable moved out.
+    private static let fixedPanelDetentHeight: CGFloat = 382
 
     private var currentResolution: ReaderBackgroundResolution {
         settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: readerTheme)
     }
 
     private var isDarkPanel: Bool {
-        if let custom = currentResolution.customBackground {
-            return custom.isDark
-        }
-        return currentResolution.theme == .night
+        settings.readerDarkMode
     }
 
     private var palette: ReaderPanelPalette {
@@ -283,10 +276,6 @@ struct ReaderQuickThemePanelView: View {
                 .fill(palette.textSecondary.opacity(0.38))
                 .frame(width: 38, height: 4)
                 .accessibilityHidden(true)
-
-            Text("主题设置")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(palette.textPrimary)
 
             segmentedTabBar
         }
@@ -399,7 +388,7 @@ struct ReaderQuickThemePanelView: View {
                 }
             }
             AppearanceThemePreset.activeReaderTheme = nil
-            withAnimation(.easeInOut(duration: 1.05)) {
+            withAnimation(.easeInOut(duration: 0.24)) {
                 readerTheme = background
             }
         } label: {
@@ -935,41 +924,6 @@ struct ReaderQuickThemePanelView: View {
                     compactToggle("保持屏幕常亮", isOn: $settings.readerKeepsScreenAwake)
                     rowDivider
                     compactToggle("自动接续阅读", isOn: $settings.readerAutoResume)
-                    rowDivider
-                    compactToggle(
-                        "早上自动关闭深色模式",
-                        isOn: Binding(
-                            get: { settings.autoDisableDarkModeEnabled },
-                            set: { settings.autoDisableDarkModeEnabled = $0 }
-                        )
-                    )
-                    if settings.autoDisableDarkModeEnabled {
-                        HStack {
-                            Text("关闭时间")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(palette.textSecondary)
-                            Spacer()
-                            DatePicker(
-                                "",
-                                selection: Binding(
-                                    get: {
-                                        let cal = Calendar.current
-                                        let mins = settings.autoDisableDarkModeMinutes
-                                        return cal.date(bySettingHour: mins / 60, minute: mins % 60, second: 0, of: Date()) ?? Date()
-                                    },
-                                    set: { newDate in
-                                        let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
-                                        settings.autoDisableDarkModeMinutes = (comps.hour ?? 7) * 60 + (comps.minute ?? 0)
-                                    }
-                                ),
-                                displayedComponents: .hourAndMinute
-                            )
-                            .labelsHidden()
-                            .tint(palette.accent)
-                        }
-                    }
-
-
                 }
             }
         }
@@ -1037,7 +991,7 @@ struct ReaderTypographyPanelView: View {
     @State private var selectedTab: ReaderTypographyTab = .body
     @Namespace private var tabNamespace
 
-    private static let fixedPanelDetentHeight: CGFloat = 438
+    private static let fixedPanelDetentHeight: CGFloat = 406
 
     private var palette: ReaderPanelPalette {
         ReaderPanelPalette(isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings))
@@ -1050,10 +1004,6 @@ struct ReaderTypographyPanelView: View {
                     .fill(palette.textSecondary.opacity(0.38))
                     .frame(width: 38, height: 4)
                     .accessibilityHidden(true)
-
-                Text("排版设置")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
 
                 typographyTabBar
             }
