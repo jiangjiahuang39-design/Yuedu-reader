@@ -3391,6 +3391,9 @@ class GlobalSettings {
         appearanceSlotPreview = nil
         guard let pinned else {
             appearanceFollowsSystem = true
+            if appearanceBindReaderTheme {
+                readerFollowSystemTheme = true
+            }
             return
         }
         let isDark = (pinned == .dark)
@@ -3398,8 +3401,11 @@ class GlobalSettings {
         appearanceFollowsSystem = false
         appearancePinnedColorScheme = target
         appearanceOnScreen = target
-        if appearanceBindReaderTheme, readerDarkMode != isDark {
-            readerDarkMode = isDark
+        if appearanceBindReaderTheme {
+            readerFollowSystemTheme = false
+            if readerDarkMode != isDark {
+                readerDarkMode = isDark
+            }
         }
     }
 
