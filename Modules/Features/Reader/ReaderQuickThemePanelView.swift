@@ -398,7 +398,10 @@ struct ReaderQuickThemePanelView: View {
                     settings.readerCustomBackgroundID = nil
                 }
             }
-            readerTheme = background
+            AppearanceThemePreset.activeReaderTheme = nil
+            withAnimation(.easeInOut(duration: 0.24)) {
+                readerTheme = background
+            }
         } label: {
             paperBackgroundCard(
                 fill: background.previewBackgroundColor,
@@ -1005,11 +1008,16 @@ struct ReaderQuickThemePanelView: View {
     }
 
     private func wear(_ background: ReaderCustomBackground) {
-        readerTheme = settings.wearReaderCustomBackground(
-            background,
-            over: readerTheme,
-            deviceIsDark: colorScheme == .dark
-        )
+        // Apply the preset BEFORE updating readerTheme so .white -> .night never
+        // renders one intermediate frame of pure black (#000000).
+        AppearanceThemePreset.activeReaderTheme = settings.readerBackgroundPreset(for: background)
+        withAnimation(.easeInOut(duration: 0.24)) {
+            readerTheme = settings.wearReaderCustomBackground(
+                background,
+                over: readerTheme,
+                deviceIsDark: colorScheme == .dark
+            )
+        }
     }
 
     private func pageTurnTitleKey(for option: ReaderQuickPageTurnOption) -> String {
