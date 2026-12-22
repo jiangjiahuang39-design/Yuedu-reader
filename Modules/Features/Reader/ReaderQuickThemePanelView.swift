@@ -385,18 +385,16 @@ struct ReaderQuickThemePanelView: View {
             && resolution.customBackground == nil
             && resolution.theme == background
         return Button {
-            let targetDark = (background == .night)
             if settings.appearanceBindReaderTheme {
+                let currentDark = settings.readerDarkMode
                 let storage = ReaderBoundTheme.reading(background).storageValue
-                if targetDark {
+                if currentDark {
                     settings.appearanceBoundDarkReaderTheme = storage
                 } else {
                     settings.appearanceBoundLightReaderTheme = storage
                 }
-                settings.setReaderDarkMode(targetDark, deviceIsDark: colorScheme == .dark)
             } else {
-                settings.setReaderDarkMode(targetDark, deviceIsDark: colorScheme == .dark)
-                if !targetDark {
+                if background != .night {
                     settings.readerCustomBackgroundID = nil
                 }
             }
