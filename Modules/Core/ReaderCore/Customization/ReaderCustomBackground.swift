@@ -134,8 +134,8 @@ enum ReaderCustomBackgroundLibrary {
         ReaderCustomBackground(
             id: UUID(uuidString: "A1B2C3D4-0001-4000-8000-000000000004")!,
             name: "暗蓝派",
-            colorHex: 0x2D3748,
-            textColorHex: 0xCFD8E3,
+            colorHex: 0x415026,
+            textColorHex: 0xFFF6E6,
             isDark: true
         ),
         ReaderCustomBackground(
