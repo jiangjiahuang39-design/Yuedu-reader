@@ -157,15 +157,14 @@ extension GlobalSettings {
         deviceIsDark: Bool
     ) -> ReaderTheme {
         if appearanceBindReaderTheme {
-            let targetDark = background.isDark
+            let currentDark = readerDarkMode
             let storage = ReaderBoundTheme.custom(background.id).storageValue
-            if targetDark {
+            if currentDark {
                 appearanceBoundDarkReaderTheme = storage
             } else {
                 appearanceBoundLightReaderTheme = storage
             }
-            setReaderDarkMode(targetDark, deviceIsDark: deviceIsDark)
-            return readerBackgroundResolution(mode: targetDark ? .dark : .light, wornTheme: current).theme
+            return readerBackgroundResolution(mode: currentDark ? .dark : .light, wornTheme: current).theme
         }
         // When binding is off, keep the original independent reader background behavior.
         setReaderDarkMode(false, deviceIsDark: deviceIsDark)
