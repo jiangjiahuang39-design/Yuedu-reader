@@ -925,6 +925,11 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
         let coord = context.coordinator
         let wasPresented = coord.lastPresented
         let oldOrder = coord.lastOrder
+        let becamePresented = isPresented && !wasPresented
+        let appearanceChanged =
+            becamePresented
+            || !coord.parent.selectedRowColor.isEqual(selectedRowColor)
+            || !coord.parent.separatorColor.isEqual(separatorColor)
         let dataChanged =
             coord.parent.chapters.count != chapters.count
             || coord.parent.chapters.first?.id != chapters.first?.id
@@ -943,11 +948,9 @@ private struct FastTOCTableView<RowContent: View>: UIViewRepresentable {
             tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
         }
 
-        if dataChanged {
+        if dataChanged || appearanceChanged {
             tableView.reloadData()
         }
-
-        let becamePresented = isPresented && !wasPresented
         let orderChanged = isPresented && oldOrder != order
         if (becamePresented || orderChanged || (!coord.didInitialScroll && !chapters.isEmpty)),
            let targetChapterIndex,
