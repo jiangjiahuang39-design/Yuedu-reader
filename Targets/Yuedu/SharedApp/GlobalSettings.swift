@@ -3348,6 +3348,24 @@ class GlobalSettings {
         }
     }
 
+    /// Applies the pinned appearance immediately on active UIKit windows so already-pushed
+    /// screens (like 外观主题) redraw right away instead of waiting for a navigation pop.
+    func applyWindowInterfaceStyle() {
+        let style: UIUserInterfaceStyle
+        if appearanceFollowsSystem {
+            style = .unspecified
+        } else {
+            style = appearancePinnedColorScheme == .dark ? .dark : .light
+        }
+        DispatchQueue.main.async {
+            for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+                for window in scene.windows where window.overrideUserInterfaceStyle != style {
+                    window.overrideUserInterfaceStyle = style
+                }
+            }
+        }
+    }
+
     /// Switches both the App window appearance and the reader dark mode together.
     func applyUnifiedDarkMode(_ isDark: Bool) {
         let target: AppearanceColorScheme = isDark ? .dark : .light
@@ -3356,6 +3374,7 @@ class GlobalSettings {
         if appearanceOnScreen != target { appearanceOnScreen = target }
         if readerFollowSystemTheme { readerFollowSystemTheme = false }
         if readerDarkMode != isDark { readerDarkMode = isDark }
+        applyWindowInterfaceStyle()
     }
 
     /// Turns dark mode off once per calendar day after the configured morning time.
@@ -3394,6 +3413,7 @@ class GlobalSettings {
             if appearanceBindReaderTheme {
                 readerFollowSystemTheme = true
             }
+            applyWindowInterfaceStyle()
             return
         }
         let isDark = (pinned == .dark)
@@ -3407,6 +3427,7 @@ class GlobalSettings {
                 readerDarkMode = isDark
             }
         }
+        applyWindowInterfaceStyle()
     }
 
     func effectiveAppearanceColorScheme(systemColorScheme: ColorScheme) -> ColorScheme {
