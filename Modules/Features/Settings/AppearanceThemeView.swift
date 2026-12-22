@@ -183,6 +183,32 @@ struct AppearanceThemeView: View {
             Toggle(isOn: $settings.appearanceBindReaderTheme) {
                 SettingsRowLabel("跟随阅读主题", systemImage: "book")
             }
+            Toggle(
+                isOn: Binding(
+                    get: { settings.autoDisableDarkModeEnabled },
+                    set: { settings.autoDisableDarkModeEnabled = $0 }
+                )
+            ) {
+                SettingsRowLabel("早上自动关闭深色模式", systemImage: "sunrise")
+            }
+            if settings.autoDisableDarkModeEnabled {
+                DatePicker(
+                    selection: Binding(
+                        get: {
+                            let cal = Calendar.current
+                            let mins = settings.autoDisableDarkModeMinutes
+                            return cal.date(bySettingHour: mins / 60, minute: mins % 60, second: 0, of: Date()) ?? Date()
+                        },
+                        set: { newDate in
+                            let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                            settings.autoDisableDarkModeMinutes = (comps.hour ?? 7) * 60 + (comps.minute ?? 0)
+                        }
+                    ),
+                    displayedComponents: .hourAndMinute
+                ) {
+                    SettingsRowLabel("关闭时间", systemImage: "clock")
+                }
+            }
         } header: {
             Text(localized("主題切換"))
                 .foregroundStyle(DSColor.textSecondary)
@@ -194,6 +220,7 @@ struct AppearanceThemeView: View {
         }
         .interfaceSectionSurface()
         .animation(reduceMotion ? nil : DSAnimation.standard, value: settings.appearanceBindReaderTheme)
+        .animation(reduceMotion ? nil : DSAnimation.standard, value: settings.autoDisableDarkModeEnabled)
     }
 
     /// What surrounds the content: the reader's chrome, the tab bar, the bookshelf grid
