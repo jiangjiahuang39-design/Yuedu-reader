@@ -15,10 +15,12 @@ extension ReaderView {
             .environment(\.colorScheme, readerColorScheme)
     }
 
+    var topBarPalette: ReaderPanelPalette {
+        ReaderPanelPalette.make(theme: readerTheme, settings: settings)
+    }
+
     var modernTopBar: some View {
-        let panelPalette = ReaderPanelPalette(
-            isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings)
-        )
+        let panelPalette = topBarPalette
         return ZStack {
             HStack {
                 modernBackButton
@@ -60,7 +62,7 @@ extension ReaderView {
     /// so neither inherits it from the bottom bar's environment. Pinning only the bottom bar
     /// put a light book card over a dark bottom bar (feedback #78).
     var readerColorScheme: ColorScheme {
-        settings.readerDarkMode ? .dark : .light
+        ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings) ? .dark : .light
     }
 
     // MARK: - Top chrome
@@ -117,7 +119,7 @@ extension ReaderView {
             } else {
                 Label(localized("退出閱讀"), systemImage: ReaderChromeControlItem.back.defaultSystemImage)
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(modernPalette.topIcon)
+                    .foregroundStyle(topBarPalette.textPrimary)
             }
         }
         .accessibilityIdentifier("reader_back_button")
@@ -142,10 +144,10 @@ extension ReaderView {
             VStack(spacing: 0) {
                 Text(modernBookTitle)
                     .font(DSFont.subheadline)
-                    .foregroundStyle(modernPalette.topIcon)
+                    .foregroundStyle(topBarPalette.textPrimary)
                 Text(modernSourceText)
                     .font(DSFont.caption2)
-                    .foregroundStyle(modernPalette.topIcon.opacity(0.62))
+                    .foregroundStyle(topBarPalette.textPrimary.opacity(0.62))
             }
             .lineLimit(1)
             .frame(minWidth: DSLayout.readerModernTitleMinWidth)
@@ -227,7 +229,7 @@ extension ReaderView {
         )
         .clipShape(Circle())
         // A hairline keeps a pale cover from dissolving into a pale page.
-        .overlay(Circle().stroke(modernPalette.topIcon.opacity(0.25), lineWidth: 0.5))
+        .overlay(Circle().stroke(topBarPalette.textPrimary.opacity(0.25), lineWidth: 0.5))
         .contentShape(Circle())
     }
 
