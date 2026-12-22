@@ -80,17 +80,38 @@ private enum ReaderTypographyTab: String, CaseIterable, Identifiable {
 /// black-to-blue flash on first presentation).
 struct ReaderPanelPalette {
     let isDark: Bool
+    var tintBackground: UIColor? = nil
+
+    private static func blended(_ base: UIColor, with tint: UIColor?, weight: CGFloat) -> UIColor {
+        guard let tint else { return base }
+        var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
+        var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0, ta: CGFloat = 0
+        guard base.getRed(&br, green: &bg, blue: &bb, alpha: &ba),
+              tint.getRed(&tr, green: &tg, blue: &tb, alpha: &ta) else {
+            return base
+        }
+        let w = max(0, min(1, weight))
+        return UIColor(
+            red: br * (1 - w) + tr * w,
+            green: bg * (1 - w) + tg * w,
+            blue: bb * (1 - w) + tb * w,
+            alpha: 1
+        )
+    }
 
     var panelTint: Color {
-        isDark
-            ? Color(red: 0.13, green: 0.12, blue: 0.11).opacity(0.86)
-            : Color(red: 0.96, green: 0.94, blue: 0.91).opacity(0.86)
+        let base = isDark
+            ? UIColor(red: 0.13, green: 0.12, blue: 0.11, alpha: 1)
+            : UIColor(red: 0.96, green: 0.94, blue: 0.91, alpha: 1)
+        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.38)).opacity(0.86)
     }
 
     var barTint: Color {
-        isDark
-            ? Color(red: 0.13, green: 0.12, blue: 0.11).opacity(0.82)
-            : Color(red: 0.96, green: 0.94, blue: 0.91).opacity(0.84)
+        let base = isDark
+            ? UIColor(red: 0.13, green: 0.12, blue: 0.11, alpha: 1)
+            : UIColor(red: 0.96, green: 0.94, blue: 0.91, alpha: 1)
+        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.42))
+            .opacity(isDark ? 0.84 : 0.85)
     }
 
     var panelBorder: Color {
@@ -112,9 +133,10 @@ struct ReaderPanelPalette {
     }
 
     var controlFill: Color {
-        isDark
-            ? Color(red: 0.24, green: 0.22, blue: 0.20).opacity(0.92)
-            : Color(red: 0.99, green: 0.97, blue: 0.94).opacity(0.92)
+        let base = isDark
+            ? UIColor(red: 0.24, green: 0.22, blue: 0.20, alpha: 1)
+            : UIColor(red: 0.99, green: 0.97, blue: 0.94, alpha: 1)
+        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.26)).opacity(0.92)
     }
 
     var controlBorder: Color {
@@ -166,7 +188,20 @@ struct ReaderPanelPalette {
 
     @MainActor
     static func isDarkBackground(theme: ReaderTheme, settings: GlobalSettings) -> Bool {
-        settings.readerDarkMode
+        let resolution = settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: theme)
+        if let custom = resolution.customBackground {
+            return custom.isDark
+        }
+        return resolution.theme == .night
+    }
+
+    @MainActor
+    static func make(theme: ReaderTheme, settings: GlobalSettings) -> ReaderPanelPalette {
+        let resolution = settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: theme)
+        let isDark = resolution.customBackground?.isDark ?? (resolution.theme == .night)
+        let tint = resolution.customBackground.map { AppearanceThemePreset.hex($0.colorHex) }
+            ?? resolution.theme.uiBackgroundColor
+        return ReaderPanelPalette(isDark: isDark, tintBackground: tint)
     }
 }
 
@@ -201,12 +236,8 @@ struct ReaderQuickThemePanelView: View {
         settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: readerTheme)
     }
 
-    private var isDarkPanel: Bool {
-        settings.readerDarkMode
-    }
-
     private var palette: ReaderPanelPalette {
-        ReaderPanelPalette(isDark: isDarkPanel)
+        ReaderPanelPalette.make(theme: readerTheme, settings: settings)
     }
 
     var body: some View {
@@ -994,7 +1025,7 @@ struct ReaderTypographyPanelView: View {
     private static let fixedPanelDetentHeight: CGFloat = 406
 
     private var palette: ReaderPanelPalette {
-        ReaderPanelPalette(isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings))
+        ReaderPanelPalette.make(theme: readerTheme, settings: settings)
     }
 
     var body: some View {
