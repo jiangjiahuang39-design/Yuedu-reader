@@ -494,6 +494,20 @@ struct ReaderView: View {
     /// place that applies it, so the button's symbol, which reads the mode, and the page
     /// cannot part ways (reported 2026-09-30: switched by hand the symbol stayed as it
     /// was, and a change of appearance moved the symbol without the page).
+    private func applyAppearanceFadeTransition() {
+        guard !accessibilityReduceMotion,
+              let windowScene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+              let window = windowScene.windows.first(where: { $0.isKeyWindow }) else { return }
+        let transition = CATransition()
+        transition.type = .fade
+        transition.duration = 0.24
+        transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        transition.isRemovedOnCompletion = true
+        window.layer.add(transition, forKey: "readerThemeCrossfade")
+    }
+
     func syncActiveThemePreset() {
         let resolution = readerBackgroundResolution
         var preset: AppearanceThemePreset?
@@ -513,16 +527,14 @@ struct ReaderView: View {
             AppearanceThemePreset.activeReaderTheme = preset
         }
         if readerConfig.theme != resolution.theme {
-            // The theme write flows through the unified settings observation, which
-            // classifies it as an appearance refresh on its own.
+            // Smooth cross-dissolve on the reader window so UIKit CoreText page surfaces
+            // transition softly instead of snapping between light and dark backgrounds.
+            applyAppearanceFadeTransition()
             readerConfig.theme = resolution.theme
             return
         }
-        // A preset-only change moves no observed property, so nothing else would notice
-        // that the palette is different — submit the appearance refresh explicitly.
-        // (`ReaderConfig.refresh` no longer exists; every refresh goes through the one
-        // pipeline entry.)
         guard presetChanged else { return }
+        applyAppearanceFadeTransition()
         submitReaderRefresh(intent: .appearance)
     }
 
