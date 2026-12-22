@@ -84,6 +84,7 @@ extension GlobalSettings {
             if appearanceFollowsSystem { appearanceFollowsSystem = false }
             if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
             if appearanceOnScreen != target { appearanceOnScreen = target }
+            applyWindowInterfaceStyle()
         } else {
             setReaderFollowsDeviceByItself(isDark == deviceIsDark)
         }
