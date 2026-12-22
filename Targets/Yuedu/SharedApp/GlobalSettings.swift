@@ -3301,7 +3301,7 @@ class GlobalSettings {
     /// Whether 外觀主題 shows its 淺色／深色 tab: to pick the dark slot's theme, and with
     /// 跟隨系統 off to pick the appearance itself — off, nothing else can (2026-10-05).
     var showsAppearanceSlotTab: Bool {
-        appearanceUsesSeparateDarkTheme || !appearanceFollowsSystem
+        true
     }
 
     /// The 淺色／深色 tab's value. `windowColorScheme` is the scheme the page is drawn in.
@@ -3377,15 +3377,14 @@ class GlobalSettings {
     }
 
     func pickAppearanceSlot(_ scheme: ColorScheme) {
-        if appearanceFollowsSystem {
-            appearanceSlotPreview = AppearanceColorScheme(scheme)
-        } else {
-            let isDark = (scheme == .dark)
-            appearancePinnedColorScheme = AppearanceColorScheme(scheme)
-            appearanceOnScreen = AppearanceColorScheme(scheme)
-            if appearanceBindReaderTheme, readerDarkMode != isDark {
-                readerDarkMode = isDark
-            }
+        let isDark = (scheme == .dark)
+        let target = AppearanceColorScheme(scheme)
+        appearanceFollowsSystem = false
+        appearanceSlotPreview = nil
+        appearancePinnedColorScheme = target
+        appearanceOnScreen = target
+        if appearanceBindReaderTheme, readerDarkMode != isDark {
+            readerDarkMode = isDark
         }
     }
 
