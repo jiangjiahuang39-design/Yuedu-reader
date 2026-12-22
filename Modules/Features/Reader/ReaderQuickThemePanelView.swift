@@ -103,14 +103,14 @@ struct ReaderPanelPalette {
         let base = isDark
             ? UIColor(red: 0.13, green: 0.12, blue: 0.11, alpha: 1)
             : UIColor(red: 0.96, green: 0.94, blue: 0.91, alpha: 1)
-        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.38)).opacity(0.86)
+        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.56)).opacity(0.86)
     }
 
     var barTint: Color {
         let base = isDark
             ? UIColor(red: 0.13, green: 0.12, blue: 0.11, alpha: 1)
             : UIColor(red: 0.96, green: 0.94, blue: 0.91, alpha: 1)
-        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.42))
+        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.62))
             .opacity(isDark ? 0.84 : 0.85)
     }
 
@@ -136,7 +136,7 @@ struct ReaderPanelPalette {
         let base = isDark
             ? UIColor(red: 0.24, green: 0.22, blue: 0.20, alpha: 1)
             : UIColor(red: 0.99, green: 0.97, blue: 0.94, alpha: 1)
-        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.26)).opacity(0.92)
+        return Color(uiColor: Self.blended(base, with: tintBackground, weight: 0.40)).opacity(0.92)
     }
 
     var controlBorder: Color {
