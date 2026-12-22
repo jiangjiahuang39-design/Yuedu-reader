@@ -174,22 +174,22 @@ struct AppearanceThemeView: View {
     /// each of the reader's two modes wears.
     private var lightDarkSection: some View {
         Section {
-            Toggle(isOn: appearanceFollowsSystemBinding) {
-                SettingsRowLabel(localized("跟隨系統"), systemImage: "circle.lefthalf.filled")
+            Picker("外观模式", selection: appAppearanceModeBinding) {
+                Text("自动").tag(AppearanceModeSelection.auto)
+                Text("浅色").tag(AppearanceModeSelection.light)
+                Text("深色").tag(AppearanceModeSelection.dark)
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("外观模式")
             Toggle(isOn: $settings.appearanceUsesSeparateDarkTheme) {
                 SettingsRowLabel(localized("單獨設定深色主題"), systemImage: "moon")
             }
             Toggle(isOn: $settings.appearanceBindReaderTheme) {
                 SettingsRowLabel("跟随阅读主题", systemImage: "book")
             }
-            Toggle(
-                isOn: Binding(
-                    get: { settings.autoDisableDarkModeEnabled },
-                    set: { settings.autoDisableDarkModeEnabled = $0 }
-                )
-            ) {
-                SettingsRowLabel("早上自动关闭深色模式", systemImage: "sunrise")
+            Toggle(isOn: $settings.autoDisableDarkModeEnabled) {
+                SettingsRowLabel("白天自动关闭深色模式", systemImage: "sunrise")
             }
             if settings.autoDisableDarkModeEnabled {
                 DatePicker(
@@ -419,11 +419,7 @@ struct AppearanceThemeView: View {
             .pickerStyle(.segmented)
             .accessibilityLabel(localized("主題外觀"))
 
-            Text(localized(
-                settings.appearanceFollowsSystem
-                    ? "深色分頁會以深色主題預覽整個介面，選的是同一批主題的深色版本。"
-                    : "跟隨系統關閉時，App 固定使用這裡選的淺色或深色。"
-            ))
+            Text("选择要配置的浅色或深色主题，不会改变 App 当前的深浅色模式。")
                 .font(DSFont.caption)
                 .foregroundStyle(DSColor.textSecondary)
         }
@@ -543,15 +539,24 @@ struct AppearanceThemeView: View {
         }
     }
 
-    private var appearanceFollowsSystemBinding: Binding<Bool> {
+    private enum AppearanceModeSelection: Hashable {
+        case auto
+        case light
+        case dark
+    }
+
+    private var appAppearanceModeBinding: Binding<AppearanceModeSelection> {
         Binding(
-            get: { settings.appearanceFollowsSystem },
-            set: {
-                // Turned off, the appearance on the tab — previewed or not — is kept.
-                settings.setAppearanceFollowsSystem(
-                    $0,
-                    currentColorScheme: editingScheme
-                )
+            get: {
+                if settings.appearanceFollowsSystem { return .auto }
+                return settings.appearancePinnedColorScheme == .dark ? .dark : .light
+            },
+            set: { mode in
+                switch mode {
+                case .auto: settings.setAppAppearanceMode(nil)
+                case .light: settings.setAppAppearanceMode(.light)
+                case .dark: settings.setAppAppearanceMode(.dark)
+                }
             }
         )
     }
