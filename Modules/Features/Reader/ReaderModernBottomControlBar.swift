@@ -76,7 +76,7 @@ struct ReaderModernBottomControlBar: View {
     }
 
     private var panelPalette: ReaderPanelPalette {
-        ReaderPanelPalette(isDark: ReaderPanelPalette.isDarkBackground(theme: readerTheme, settings: settings))
+        ReaderPanelPalette.make(theme: readerTheme, settings: settings)
     }
 
     /// The reader's own dark mode, which 深色／白天 switches — not whether the background
