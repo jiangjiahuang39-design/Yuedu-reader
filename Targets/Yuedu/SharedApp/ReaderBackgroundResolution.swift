@@ -79,12 +79,11 @@ extension GlobalSettings {
     /// appearance follows it again.
     func setReaderDarkMode(_ isDark: Bool, deviceIsDark: Bool) {
         if appearanceBindReaderTheme {
-            if isDark != deviceIsDark, readerFollowSystemTheme { readerFollowSystemTheme = false }
-            if !appearanceFollowsSystem {
-                let target: AppearanceColorScheme = isDark ? .dark : .light
-                if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
-                if appearanceOnScreen != target { appearanceOnScreen = target }
-            }
+            if readerFollowSystemTheme { readerFollowSystemTheme = false }
+            let target: AppearanceColorScheme = isDark ? .dark : .light
+            if appearanceFollowsSystem { appearanceFollowsSystem = false }
+            if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
+            if appearanceOnScreen != target { appearanceOnScreen = target }
         } else {
             setReaderFollowsDeviceByItself(isDark == deviceIsDark)
         }
