@@ -3304,10 +3304,9 @@ class GlobalSettings {
         true
     }
 
-    /// The 淺色／深色 tab's value. `windowColorScheme` is the scheme the page is drawn in.
+    /// The 淺色／深色 tab's value. Purely reflects which theme slot is being edited.
     func appearanceSlotOnTab(windowColorScheme: ColorScheme) -> ColorScheme {
-        guard appearanceFollowsSystem else { return appearancePinnedColorScheme.colorScheme }
-        return appearanceSlotPreview?.colorScheme ?? windowColorScheme
+        appearanceSlotPreview?.colorScheme ?? windowColorScheme
     }
 
     /// Ends 外觀主題's preview: back on 設定, or on another tab.
@@ -3325,23 +3324,27 @@ class GlobalSettings {
     private static let autoDisableDarkModeMinutesKey = "yd_auto_disable_dark_mode_minutes"
     private static let lastAutoDisableDarkModeDateKey = "yd_last_auto_disable_dark_mode_date"
 
-    var autoDisableDarkModeEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.autoDisableDarkModeEnabledKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.autoDisableDarkModeEnabledKey) }
+    var autoDisableDarkModeEnabled: Bool = UserDefaults.standard.bool(forKey: GlobalSettings.autoDisableDarkModeEnabledKey) {
+        didSet {
+            UserDefaults.standard.set(autoDisableDarkModeEnabled, forKey: Self.autoDisableDarkModeEnabledKey)
+        }
     }
 
     /// Minutes after midnight (default 420 = 07:00).
-    var autoDisableDarkModeMinutes: Int {
-        get {
-            let defaults = UserDefaults.standard
-            if defaults.object(forKey: Self.autoDisableDarkModeMinutesKey) == nil {
-                return 7 * 60
-            }
-            return max(0, min(23 * 60 + 59, defaults.integer(forKey: Self.autoDisableDarkModeMinutesKey)))
+    var autoDisableDarkModeMinutes: Int = {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: GlobalSettings.autoDisableDarkModeMinutesKey) != nil else {
+            return 7 * 60
         }
-        set {
-            let clamped = max(0, min(23 * 60 + 59, newValue))
-            UserDefaults.standard.set(clamped, forKey: Self.autoDisableDarkModeMinutesKey)
+        return max(0, min(23 * 60 + 59, defaults.integer(forKey: GlobalSettings.autoDisableDarkModeMinutesKey)))
+    }() {
+        didSet {
+            let clamped = max(0, min(23 * 60 + 59, autoDisableDarkModeMinutes))
+            if clamped != autoDisableDarkModeMinutes {
+                autoDisableDarkModeMinutes = clamped
+            } else {
+                UserDefaults.standard.set(clamped, forKey: Self.autoDisableDarkModeMinutesKey)
+            }
         }
     }
 
@@ -3376,11 +3379,23 @@ class GlobalSettings {
         applyUnifiedDarkMode(false)
     }
 
+    /// Switches only the theme-slot tab being configured (light vs. dark presets),
+    /// without changing the app's active appearance mode.
     func pickAppearanceSlot(_ scheme: ColorScheme) {
-        let isDark = (scheme == .dark)
-        let target = AppearanceColorScheme(scheme)
-        appearanceFollowsSystem = false
+        appearanceSlotPreview = AppearanceColorScheme(scheme)
+    }
+
+    /// Sets the app's appearance mode from the 自动 / 浅色 / 深色 selector.
+    /// Pass `nil` for 自动 (follow system), or `.light` / `.dark` to pin.
+    func setAppAppearanceMode(_ pinned: ColorScheme?) {
         appearanceSlotPreview = nil
+        guard let pinned else {
+            appearanceFollowsSystem = true
+            return
+        }
+        let isDark = (pinned == .dark)
+        let target = AppearanceColorScheme(pinned)
+        appearanceFollowsSystem = false
         appearancePinnedColorScheme = target
         appearanceOnScreen = target
         if appearanceBindReaderTheme, readerDarkMode != isDark {
