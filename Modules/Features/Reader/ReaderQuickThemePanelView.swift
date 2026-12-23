@@ -809,32 +809,12 @@ struct ReaderQuickThemePanelView: View {
 
             panelCard(palette: palette, verticalPadding: 9) {
                 VStack(spacing: 9) {
-                    HStack(spacing: 10) {
-                        Text("文字粗细")
+                    Toggle(isOn: $readerConfig.readerFontBold) {
+                        Text("粗体文字")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
-                            .frame(width: 58, alignment: .leading)
-                        WarmUISlider(
-                            value: Binding(
-                                get: { settings.readerFontWeightStrength },
-                                set: { newValue in
-                                    let stepped = (newValue / 0.05).rounded() * 0.05
-                                    let clamped = max(0, min(1, stepped))
-                                    if abs(settings.readerFontWeightStrength - clamped) > 0.001 {
-                                        settings.readerFontWeightStrength = clamped
-                                    }
-                                }
-                            ),
-                            range: 0...1,
-                            activeColor: palette.accentUIColor,
-                            trackColor: palette.trackUIColor
-                        )
-                        .frame(height: 24)
-                        Text(String(format: "%.2f", settings.readerFontWeightStrength))
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 38, alignment: .trailing)
                     }
+                    .tint(palette.accent)
 
                     rowDivider
 
@@ -1202,7 +1182,7 @@ struct ReaderTypographyPanelView: View {
     private var bodyLayoutTab: some View {
         VStack(alignment: .leading, spacing: 9) {
             panelCard(palette: palette, verticalPadding: 8) {
-                VStack(spacing: 4) {
+                VStack(spacing: 8) {
                     inlineSliderRow(
                         title: "行间距",
                         valueText: String(format: "%.2f", readerConfig.lineHeightMultiple),
@@ -1250,7 +1230,7 @@ struct ReaderTypographyPanelView: View {
             }
 
             panelCard(palette: palette, verticalPadding: 8) {
-                VStack(spacing: 4) {
+                VStack(spacing: 8) {
                     inlineSliderRow(
                         title: "左右边距",
                         valueText: "\(Int(readerConfig.pageMarginH))pt",
@@ -1354,7 +1334,7 @@ struct ReaderTypographyPanelView: View {
                 activeColor: palette.accentUIColor,
                 trackColor: palette.trackUIColor
             )
-            .frame(height: 26)
+            .frame(height: 28)
 
             Text(valueText)
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
