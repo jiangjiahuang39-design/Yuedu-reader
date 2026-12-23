@@ -79,9 +79,7 @@ extension GlobalSettings {
     /// appearance follows it again.
     func setReaderDarkMode(_ isDark: Bool, deviceIsDark: Bool) {
         if appearanceBindReaderTheme {
-            if readerFollowSystemTheme { readerFollowSystemTheme = false }
             let target: AppearanceColorScheme = isDark ? .dark : .light
-            if appearanceFollowsSystem { appearanceFollowsSystem = false }
             if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
             if appearanceOnScreen != target { appearanceOnScreen = target }
             applyWindowInterfaceStyle()
@@ -107,9 +105,11 @@ extension GlobalSettings {
         // mode set against the device came back as following once the preview ended. The
         // preview ending hands the restored appearance back through here.
         guard appearanceSlotPreview == nil else { return }
-        if readerFollowSystemTheme {
+        if appearanceBindReaderTheme {
+            handleSystemAppearanceChangeIfNeeded()
+        } else if readerFollowSystemTheme {
             if readerDarkMode != deviceIsDark { readerDarkMode = deviceIsDark }
-        } else if !appearanceBindReaderTheme, readerDarkMode == deviceIsDark {
+        } else if readerDarkMode == deviceIsDark {
             setReaderFollowsDeviceByItself(true)
         }
     }
