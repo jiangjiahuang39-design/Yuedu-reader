@@ -318,6 +318,11 @@ final class ReaderConfig: ObservableObject {
     @Published var footerTextGap: CGFloat
     @Published var chapterTitleStyle: ChapterTitleStyle
     @Published var readerFontBold: Bool
+    @Published var readerBodyFontWeight: ChapterTitleWeight {
+        didSet {
+            UserDefaults.standard.set(readerBodyFontWeight.rawValue, forKey: GlobalSettings.readerBodyFontWeightKey)
+        }
+    }
     @Published var readerHeaderVisible: Bool
     @Published var readerHeaderTopPadding: CGFloat
     @Published var readerHeaderTextGap: CGFloat
@@ -352,6 +357,7 @@ final class ReaderConfig: ObservableObject {
         footerTextGap = CGFloat(gs.footerTextGap)
         chapterTitleStyle = gs.chapterTitleStyle
         readerFontBold = gs.readerFontBold
+        readerBodyFontWeight = gs.readerBodyFontWeight
         readerHeaderVisible = gs.readerHeaderVisible
         readerHeaderTopPadding = CGFloat(gs.readerHeaderTopPadding)
         readerHeaderTextGap = CGFloat(gs.readerHeaderTextGap)
@@ -381,6 +387,7 @@ final class ReaderConfig: ObservableObject {
         updates.set(\.footerTextGap, CGFloat(gs.footerTextGap), field: "footerTextGap")
         updates.set(\.chapterTitleStyle, gs.chapterTitleStyle, field: "chapterTitleStyle")
         updates.set(\.readerFontBold, gs.readerFontBold, field: "readerFontBold")
+        updates.set(\.readerBodyFontWeight, gs.readerBodyFontWeight, field: "readerBodyFontWeight")
         updates.set(\.readerHeaderVisible, gs.readerHeaderVisible, field: "readerHeaderVisible")
         updates.set(\.readerHeaderTopPadding, CGFloat(gs.readerHeaderTopPadding), field: "readerHeaderTopPadding")
         updates.set(\.readerHeaderTextGap, CGFloat(gs.readerHeaderTextGap), field: "readerHeaderTextGap")
@@ -427,6 +434,22 @@ final class ReaderConfig: ObservableObject {
                 if gs.footerBottomPadding != Double(footerBottomPadding) { gs.footerBottomPadding = Double(footerBottomPadding) }
                 if gs.footerTextGap != Double(footerTextGap) { gs.footerTextGap = Double(footerTextGap) }
                 if gs.readerFontBold != readerFontBold { gs.readerFontBold = readerFontBold }
+            }
+            .store(in: &cancellables)
+
+        $readerBodyFontWeight
+            .dropFirst()
+            .filter { [weak self] _ in self?.isApplyingGlobalSettings == false }
+            .sink { [weak self] weight in
+                guard let self else { return }
+                let isBold = weight.uiFontWeight.rawValue >= UIFont.Weight.semibold.rawValue
+                if self.readerFontBold != isBold {
+                    self.readerFontBold = isBold
+                }
+                let gs = GlobalSettings.shared
+                if gs.readerBodyFontWeight != weight {
+                    gs.readerBodyFontWeight = weight
+                }
             }
             .store(in: &cancellables)
 
