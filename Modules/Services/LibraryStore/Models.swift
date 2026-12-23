@@ -1023,8 +1023,7 @@ struct ReaderRenderSettings: Equatable {
     /// before measurement; equality also invalidates layout when the font changes.
     var fontPostScriptName: String? = nil
     var isBold: Bool = false
-    /// Continuous body-text stroke-width adjustment (negative = thicker, positive = thinner).
-    /// Range −6.0…+1.5, default 0.0, step 0.5.
+    /// Signed body adjustment: −4…0 filled stroke, 0…1.0 lighter face.
     var bodyFontStrokeWidth: Float = 0
     // In-content chapter title (rendered at the top of each chapter). The full
     // ChapterTitleStyle (size/spacing/weight/alignment/split/fonts) drives the
