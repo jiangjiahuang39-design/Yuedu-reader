@@ -814,7 +814,7 @@ struct ReaderQuickThemePanelView: View {
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
                         Spacer()
-                        Picker(selection: $settings.readerBodyFontWeight) {
+                        Picker(selection: $readerConfig.readerBodyFontWeight) {
                             ForEach(ChapterTitleWeight.allCases, id: \.self) { weight in
                                 Text(localized(weight.localizedNameKey)).tag(weight)
                             }
