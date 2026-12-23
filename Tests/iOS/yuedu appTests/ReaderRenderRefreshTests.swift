@@ -37,6 +37,55 @@ struct ReaderRenderRefreshTests {
         )
     }
 
+    @Test("body weight levels round-trip without outline-only strokes")
+    func bodyWeightLevels() {
+        for tick in 0...25 {
+            let level = Float(tick)
+            let width = UserReaderFontResolver.bodyWeightAdjustment(level: level)
+            #expect(width == Float(5 - tick) / 5)
+            #expect(UserReaderFontResolver.bodyWeightLevel(width) == level)
+            let attrs = UserReaderFontResolver.bodyStrokeAttributes(strokeWidth: width)
+            if tick <= 5 {
+                #expect(attrs.isEmpty)
+            } else {
+                #expect((attrs[.strokeWidth] as? NSNumber)?.floatValue == width)
+            }
+        }
+        #expect(UserReaderFontResolver.bodyWeightAdjustment(level: 5) == 0)
+        #expect(UserReaderFontResolver.bodyWeightLevel(-6) == 25)
+        #expect(UserReaderFontResolver.bodyWeightLevel(1.5) == 0)
+        #expect(UserReaderFontResolver.bodyWeightLevel(-0.5) == 8)
+    }
+
+    @Test("HTML and EPUB text nodes and browser runs receive body weight before layout")
+    func bodyWeightRendering() async throws {
+        let base = Self.makeSettings(fontSize: 18)
+        for width: Float in [-4, -0.2, 1] {
+            var settings = base
+            settings.bodyFontStrokeWidth = width
+            #expect(settings.refreshIntent(comparedTo: base) == .layout)
+            let renderer = NodeAttributedStringRenderer(config: .init(from: settings, renderWidth: 320))
+            let nodes = await renderer.render([.text("正文")])
+            let font = UIFont.systemFont(ofSize: 18)
+            let browser = NSMutableAttributedString(string: "正文", attributes: [.font: font])
+            BrowserReaderAttributes.transform(settings: settings)?(browser)
+            for text in [nodes, browser as NSAttributedString] {
+                try #require(text.length > 0)
+                let stroke = text.attribute(.strokeWidth, at: 0, effectiveRange: nil) as? NSNumber
+                if width < 0 {
+                    #expect(stroke?.floatValue == width)
+                } else {
+                    #expect(stroke == nil)
+                }
+            }
+            if width > 0 {
+                let lighter = try #require(browser.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+                #expect(lighter != font)
+                #expect(lighter.pointSize == font.pointSize)
+            }
+        }
+    }
+
     @Test("render settings classify layout and appearance changes")
     func renderSettingsClassifyRefreshIntent() {
         let base = Self.makeSettings(fontSize: 18)
