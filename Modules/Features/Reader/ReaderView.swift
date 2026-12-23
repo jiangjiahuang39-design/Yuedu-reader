@@ -483,7 +483,7 @@ struct ReaderView: View {
     /// The 深色／白天 button: the reader's own dark mode, set by hand.
     func toggleReaderDarkMode() {
         withAnimation(DSAnimation.standard) {
-            settings.setReaderDarkMode(!settings.readerDarkMode, deviceIsDark: systemColorScheme == .dark)
+            settings.setReaderDarkMode(!settings.readerDarkMode, deviceIsDark: GlobalSettings.currentSystemIsDark)
             syncActiveThemePreset()
         }
     }
@@ -2945,7 +2945,7 @@ struct ReaderView: View {
             applyReadingScreenAwake()
         }
         .onChanged(of: systemColorScheme) { _ in
-            alignReaderModeWithDevice()
+            settings.handleSystemAppearanceChangeIfNeeded()
             syncActiveThemePreset()
         }
         .onChanged(of: settings.readerFollowSystemTheme) { _ in
