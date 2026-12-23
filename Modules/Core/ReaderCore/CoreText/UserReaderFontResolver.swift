@@ -47,12 +47,59 @@ enum UserReaderFontResolver {
         return baseFont
     }
 
-    /// Stroke-width attributes for the continuous body-weight control.
-    /// A negative value fills the glyph outline (thickens); positive strokes only
-    /// (thins). Zero returns an empty dict so callers can unconditionally merge.
+    // Preserve the stored sign convention. Only negative values reach Core Text as strokes.
+    // Integer ticks avoid floating-point drift at the default: +1 → 0 → −4.
+    static func bodyWeightLevel(_ width: Float) -> Float {
+        guard width.isFinite else { return 5 }
+        return 5 - (min(1, max(-4, width)) * 5).rounded()
+    }
+
+    static func bodyWeightAdjustment(level: Float) -> Float {
+        guard level.isFinite else { return 0 }
+        return (5 - min(25, max(0, level)).rounded()) / 5
+    }
+
     static func bodyStrokeAttributes(strokeWidth: Float) -> [NSAttributedString.Key: Any] {
-        guard strokeWidth != 0 else { return [:] }
-        return [.strokeWidth: NSNumber(value: strokeWidth)]
+        guard strokeWidth.isFinite, strokeWidth < 0 else { return [:] }
+        return [.strokeWidth: NSNumber(value: max(-4, strokeWidth))]
+    }
+
+    /// Thin filled glyphs, never outline-only strokes. Leave authored emphasis intact.
+    static func lighterBodyFont(_ font: UIFont, adjustment: Float) -> UIFont {
+        guard adjustment > 0, !font.fontDescriptor.symbolicTraits.contains(.traitBold) else { return font }
+        let fraction = min(1, CGFloat(adjustment))
+        let size = font.pointSize
+        let traits = font.fontDescriptor.symbolicTraits
+        if font.familyName == UIFont.systemFont(ofSize: size).familyName,
+           font.fontName == UIFont.systemFont(ofSize: size).fontName {
+            return UIFont.systemFont(ofSize: size, weight: .init(rawValue: UIFont.Weight.thin.rawValue * fraction))
+        }
+        let tag = NSNumber(value: 0x7767_6874) // OpenType wght
+        if let axes = CTFontCopyVariationAxes(font as CTFont) as? [[CFString: Any]],
+           let axis = axes.first(where: { ($0[kCTFontVariationAxisIdentifierKey] as? NSNumber) == tag }),
+           let low = axis[kCTFontVariationAxisMinimumValueKey] as? NSNumber,
+           let base = axis[kCTFontVariationAxisDefaultValueKey] as? NSNumber {
+            var values = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber] ?? [:]
+            let current = (values[tag] ?? base).doubleValue
+            values[tag] = NSNumber(value: current + (low.doubleValue - current) * Double(fraction))
+            let key = UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String)
+            let descriptor = font.fontDescriptor.addingAttributes([key: values])
+            return preservingFamily(font, resolved: UIFont(descriptor: descriptor, size: size))
+        }
+        func weight(_ face: UIFont) -> CGFloat {
+            let info = face.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+            return CGFloat((info?[.weight] as? NSNumber)?.doubleValue ?? 0)
+        }
+        let original = weight(font)
+        let lighter = UIFont.fontNames(forFamilyName: font.familyName).compactMap { name -> UIFont? in
+            guard let face = UIFont(name: name, size: size),
+                  face.fontDescriptor.symbolicTraits.contains(.traitItalic) == traits.contains(.traitItalic),
+                  weight(face) < original else { return nil }
+            return face
+        }
+        guard let minimum = lighter.map(weight).min() else { return font }
+        let target = original + (minimum - original) * fraction
+        return ([font] + lighter).min { abs(weight($0) - target) < abs(weight($1) - target) } ?? font
     }
 
     static func bodyBoldRequested(isBold: Bool) -> Bool {
@@ -131,16 +178,4 @@ enum UserReaderFontResolver {
         resolved.familyName == requested.familyName ? resolved : requested
     }
 
-    private static func supportsVariableWeight(_ font: UIFont) -> Bool {
-        guard let axes = CTFontCopyVariationAxes(font as CTFont) as? [[CFString: Any]] else {
-            return false
-        }
-        return axes.contains { axis in
-            guard let identifier = axis[kCTFontVariationAxisIdentifierKey] as? NSNumber else {
-                return false
-            }
-            // OpenType `wght` is encoded as the four-character tag 0x77676874.
-            return identifier.uint32Value == 0x7767_6874
-        }
-    }
 }
