@@ -847,7 +847,7 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
         let syntheticBoldAttributes = UserReaderFontResolver.syntheticBoldAttributes(
             for: bodyFont,
             isBoldRequested: UserReaderFontResolver.bodyBoldRequested(isBold: settings.isBold)
-        )
+        ).merging(UserReaderFontResolver.bodyStrokeAttributes(strokeWidth: settings.bodyFontStrokeWidth)) { _, new in new }
         let bodyTargetLineHeight = ReaderTypographyCorrection.targetLineHeight(
             font: bodyFont,
             fontSize: settings.fontSize,
