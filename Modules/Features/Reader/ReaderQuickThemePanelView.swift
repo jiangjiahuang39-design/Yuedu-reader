@@ -637,7 +637,7 @@ struct ReaderQuickThemePanelView: View {
 
     private var brightnessSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 sectionTitle("亮度")
                 Spacer()
                 if isDraggingBrightness {
@@ -649,6 +649,30 @@ struct ReaderQuickThemePanelView: View {
                         .background(palette.accentSoftFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
+                Button {
+                    settings.followSystemBrightness.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: settings.followSystemBrightness ? "sun.max.fill" : "sun.max")
+                            .font(.system(size: 10.5))
+                        Text("自动")
+                            .font(.system(size: 11.5, weight: settings.followSystemBrightness ? .semibold : .regular))
+                    }
+                    .foregroundStyle(settings.followSystemBrightness ? palette.accent : palette.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        settings.followSystemBrightness ? palette.accentSoftFill : palette.controlFill,
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            settings.followSystemBrightness ? palette.accent.opacity(0.55) : palette.controlBorder.opacity(0.5),
+                            lineWidth: 0.8
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
             }
 
             HStack(spacing: 10) {
@@ -1020,6 +1044,7 @@ struct ReaderTypographyPanelView: View {
     @Bindable private var settings = GlobalSettings.shared
     @StateObject private var readerConfig = ReaderConfig.shared
     @State private var selectedTab: ReaderTypographyTab = .body
+    @State private var showingLayoutResetConfirmation = false
     @Namespace private var tabNamespace
 
     private static let fixedPanelDetentHeight: CGFloat = 406
@@ -1078,6 +1103,23 @@ struct ReaderTypographyPanelView: View {
         .presentationCornerRadius(28)
         .presentationBackground(.clear)
         .presentationBackgroundInteraction(.enabled)
+        .alert(localized("重設排版？"), isPresented: $showingLayoutResetConfirmation) {
+            Button(localized("重設"), role: .destructive) {
+                readerConfig.lineHeightMultiple = 1.65
+                readerConfig.letterSpacing = 0
+                readerConfig.paragraphSpacingMultiplier = 0.8
+                settings.readerFirstLineIndent = ReaderFirstLineIndent.default
+                settings.readerTextAlignment = .justified
+                settings.readerBottomJustify = true
+                readerConfig.pageMarginH = ReaderSettingsView.defaultPageMarginH
+                readerConfig.pageMarginV = 16
+                readerConfig.pageMarginTop = 16
+                readerConfig.pageMarginBottom = 16
+            }
+            Button(localized("取消"), role: .cancel) {}
+        } message: {
+            Text(localized("行距、字距、段距與頁面邊距會回到預設值。"))
+        }
     }
 
     private var typographyTabBar: some View {
@@ -1242,6 +1284,17 @@ struct ReaderTypographyPanelView: View {
                 }
                 .tint(palette.accent)
             }
+
+            Button {
+                showingLayoutResetConfirmation = true
+            } label: {
+                Text("恢复默认排版")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
         }
     }
 
