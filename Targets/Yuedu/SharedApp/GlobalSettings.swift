@@ -1869,13 +1869,12 @@ class GlobalSettings {
 
     static let readerBodyFontStrokeWidthKey = "yd_reader_body_font_stroke_width"
 
-    /// Continuous body-text stroke-width adjustment. Negative values thicken
-    /// the glyph outline (bolder); positive values thin it (lighter).
-    /// Range −6.0 … +1.5, default 0.0, step 0.5.
+    /// Stored adjustment: negative = filled stroke, positive = lighter face, zero = original.
     var readerBodyFontStrokeWidth: Float = {
         let defaults = UserDefaults.standard
         if defaults.object(forKey: GlobalSettings.readerBodyFontStrokeWidthKey) != nil {
-            return Float(defaults.double(forKey: GlobalSettings.readerBodyFontStrokeWidthKey))
+            let old = defaults.float(forKey: GlobalSettings.readerBodyFontStrokeWidthKey)
+            return UserReaderFontResolver.bodyWeightAdjustment(level: UserReaderFontResolver.bodyWeightLevel(old))
         }
         return 0.0
     }() {
