@@ -821,8 +821,13 @@ struct ReaderQuickThemePanelView: View {
                     .padding(.top, 3)
                     HStack(spacing: 10) {
                         Text("细").font(.caption).foregroundStyle(palette.textSecondary)
-                        Slider(value: bodyWeightLevel, in: 0...25, step: 1)
-                            .tint(palette.accent)
+                        WarmUISlider(
+                            value: bodyWeightLevel,
+                            range: 0...25,
+                            activeColor: palette.accentUIColor,
+                            trackColor: palette.trackUIColor,
+                            step: 1
+                        )
                         Text("粗").font(.caption).foregroundStyle(palette.textSecondary)
                         Button {
                             readerConfig.readerBodyFontStrokeWidth = 0
@@ -940,10 +945,10 @@ struct ReaderQuickThemePanelView: View {
         }
     }
 
-    private var bodyWeightLevel: Binding<Float> {
+    private var bodyWeightLevel: Binding<Double> {
         Binding(
-            get: { UserReaderFontResolver.bodyWeightLevel(readerConfig.readerBodyFontStrokeWidth) },
-            set: { readerConfig.readerBodyFontStrokeWidth = UserReaderFontResolver.bodyWeightAdjustment(level: $0) }
+            get: { Double(UserReaderFontResolver.bodyWeightLevel(readerConfig.readerBodyFontStrokeWidth)) },
+            set: { readerConfig.readerBodyFontStrokeWidth = UserReaderFontResolver.bodyWeightAdjustment(level: Float($0)) }
         )
     }
 
@@ -1414,6 +1419,7 @@ struct WarmUISlider: UIViewRepresentable {
     let range: ClosedRange<Double>
     let activeColor: UIColor
     let trackColor: UIColor
+    var step: Float? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
@@ -1468,6 +1474,11 @@ struct WarmUISlider: UIViewRepresentable {
         init(_ parent: WarmUISlider) { self.parent = parent }
 
         @objc func valueChanged(_ sender: UISlider) {
+            if let step = parent.step, step > 0 {
+                let ticks = ((sender.value - sender.minimumValue) / step).rounded()
+                sender.value = sender.minimumValue + ticks * step
+                guard Double(sender.value) != parent.value else { return }
+            }
             parent.value = Double(sender.value)
         }
 
