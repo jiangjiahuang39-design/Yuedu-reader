@@ -94,22 +94,10 @@ struct TXTLazyAttributedStringBuilder: AttributedStringBuilding {
         let paragraphs = TXTChapterParser.paragraphsForChapterContent(chapterText)
 
         let bodyFont = UserReaderFontResolver.bodyFont(size: settings.fontSize, isBold: settings.isBold)
-        let weightStrength: Double = {
-            let defaults = UserDefaults.standard
-            guard defaults.object(forKey: "yd_reader_font_weight_strength") != nil else {
-                return settings.isBold ? 1.0 : 0.0
-            }
-            return max(0, min(1, defaults.double(forKey: "yd_reader_font_weight_strength")))
-        }()
-        var syntheticBoldAttributes = UserReaderFontResolver.syntheticBoldAttributes(
+        let syntheticBoldAttributes = UserReaderFontResolver.syntheticBoldAttributes(
             for: bodyFont,
-            isBoldRequested: weightStrength == 0 && UserReaderFontResolver.bodyBoldRequested(isBold: settings.isBold)
+            isBoldRequested: UserReaderFontResolver.bodyBoldRequested(isBold: settings.isBold)
         )
-        if weightStrength > 0.001 {
-            // Negative strokeWidth fills + outlines with foreground colour for smooth thickening on all CJK fonts.
-            syntheticBoldAttributes[.strokeWidth] = NSNumber(value: -(weightStrength * 2.4))
-            syntheticBoldAttributes[.strokeColor] = themeTextColor
-        }
         let bodyTargetLineHeight = ReaderTypographyCorrection.targetLineHeight(
             font: bodyFont,
             fontSize: settings.fontSize,
