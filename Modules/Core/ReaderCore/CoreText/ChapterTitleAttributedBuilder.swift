@@ -445,7 +445,8 @@ enum ChapterTitleAttributedBuilder {
                 paragraphSpacing: 0,
                 fontFamily: UserReaderFontResolver.selectedPostScriptName,
                 renderWidth: renderWidth,
-                textConversion: .original
+                textConversion: .original,
+                appliesBodyWeight: false
             )
         )
         let rendered = await renderer.render(nodes)
