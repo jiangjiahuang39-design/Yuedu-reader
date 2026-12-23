@@ -41,6 +41,10 @@ enum UserReaderFontResolver {
 
     static func bodyFont(size: CGFloat, isBold: Bool = false) -> UIFont {
         let baseFont = selectedFont(size: size) ?? UIFont.systemFont(ofSize: size)
+        if let raw = UserDefaults.standard.string(forKey: "yd_reader_body_font_weight"),
+           let selectedWeight = ChapterTitleWeight(rawValue: raw) {
+            return weightedFont(baseFont, size: size, weight: selectedWeight.uiFontWeight)
+        }
         if bodyBoldRequested(isBold: isBold) {
             return boldVersion(of: baseFont, size: size)
         }
