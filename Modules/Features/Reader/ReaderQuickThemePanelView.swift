@@ -808,12 +808,17 @@ struct ReaderQuickThemePanelView: View {
             }
 
             panelCard(palette: palette, verticalPadding: 9) {
-                VStack(spacing: 9) {
+                // Keep the card's total height unchanged: the smaller inter-row spacing
+                // compensates for the title's 3pt downward optical adjustment.
+                VStack(alignment: .leading, spacing: 7.5) {
                     HStack {
                         Text("字体粗细")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
+                        Spacer()
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 3)
                     HStack(spacing: 10) {
                         Text("细").font(.caption).foregroundStyle(palette.textSecondary)
                         Slider(value: bodyWeightLevel, in: 0...25, step: 1)
