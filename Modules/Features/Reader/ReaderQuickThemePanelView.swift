@@ -809,12 +809,21 @@ struct ReaderQuickThemePanelView: View {
 
             panelCard(palette: palette, verticalPadding: 9) {
                 VStack(spacing: 9) {
-                    Toggle(isOn: $readerConfig.readerFontBold) {
-                        Text("粗体文字")
+                    HStack {
+                        Text("字重")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
+                        Spacer()
+                        Picker(selection: $settings.readerBodyFontWeight) {
+                            ForEach(ChapterTitleWeight.allCases, id: \.self) { weight in
+                                Text(localized(weight.localizedNameKey)).tag(weight)
+                            }
+                        } label: {
+                            EmptyView()
+                        }
+                        .pickerStyle(.menu)
+                        .tint(palette.accent)
                     }
-                    .tint(palette.accent)
 
                     rowDivider
 
