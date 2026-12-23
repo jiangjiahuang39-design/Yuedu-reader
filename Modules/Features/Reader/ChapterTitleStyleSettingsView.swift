@@ -297,6 +297,7 @@ struct ChapterTitleStyleSettingsView: View {
 
     // MARK: - Actions
 
+    @ViewBuilder
     private var actionSection: some View {
         Section(header: Text(localized("操作")).foregroundStyle(DSColor.textSecondary)) {
             Button {
