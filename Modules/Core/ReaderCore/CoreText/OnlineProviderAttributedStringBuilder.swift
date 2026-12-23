@@ -843,7 +843,10 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
         themeTextColor: UIColor,
         themeBackgroundColor: UIColor
     ) async -> (result: AttributedChapterBuildResult, titleBlockLength: Int) {
-        let bodyFont = UserReaderFontResolver.bodyFont(size: settings.fontSize, isBold: settings.isBold)
+        let baseFont = UserReaderFontResolver.bodyFont(size: settings.fontSize, isBold: settings.isBold)
+        let bodyFont = UserReaderFontResolver.lighterBodyFont(
+            baseFont, adjustment: settings.isBold ? 0 : settings.bodyFontStrokeWidth
+        )
         let syntheticBoldAttributes = UserReaderFontResolver.syntheticBoldAttributes(
             for: bodyFont,
             isBoldRequested: UserReaderFontResolver.bodyBoldRequested(isBold: settings.isBold)
