@@ -70,38 +70,11 @@ struct ReaderSettingsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                previewPanel
-                Divider()
-
-                // What the text looks like, how it sits on the page, what surrounds it,
-                // what decorates it, then how the reader behaves — the order a reader
-                // reaches for them. 排版生效範圍 comes first because it decides where every
-                // change below is kept.
+                // High-frequency appearance/typography/paging controls live in the quick panels;
+                // 更多设置 keeps only low-frequency scope, decoration, and backup options.
                 Form {
-                    readingStyleSection
                     scopeSection
-
-                    if supportsUserFont || supportsFontSize {
-                        textSection
-                    }
-
-                    if supportsSpacing || supportsLineHeight {
-                        layoutSection
-                    }
-
-                    headerFooterSection
-
-                    // Pro sections stay in view without Pro, locked: a reader has to see a
-                    // feature where it would be used to want it (2026-09-27).
                     readerDecorationSection
-
-                    if showsPagingSection {
-                        pagingSection
-                    }
-
-                    brightnessSection
-                    autoResumeSection
-
                     readerSettingsBackupSection
                 }
                 .softScrollEdges()
