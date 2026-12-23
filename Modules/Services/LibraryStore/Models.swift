@@ -1023,9 +1023,9 @@ struct ReaderRenderSettings: Equatable {
     /// before measurement; equality also invalidates layout when the font changes.
     var fontPostScriptName: String? = nil
     var isBold: Bool = false
-    /// Five-stop body font weight (细体/常规/中黑/半粗/粗体). Included here so
-    /// changing weight within the same bold bucket invalidates cached pages immediately.
-    var bodyFontWeight: ChapterTitleWeight = .regular
+    /// Continuous body-text stroke-width adjustment (negative = thicker, positive = thinner).
+    /// Range −6.0…+1.5, default 0.0, step 0.5.
+    var bodyFontStrokeWidth: Float = 0
     // In-content chapter title (rendered at the top of each chapter). The full
     // ChapterTitleStyle (size/spacing/weight/alignment/split/fonts) drives the
     // paged & scroll TXT and online builders; the EPUB <h1> path reads only
@@ -1090,7 +1090,7 @@ struct ReaderRenderSettings: Equatable {
         if writingMode != other.writingMode { diffs.append("writingMode(\(writingMode) vs \(other.writingMode))") }
         if fontPostScriptName != other.fontPostScriptName { diffs.append("fontPostScriptName(\(fontPostScriptName ?? "nil") vs \(other.fontPostScriptName ?? "nil"))") }
         if isBold != other.isBold { diffs.append("isBold(\(isBold) vs \(other.isBold))") }
-        if bodyFontWeight != other.bodyFontWeight { diffs.append("bodyFontWeight(\(bodyFontWeight.rawValue) vs \(other.bodyFontWeight.rawValue))") }
+        if bodyFontStrokeWidth != other.bodyFontStrokeWidth { diffs.append("bodyFontStrokeWidth(\(bodyFontStrokeWidth) vs \(other.bodyFontStrokeWidth))") }
         if chapterTitleStyle != other.chapterTitleStyle { diffs.append("chapterTitleStyle") }
         if readerBackgroundImageURL != other.readerBackgroundImageURL { diffs.append("bgImage(\(readerBackgroundImageURL?.lastPathComponent ?? "nil") vs \(other.readerBackgroundImageURL?.lastPathComponent ?? "nil"))") }
         if regexHighlightConfiguration != other.regexHighlightConfiguration { diffs.append("regexHighlight") }
