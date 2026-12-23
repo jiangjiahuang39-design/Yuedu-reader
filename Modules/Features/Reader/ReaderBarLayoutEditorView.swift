@@ -27,6 +27,7 @@ struct ReaderBarLayoutEditorView: View {
     var embedsInPanel: Bool = false
 
     @State private var saveFailed = false
+    @State private var showingResetConfirmation = false
     @State private var editsChapterOpening = false
 
     // MARK: - Body
@@ -48,6 +49,15 @@ struct ReaderBarLayoutEditorView: View {
             barSection(.header)
             barSection(.footer)
             styleSection
+            Section {
+                Button(role: .destructive) {
+                    showingResetConfirmation = true
+                } label: {
+                    Text("恢复默认页眉页脚")
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+            .interfaceSectionSurface()
         }
         .softScrollEdges()
         .listStyle(.insetGrouped)
@@ -59,6 +69,16 @@ struct ReaderBarLayoutEditorView: View {
             Button(localized("確定"), role: .cancel) {}
         } message: {
             Text(localized("請稍後再試。"))
+        }
+        .alert(localized("重設頁首頁尾？"), isPresented: $showingResetConfirmation) {
+            Button(localized("重設"), role: .destructive) {
+                if !settings.saveReaderBarLayout(.default) {
+                    saveFailed = true
+                }
+            }
+            Button(localized("取消"), role: .cancel) {}
+        } message: {
+            Text(localized("這會恢復預設的欄位配置與樣式。"))
         }
     }
 
