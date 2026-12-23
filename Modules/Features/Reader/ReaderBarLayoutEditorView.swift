@@ -45,19 +45,23 @@ struct ReaderBarLayoutEditorView: View {
                 Text(localized("兩種頁面可選不同組件，邊距與共用樣式一致。"))
                     .dsSectionFooter()
             }
-            .interfaceSectionSurface()
+            .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: theme, settings: settings).controlFill)
             barSection(.header)
             barSection(.footer)
             styleSection
             Section {
-                Button(role: .destructive) {
+                Button {
                     showingResetConfirmation = true
                 } label: {
-                    Text("恢复默认页眉页脚")
+                    Text("恢复默认")
+                        .font(.system(size: 13))
+                        .foregroundStyle(embedsInPanel ? ReaderPanelPalette.make(theme: theme, settings: settings).textSecondary : DSColor.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 4)
                 }
+                .buttonStyle(.plain)
             }
-            .interfaceSectionSurface()
+            .listRowBackground(Color.clear)
         }
         .softScrollEdges()
         .listStyle(.insetGrouped)
@@ -114,7 +118,7 @@ struct ReaderBarLayoutEditorView: View {
             Text(localized("預覽使用示例書名與章節名，時間與電量為實際數值。"))
                 .dsSectionFooter()
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: theme, settings: settings).controlFill)
     }
 
     private func bar(_ which: ReaderBar) -> some View {
@@ -155,7 +159,7 @@ struct ReaderBarLayoutEditorView: View {
                 Text(localized("顯示組件"))
                     .foregroundStyle(DSColor.textSecondary)
             }
-            .interfaceSectionSurface()
+            .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: theme, settings: settings).controlFill)
 
             ForEach(layout.fields(in: slot)) { selected in
                 Section {
@@ -171,7 +175,7 @@ struct ReaderBarLayoutEditorView: View {
                     Text(localized(ReaderBarFieldNaming.titleKey(for: selected.kind)))
                         .foregroundStyle(DSColor.textSecondary)
                 }
-                .interfaceSectionSurface()
+                .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: theme, settings: settings).controlFill)
             }
         }
         .softScrollEdges()
@@ -346,7 +350,7 @@ struct ReaderBarLayoutEditorView: View {
                 .dsSectionFooter()
 
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: theme, settings: settings).controlFill)
     }
 
     // MARK: - Shared style
@@ -420,7 +424,7 @@ struct ReaderBarLayoutEditorView: View {
             Text(localized("此處設定共用樣式；各位置選中的組件可開啟自訂選項。"))
                 .dsSectionFooter()
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: theme, settings: settings).controlFill)
     }
 
     /// 系統字體, 跟隨正文, then the reading fonts the reader imported — the same list the
