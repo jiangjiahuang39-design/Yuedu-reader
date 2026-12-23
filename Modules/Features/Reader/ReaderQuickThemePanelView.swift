@@ -810,19 +810,19 @@ struct ReaderQuickThemePanelView: View {
             panelCard(palette: palette, verticalPadding: 9) {
                 VStack(spacing: 9) {
                     HStack {
-                        Text("字重")
+                        Text("字体粗细")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
-                        Spacer()
-                        Picker(selection: $readerConfig.readerBodyFontWeight) {
-                            ForEach(ChapterTitleWeight.allCases, id: \.self) { weight in
-                                Text(localized(weight.localizedNameKey)).tag(weight)
-                            }
-                        } label: {
-                            EmptyView()
-                        }
-                        .pickerStyle(.menu)
-                        .tint(palette.accent)
+                    }
+                    HStack(spacing: 10) {
+                        Slider(value: $readerConfig.readerBodyFontStrokeWidth, in: -6...1.5, step: 0.5)
+                            .tint(palette.accent)
+                        Text(readerConfig.readerBodyFontStrokeWidth == 0
+                             ? "默认"
+                             : String(format: "%+.1f", readerConfig.readerBodyFontStrokeWidth))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(palette.textSecondary)
+                            .frame(minWidth: 44, alignment: .trailing)
                     }
 
                     rowDivider
