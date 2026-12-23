@@ -205,6 +205,17 @@ struct ReaderPanelPalette {
     }
 }
 
+extension View {
+    @ViewBuilder
+    func panelAwareSectionSurface(embedsInPanel: Bool, fill: Color) -> some View {
+        if embedsInPanel {
+            self.listRowBackground(fill)
+        } else {
+            self.interfaceSectionSurface()
+        }
+    }
+}
+
 // MARK: - 主题面板 (主题 / 文字 / 翻页)
 
 struct ReaderQuickThemePanelView: View {
@@ -798,12 +809,32 @@ struct ReaderQuickThemePanelView: View {
 
             panelCard(palette: palette, verticalPadding: 9) {
                 VStack(spacing: 9) {
-                    Toggle(isOn: $readerConfig.readerFontBold) {
-                        Text("粗体文字")
+                    HStack(spacing: 10) {
+                        Text("文字粗细")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
+                            .frame(width: 58, alignment: .leading)
+                        WarmUISlider(
+                            value: Binding(
+                                get: { settings.readerFontWeightStrength },
+                                set: { newValue in
+                                    let stepped = (newValue / 0.05).rounded() * 0.05
+                                    let clamped = max(0, min(1, stepped))
+                                    if abs(settings.readerFontWeightStrength - clamped) > 0.001 {
+                                        settings.readerFontWeightStrength = clamped
+                                    }
+                                }
+                            ),
+                            range: 0...1,
+                            activeColor: palette.accentUIColor,
+                            trackColor: palette.trackUIColor
+                        )
+                        .frame(height: 24)
+                        Text(String(format: "%.2f", settings.readerFontWeightStrength))
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 38, alignment: .trailing)
                     }
-                    .tint(palette.accent)
 
                     rowDivider
 
@@ -1201,7 +1232,7 @@ struct ReaderTypographyPanelView: View {
                             get: { Double(readerConfig.paragraphSpacingMultiplier) },
                             set: { readerConfig.paragraphSpacingMultiplier = CGFloat($0) }
                         ),
-                        range: 0.3...1.2,
+                        range: 0.0...1.2,
                         step: 0.05
                     )
                     rowDivider
@@ -1288,7 +1319,7 @@ struct ReaderTypographyPanelView: View {
             Button {
                 showingLayoutResetConfirmation = true
             } label: {
-                Text("恢复默认排版")
+                Text("恢复默认")
                     .font(.system(size: 13))
                     .foregroundStyle(palette.textSecondary)
                     .frame(maxWidth: .infinity)
