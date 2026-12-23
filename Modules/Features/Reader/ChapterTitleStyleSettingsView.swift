@@ -180,24 +180,25 @@ struct ChapterTitleStyleSettingsView: View {
     // MARK: - Preview
 
     private var previewSection: some View {
-        Section {
-            Picker(localized("預覽"), selection: $previewIsDark) {
-                Text(localized("淺色")).tag(false)
-                Text(localized("深色")).tag(true)
-            }
-            .pickerStyle(.segmented)
-
-            ChapterTitlePreviewCard(style: style, isDark: previewIsDark)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
+        let resolution = settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: ReaderTheme.loadPersisted())
+        let previewBG: UIColor = resolution.customBackground.map { AppearanceThemePreset.hex($0.colorHex) }
+            ?? resolution.theme.uiBackgroundColor
+        let previewFG: UIColor = resolution.customBackground.map { custom in
+            AppearanceThemePreset.hex(custom.textColorHex ?? (custom.isDark ? ReaderCustomBackground.lightTextHex : ReaderCustomBackground.darkTextHex))
+        } ?? resolution.theme.uiTextColor
+        let previewDark = resolution.customBackground?.isDark ?? (resolution.theme == .night)
+        return Section {
+            ChapterTitlePreviewCard(
+                style: style,
+                isDark: previewDark,
+                customBackground: previewBG,
+                customTextColor: previewFG
+            )
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
         } header: {
             Text(localized("預覽"))
                 .foregroundStyle(DSColor.textSecondary)
-        } footer: {
-            if style.advancedCSSEnabled {
-                Text(localized("切換淺色／深色查看對應外觀的模板。"))
-                    .dsSectionFooter()
-            }
         }
     }
 
@@ -394,11 +395,41 @@ struct ChapterTitleStyleSettingsView: View {
         format: String = "%.0f"
     ) -> some View {
         let formatted = "\(String(format: format, value.wrappedValue)) \(unit)"
-        ThemedLabeledContent(title, value: formatted)
-        Slider(value: value, in: range, step: step)
+        let pal = ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings)
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(DSColor.textPrimary)
+                .frame(width: 68, alignment: .leading)
+                .lineLimit(1)
+
+            WarmUISlider(
+                value: Binding(
+                    get: { Double(value.wrappedValue) },
+                    set: { newValue in
+                        let stepped = (newValue / Double(step)).rounded() * Double(step)
+                        let clamped = max(Double(range.lowerBound), min(Double(range.upperBound), stepped))
+                        if abs(Double(value.wrappedValue) - clamped) > 0.0005 {
+                            value.wrappedValue = CGFloat(clamped)
+                        }
+                    }
+                ),
+                range: Double(range.lowerBound)...Double(range.upperBound),
+                activeColor: pal.accentUIColor,
+                trackColor: pal.trackUIColor
+            )
+            .frame(height: 28)
             .disabled(!style.visible)
+            .opacity(style.visible ? 1 : 0.45)
             .accessibilityLabel(title)
             .accessibilityValue(formatted)
+
+            Text(formatted)
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(pal.accent)
+                .frame(width: 46, alignment: .trailing)
+                .lineLimit(1)
+        }
     }
 
     private func fontDisplayName(_ postScript: String?) -> String {
@@ -451,6 +482,8 @@ enum ChapterTitleDesignerEntryDesign {
 private struct ChapterTitlePreviewCard: View {
     let style: ChapterTitleStyle
     let isDark: Bool
+    var customBackground: UIColor? = nil
+    var customTextColor: UIColor? = nil
 
     @State private var rendered: NSAttributedString?
 
@@ -462,6 +495,8 @@ private struct ChapterTitlePreviewCard: View {
     private struct RenderKey: Equatable {
         let style: ChapterTitleStyle
         let isDark: Bool
+        let bgHex: String
+        let fgHex: String
     }
 
     var body: some View {
@@ -485,18 +520,24 @@ private struct ChapterTitlePreviewCard: View {
         .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: DSRadius.lg, style: .continuous))
         .padding(.vertical, DSSpacing.sm)
-        .task(id: RenderKey(style: style, isDark: isDark)) {
+        .task(id: RenderKey(
+            style: style,
+            isDark: isDark,
+            bgHex: customBackground?.description ?? "",
+            fgHex: customTextColor?.description ?? ""
+        )) {
             await render()
         }
     }
 
     private var cardBackground: Color {
-        isDark ? Color(uiColor: UIColor(white: 0.11, alpha: 1)) : Color(uiColor: .white)
+        if let customBackground { return Color(uiColor: customBackground) }
+        return isDark ? Color(uiColor: UIColor(white: 0.11, alpha: 1)) : Color(uiColor: .white)
     }
 
     private func render() async {
-        let textColor: UIColor = isDark ? UIColor(white: 0.95, alpha: 1) : UIColor(white: 0.11, alpha: 1)
-        let backgroundColor: UIColor = isDark ? UIColor(white: 0.11, alpha: 1) : .white
+        let textColor: UIColor = customTextColor ?? (isDark ? UIColor(white: 0.95, alpha: 1) : UIColor(white: 0.11, alpha: 1))
+        let backgroundColor: UIColor = customBackground ?? (isDark ? UIColor(white: 0.11, alpha: 1) : .white)
         // The card previews the title block itself, vertically centered with
         // symmetric padding. 上方間距/與正文間距 are page-flow whitespace (and
         // asymmetric), so they are zeroed here — their effect belongs to the
