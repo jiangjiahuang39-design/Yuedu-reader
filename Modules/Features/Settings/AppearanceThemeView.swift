@@ -174,14 +174,21 @@ struct AppearanceThemeView: View {
     /// each of the reader's two modes wears.
     private var lightDarkSection: some View {
         Section {
-            Picker("外观模式", selection: appAppearanceModeBinding) {
-                Text("自动").tag(AppearanceModeSelection.auto)
-                Text("浅色").tag(AppearanceModeSelection.light)
-                Text("深色").tag(AppearanceModeSelection.dark)
+            Picker("外观模式", selection: manualAppAppearanceBinding) {
+                Text("浅色").tag(ColorScheme.light)
+                Text("深色").tag(ColorScheme.dark)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .accessibilityLabel("外观模式")
+            Toggle(
+                isOn: Binding(
+                    get: { settings.appearanceFollowsSystem },
+                    set: { settings.setFollowSystemAppearanceTransitions($0) }
+                )
+            ) {
+                SettingsRowLabel("跟随系统切换", systemImage: "circle.lefthalf.filled")
+            }
             Toggle(isOn: $settings.appearanceUsesSeparateDarkTheme) {
                 SettingsRowLabel(localized("單獨設定深色主題"), systemImage: "moon")
             }
@@ -539,25 +546,10 @@ struct AppearanceThemeView: View {
         }
     }
 
-    private enum AppearanceModeSelection: Hashable {
-        case auto
-        case light
-        case dark
-    }
-
-    private var appAppearanceModeBinding: Binding<AppearanceModeSelection> {
+    private var manualAppAppearanceBinding: Binding<ColorScheme> {
         Binding(
-            get: {
-                if settings.appearanceFollowsSystem { return .auto }
-                return settings.appearancePinnedColorScheme == .dark ? .dark : .light
-            },
-            set: { mode in
-                switch mode {
-                case .auto: settings.setAppAppearanceMode(nil)
-                case .light: settings.setAppAppearanceMode(.light)
-                case .dark: settings.setAppAppearanceMode(.dark)
-                }
-            }
+            get: { settings.appearancePinnedColorScheme == .dark ? .dark : .light },
+            set: { settings.setManualAppAppearance($0) }
         )
     }
 
