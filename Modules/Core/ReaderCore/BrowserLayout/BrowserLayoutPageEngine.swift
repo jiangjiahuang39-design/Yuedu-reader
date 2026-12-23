@@ -1644,7 +1644,8 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         // Admission owns font demand as well as the translation routing choice.
         if self.settings.translation.isActive != settings.translation.isActive
             || self.settings.fontPostScriptName != settings.fontPostScriptName
-            || self.settings.isBold != settings.isBold {
+            || self.settings.isBold != settings.isBold
+            || self.settings.bodyFontStrokeWidth != settings.bodyFontStrokeWidth {
             choices.removeAll()
             chapterFontRequests.removeAll()
         }
