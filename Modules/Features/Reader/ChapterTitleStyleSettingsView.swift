@@ -105,7 +105,7 @@ struct ChapterTitleStyleSettingsView: View {
             Text(localized("開啟後使用 HTML/CSS 模板渲染章節標題，支持自定義排版和樣式。"))
                 .dsSectionFooter()
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).controlFill)
     }
 
     // MARK: - Presets (advanced CSS only)
@@ -122,7 +122,7 @@ struct ChapterTitleStyleSettingsView: View {
             Text(localized("自動適配淺色和深色。選好後可繼續微調。"))
                 .dsSectionFooter()
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).controlFill)
     }
 
     private var myPresetSection: some View {
@@ -147,7 +147,7 @@ struct ChapterTitleStyleSettingsView: View {
             Text(localized("我的預設"))
                 .foregroundStyle(DSColor.textSecondary)
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).controlFill)
     }
 
     private func presetRow(_ preset: ChapterTitleStylePreset) -> some View {
@@ -211,7 +211,7 @@ struct ChapterTitleStyleSettingsView: View {
             sliderRow(localized("上方間距"), value: binding(\ChapterTitleStyle.topSpacing), range: ChapterTitleStyle.topSpacingRange, step: 1, unit: "pt")
             sliderRow(localized("與正文間距"), value: binding(\ChapterTitleStyle.bottomSpacing), range: ChapterTitleStyle.bottomSpacingRange, step: 1, unit: "pt")
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).controlFill)
     }
 
     // MARK: - Layout (manual mode)
@@ -254,7 +254,7 @@ struct ChapterTitleStyleSettingsView: View {
                 )
             }
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).controlFill)
     }
 
     // MARK: - Fonts (manual mode)
@@ -273,7 +273,7 @@ struct ChapterTitleStyleSettingsView: View {
                 }
             }
         }
-        .interfaceSectionSurface()
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).controlFill)
     }
 
     private func fontMenu(_ title: String, current: String?, onSelect: @escaping (String?) -> Void) -> some View {
@@ -318,13 +318,22 @@ struct ChapterTitleStyleSettingsView: View {
                     Label(localized("從檔案匯入樣式"), systemImage: "tray.and.arrow.down")
                 }
             }
-            Button(role: .destructive) {
+        }
+        .panelAwareSectionSurface(embedsInPanel: embedsInPanel, fill: ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).controlFill)
+
+        Section {
+            Button {
                 applyStyle(.default)
             } label: {
-                Label(localized("恢復官方預設"), systemImage: "arrow.counterclockwise")
+                Text("恢复默认")
+                    .font(.system(size: 13))
+                    .foregroundStyle(embedsInPanel ? ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings).textSecondary : DSColor.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 4)
             }
+            .buttonStyle(.plain)
         }
-        .interfaceSectionSurface()
+        .listRowBackground(Color.clear)
     }
 
     // MARK: - Bindings & mutation
