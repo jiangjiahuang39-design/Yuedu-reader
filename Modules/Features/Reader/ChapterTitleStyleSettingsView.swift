@@ -226,14 +226,47 @@ struct ChapterTitleStyleSettingsView: View {
             sliderRow(localized("上方間距"), value: binding(\ChapterTitleStyle.topSpacing), range: ChapterTitleStyle.topSpacingRange, step: 1, unit: "pt")
             sliderRow(localized("與正文間距"), value: binding(\ChapterTitleStyle.bottomSpacing), range: ChapterTitleStyle.bottomSpacingRange, step: 1, unit: "pt")
 
-            Picker(localized("對齊"), selection: binding(\ChapterTitleStyle.alignment)) {
-                ForEach(ChapterTitleAlignment.allCases, id: \.self) { align in
-                    Image(systemName: align.systemImageName)
+            if embedsInPanel {
+                let pal = ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: settings)
+                HStack(spacing: 2) {
+                    ForEach(ChapterTitleAlignment.allCases, id: \.self) { align in
+                        let selected = style.alignment == align
+                        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                updateStyle { $0.alignment = align }
+                            }
+                        } label: {
+                            Image(systemName: align.systemImageName)
+                                .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? pal.textPrimary : pal.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background {
+                                    if selected {
+                                        shape.fill(pal.controlFill)
+                                            .overlay(shape.stroke(pal.controlBorder, lineWidth: 0.6))
+                                            .shadow(color: pal.shadow, radius: 3, y: 1)
+                                    }
+                                }
+                                .contentShape(shape)
+                        }
+                        .buttonStyle(.plain)
                         .accessibilityLabel(localized(align.localizedNameKey))
-                        .tag(align)
+                    }
                 }
+                .padding(3)
+                .background(pal.recessedWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                Picker(localized("對齊"), selection: binding(\ChapterTitleStyle.alignment)) {
+                    ForEach(ChapterTitleAlignment.allCases, id: \.self) { align in
+                        Image(systemName: align.systemImageName)
+                            .accessibilityLabel(localized(align.localizedNameKey))
+                            .tag(align)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
 
             Picker(localized("字重"), selection: binding(\ChapterTitleStyle.weight)) {
                 ForEach(ChapterTitleWeight.allCases, id: \.self) { weight in
