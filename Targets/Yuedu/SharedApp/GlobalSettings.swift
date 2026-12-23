@@ -318,9 +318,10 @@ final class ReaderConfig: ObservableObject {
     @Published var footerTextGap: CGFloat
     @Published var chapterTitleStyle: ChapterTitleStyle
     @Published var readerFontBold: Bool
-    @Published var readerBodyFontWeight: ChapterTitleWeight {
+    @Published var readerBodyFontStrokeWidth: Float {
         didSet {
-            UserDefaults.standard.set(readerBodyFontWeight.rawValue, forKey: GlobalSettings.readerBodyFontWeightKey)
+            UserDefaults.standard.set(Double(readerBodyFontStrokeWidth),
+                                      forKey: GlobalSettings.readerBodyFontStrokeWidthKey)
         }
     }
     @Published var readerHeaderVisible: Bool
@@ -357,7 +358,7 @@ final class ReaderConfig: ObservableObject {
         footerTextGap = CGFloat(gs.footerTextGap)
         chapterTitleStyle = gs.chapterTitleStyle
         readerFontBold = gs.readerFontBold
-        readerBodyFontWeight = gs.readerBodyFontWeight
+        readerBodyFontStrokeWidth = gs.readerBodyFontStrokeWidth
         readerHeaderVisible = gs.readerHeaderVisible
         readerHeaderTopPadding = CGFloat(gs.readerHeaderTopPadding)
         readerHeaderTextGap = CGFloat(gs.readerHeaderTextGap)
@@ -387,7 +388,7 @@ final class ReaderConfig: ObservableObject {
         updates.set(\.footerTextGap, CGFloat(gs.footerTextGap), field: "footerTextGap")
         updates.set(\.chapterTitleStyle, gs.chapterTitleStyle, field: "chapterTitleStyle")
         updates.set(\.readerFontBold, gs.readerFontBold, field: "readerFontBold")
-        updates.set(\.readerBodyFontWeight, gs.readerBodyFontWeight, field: "readerBodyFontWeight")
+        updates.set(\.readerBodyFontStrokeWidth, gs.readerBodyFontStrokeWidth, field: "readerBodyFontStrokeWidth")
         updates.set(\.readerHeaderVisible, gs.readerHeaderVisible, field: "readerHeaderVisible")
         updates.set(\.readerHeaderTopPadding, CGFloat(gs.readerHeaderTopPadding), field: "readerHeaderTopPadding")
         updates.set(\.readerHeaderTextGap, CGFloat(gs.readerHeaderTextGap), field: "readerHeaderTextGap")
@@ -437,18 +438,14 @@ final class ReaderConfig: ObservableObject {
             }
             .store(in: &cancellables)
 
-        $readerBodyFontWeight
+        $readerBodyFontStrokeWidth
             .dropFirst()
             .filter { [weak self] _ in self?.isApplyingGlobalSettings == false }
-            .sink { [weak self] weight in
+            .sink { [weak self] strokeWidth in
                 guard let self else { return }
-                let isBold = weight.uiFontWeight.rawValue >= UIFont.Weight.semibold.rawValue
-                if self.readerFontBold != isBold {
-                    self.readerFontBold = isBold
-                }
                 let gs = GlobalSettings.shared
-                if gs.readerBodyFontWeight != weight {
-                    gs.readerBodyFontWeight = weight
+                if gs.readerBodyFontStrokeWidth != strokeWidth {
+                    gs.readerBodyFontStrokeWidth = strokeWidth
                 }
             }
             .store(in: &cancellables)
@@ -1870,26 +1867,23 @@ class GlobalSettings {
         }
     }
 
-    static let readerBodyFontWeightKey = "yd_reader_body_font_weight"
+    static let readerBodyFontStrokeWidthKey = "yd_reader_body_font_stroke_width"
 
-    /// Five-stop body-text font weight matching `ChapterTitleStyleSettingsView` (细体/常规/中黑/半粗/粗体).
-    var readerBodyFontWeight: ChapterTitleWeight = {
+    /// Continuous body-text stroke-width adjustment. Negative values thicken
+    /// the glyph outline (bolder); positive values thin it (lighter).
+    /// Range −6.0 … +1.5, default 0.0, step 0.5.
+    var readerBodyFontStrokeWidth: Float = {
         let defaults = UserDefaults.standard
-        if let raw = defaults.string(forKey: GlobalSettings.readerBodyFontWeightKey),
-           let parsed = ChapterTitleWeight(rawValue: raw) {
-            return parsed
+        if defaults.object(forKey: GlobalSettings.readerBodyFontStrokeWidthKey) != nil {
+            return Float(defaults.double(forKey: GlobalSettings.readerBodyFontStrokeWidthKey))
         }
-        return defaults.bool(forKey: "yd_reader_font_bold") ? .bold : .regular
+        return 0.0
     }() {
         didSet {
-            UserDefaults.standard.set(readerBodyFontWeight.rawValue, forKey: Self.readerBodyFontWeightKey)
-            let isBold = readerBodyFontWeight.uiFontWeight.rawValue >= UIFont.Weight.semibold.rawValue
-            if readerFontBold != isBold {
-                readerFontBold = isBold
-            } else {
-                publishSnapshot()
-                typographyDidChange()
-            }
+            UserDefaults.standard.set(Double(readerBodyFontStrokeWidth),
+                                      forKey: Self.readerBodyFontStrokeWidthKey)
+            publishSnapshot()
+            typographyDidChange()
         }
     }
 
