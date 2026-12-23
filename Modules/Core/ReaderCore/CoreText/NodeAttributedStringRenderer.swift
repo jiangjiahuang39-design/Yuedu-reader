@@ -65,6 +65,7 @@ struct NodeAttributedStringRenderer: Sendable {
         let writingMode: ReaderWritingMode
         let baseWritingDirection: NSWritingDirection
         let isBold: Bool
+        let bodyFontStrokeWidth: Float
         /// Center standalone block images that carry no explicit horizontal alignment. Online
         /// web-novel sources (起点/Legado) emit chapter illustrations & 版权页 author photos as bare
         /// `<img>` with no centering CSS but expect them centered, matching the source apps. Left
@@ -108,7 +109,8 @@ struct NodeAttributedStringRenderer: Sendable {
             centerStandaloneImages: Bool = false,
             textConversion: TextConversion? = nil,
             declaredLanguage: String? = nil,
-            honorsBookSpacing: Bool = true
+            honorsBookSpacing: Bool = true,
+            appliesBodyWeight: Bool = true
         ) {
             self.baseFontSize = baseFontSize ?? settings.fontSize
             self.lineHeightMultiple = settings.lineHeightMultiple
@@ -150,6 +152,7 @@ struct NodeAttributedStringRenderer: Sendable {
             self.writingMode = settings.writingMode
             self.baseWritingDirection = baseWritingDirection
             self.isBold = settings.isBold
+            self.bodyFontStrokeWidth = appliesBodyWeight ? settings.bodyFontStrokeWidth : 0
             self.centerStandaloneImages = centerStandaloneImages
         }
     }
@@ -467,6 +470,12 @@ struct NodeAttributedStringRenderer: Sendable {
             // Tag Latin-script runs with their language so CoreText can hyphenate them when the
             // line is justified. CJK runs get their language from CJKTypography.applyFonts.
             var attributes = ReaderHyphenation.tagging(ctx.baseAttributes, forText: str)
+            let adjustment = config.bodyFontStrokeWidth
+            if adjustment > 0, !ctx.forceBold, ctx.fontWeight < 600 {
+                attributes[.font] = UserReaderFontResolver.lighterBodyFont(ctx.font, adjustment: adjustment)
+            } else if adjustment < 0 {
+                attributes.merge(UserReaderFontResolver.bodyStrokeAttributes(strokeWidth: adjustment)) { _, new in new }
+            }
             // 縦中横 keeps its characters; the vertical paginator turns the marked runs into
             // cells. One mark per text node, as BrowserAuto combines per node.
             if ctx.textCombineUpright != .none {
