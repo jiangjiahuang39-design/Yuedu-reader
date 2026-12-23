@@ -1847,6 +1847,29 @@ class GlobalSettings {
         }
     }
 
+    static let readerBodyFontWeightKey = "yd_reader_body_font_weight"
+
+    /// Five-stop body-text font weight matching `ChapterTitleStyleSettingsView` (细体/常规/中黑/半粗/粗体).
+    var readerBodyFontWeight: ChapterTitleWeight = {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: GlobalSettings.readerBodyFontWeightKey),
+           let parsed = ChapterTitleWeight(rawValue: raw) {
+            return parsed
+        }
+        return defaults.bool(forKey: "yd_reader_font_bold") ? .bold : .regular
+    }() {
+        didSet {
+            UserDefaults.standard.set(readerBodyFontWeight.rawValue, forKey: Self.readerBodyFontWeightKey)
+            let isBold = readerBodyFontWeight.uiFontWeight.rawValue >= UIFont.Weight.semibold.rawValue
+            if readerFontBold != isBold {
+                readerFontBold = isBold
+            } else {
+                publishSnapshot()
+                typographyDidChange()
+            }
+        }
+    }
+
     var readerFontBold: Bool {
         didSet {
             UserDefaults.standard.set(readerFontBold, forKey: "yd_reader_font_bold")
