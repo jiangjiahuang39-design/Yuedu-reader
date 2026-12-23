@@ -116,7 +116,7 @@ extension ReaderView {
             // settings in `onChanged`, and only an observed read redraws on a font change.
             fontPostScriptName: UserReaderFontResolver.postScriptName(settings.selectedReaderFontPostScript),
             isBold: readerConfig.readerFontBold,
-            bodyFontWeight: readerConfig.readerBodyFontWeight,
+            bodyFontStrokeWidth: readerConfig.readerBodyFontStrokeWidth,
             chapterTitleStyle: readerConfig.chapterTitleStyle,
             readerBackgroundImageURL: activeReaderBackgroundImageURL,
             regexHighlightConfiguration: settings.regexHighlightConfiguration,
@@ -880,7 +880,7 @@ enum ReaderPrewarmSettingsBuilder {
             writingMode: principalMode,
             fontPostScriptName: UserReaderFontResolver.postScriptName(settings.selectedReaderFontPostScript),
             isBold: readerConfig.readerFontBold,
-            bodyFontWeight: readerConfig.readerBodyFontWeight,
+            bodyFontStrokeWidth: readerConfig.readerBodyFontStrokeWidth,
             chapterTitleStyle: readerConfig.chapterTitleStyle,
             readerBackgroundImageURL: settings.readerBackgroundImageURL(wearing: backgroundResolution),
             regexHighlightConfiguration: settings.regexHighlightConfiguration,
