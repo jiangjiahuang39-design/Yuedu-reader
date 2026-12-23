@@ -2937,8 +2937,11 @@ struct ReaderView: View {
         .onChanged(of: settings.followSystemBrightness) { follow in
             if follow {
                 syncReaderBrightnessFromSystem()
-            } else {
-                readerWindow.screen?.brightness = CGFloat(settings.readerBrightness)
+            } else if let screen = readerWindow.screen {
+                // Capture current hardware brightness so turning auto off never flashes.
+                let current = Double(screen.brightness)
+                systemBrightness = current
+                settings.readerBrightness = current
             }
         }
         .onChanged(of: settings.readerKeepsScreenAwake) { _ in
