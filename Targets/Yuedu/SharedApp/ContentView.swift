@@ -455,6 +455,7 @@ struct ContentView: View {
             EmptyView()
         case .settings:
             SettingsView()
+                .environment(\.colorScheme, preferredAppearanceColorScheme ?? colorScheme)
         case .search:
             SearchTabRoot()
         }
