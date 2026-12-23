@@ -6,8 +6,25 @@ import YueduCoreText
 /// to its own unchanged UTF-16 source ranges before shaping.
 enum BrowserReaderAttributes {
     static func transform(settings: ReaderRenderSettings) -> ((NSMutableAttributedString) -> Void)? {
-        transform(configuration: settings.regexHighlightConfiguration,
-                  appearance: settings.readerStyleAppearance, assetRevision: settings.readerStyleAssetRevision)
+        let highlight = transform(configuration: settings.regexHighlightConfiguration,
+                                  appearance: settings.readerStyleAppearance, assetRevision: settings.readerStyleAssetRevision)
+        let adjustment = settings.bodyFontStrokeWidth
+        guard adjustment != 0 else { return highlight }
+        let bold = settings.isBold
+        let stroke = UserReaderFontResolver.bodyStrokeAttributes(strokeWidth: adjustment)
+        return { text in
+            let full = NSRange(location: 0, length: text.length)
+            text.enumerateAttributes(in: full, options: [.reverse]) { attributes, range, _ in
+                guard attributes[.attachment] == nil else { return }
+                if !stroke.isEmpty {
+                    text.addAttributes(stroke, range: range)
+                } else if !bold, let font = attributes[.font] as? UIFont {
+                    let lighter = UserReaderFontResolver.lighterBodyFont(font, adjustment: adjustment)
+                    text.addAttribute(.font, value: lighter, range: range)
+                }
+            }
+            highlight?(text)
+        }
     }
 
     static func transform(configuration: RegexHighlightConfiguration,
