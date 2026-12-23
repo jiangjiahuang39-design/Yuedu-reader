@@ -36,11 +36,44 @@ struct ReaderBarLayoutEditorView: View {
         List {
             previewSection
             Section {
-                Picker(localized("頁面類型"), selection: $editsChapterOpening) {
-                    Text(localized("正文")).tag(false)
-                    Text(localized("章節首頁")).tag(true)
+                if embedsInPanel {
+                    let pal = ReaderPanelPalette.make(theme: theme, settings: settings)
+                    HStack(spacing: 2) {
+                        ForEach([(false, localized("正文")), (true, localized("章節首頁"))], id: \.0) { isOpening, title in
+                            let selected = editsChapterOpening == isOpening
+                            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            Button {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                    editsChapterOpening = isOpening
+                                }
+                            } label: {
+                                Text(title)
+                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? pal.textPrimary : pal.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 30)
+                                    .background {
+                                        if selected {
+                                            shape.fill(pal.controlFill)
+                                                .overlay(shape.stroke(pal.controlBorder, lineWidth: 0.6))
+                                                .shadow(color: pal.shadow, radius: 3, y: 1)
+                                        }
+                                    }
+                                    .contentShape(shape)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(pal.recessedWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                } else {
+                    Picker(localized("頁面類型"), selection: $editsChapterOpening) {
+                        Text(localized("正文")).tag(false)
+                        Text(localized("章節首頁")).tag(true)
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
             } footer: {
                 Text(localized("兩種頁面可選不同組件，邊距與共用樣式一致。"))
                     .dsSectionFooter()
@@ -631,21 +664,38 @@ private struct BarSliderRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.xs) {
-            HStack {
-                Text(title)
-                    .font(DSFont.body)
-                    .foregroundStyle(DSColor.textPrimary)
-                Spacer()
-                Text(displayValue)
-                    .font(DSFont.body.monospacedDigit())
-                    .foregroundStyle(DSColor.textSecondary)
-            }
-            .accessibilityHidden(true)
+        let pal = ReaderPanelPalette.make(theme: ReaderTheme.loadPersisted(), settings: GlobalSettings.shared)
+        return HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(DSColor.textPrimary)
+                .frame(width: 58, alignment: .leading)
+                .lineLimit(1)
 
-            Slider(value: $value, in: range, step: step)
-                .accessibilityLabel(title)
-                .accessibilityValue(displayValue)
+            WarmUISlider(
+                value: Binding(
+                    get: { Double(value) },
+                    set: { newValue in
+                        let stepped = (newValue / Double(step)).rounded() * Double(step)
+                        let clamped = max(Double(range.lowerBound), min(Double(range.upperBound), stepped))
+                        if abs(Double(value) - clamped) > 0.0005 {
+                            value = CGFloat(clamped)
+                        }
+                    }
+                ),
+                range: Double(range.lowerBound)...Double(range.upperBound),
+                activeColor: pal.accentUIColor,
+                trackColor: pal.trackUIColor
+            )
+            .frame(height: 28)
+            .accessibilityLabel(title)
+            .accessibilityValue(displayValue)
+
+            Text(displayValue)
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(pal.accent)
+                .frame(width: 46, alignment: .trailing)
+                .lineLimit(1)
         }
     }
 }
