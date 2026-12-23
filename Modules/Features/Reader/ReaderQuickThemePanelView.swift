@@ -815,14 +815,23 @@ struct ReaderQuickThemePanelView: View {
                             .foregroundStyle(palette.textPrimary)
                     }
                     HStack(spacing: 10) {
-                        Slider(value: $readerConfig.readerBodyFontStrokeWidth, in: -6...1.5, step: 0.5)
+                        Text("细").font(.caption).foregroundStyle(palette.textSecondary)
+                        Slider(value: bodyWeightLevel, in: 0...25, step: 1)
                             .tint(palette.accent)
-                        Text(readerConfig.readerBodyFontStrokeWidth == 0
-                             ? "默认"
-                             : String(format: "%+.1f", readerConfig.readerBodyFontStrokeWidth))
-                            .font(.system(size: 12).monospacedDigit())
-                            .foregroundStyle(palette.textSecondary)
-                            .frame(minWidth: 44, alignment: .trailing)
+                        Text("粗").font(.caption).foregroundStyle(palette.textSecondary)
+                        Button {
+                            readerConfig.readerBodyFontStrokeWidth = 0
+                        } label: {
+                            Text(readerConfig.readerBodyFontStrokeWidth == 0
+                                 ? "默认"
+                                 : String(format: "%+.1f", readerConfig.readerBodyFontStrokeWidth))
+                                .font(.system(size: 12).monospacedDigit())
+                                .foregroundStyle(palette.textSecondary)
+                                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("恢复默认字体粗细")
                     }
 
                     rowDivider
@@ -924,6 +933,13 @@ struct ReaderQuickThemePanelView: View {
         } else {
             settings.setReaderTextColorOverride(rgbHex, for: readerTheme)
         }
+    }
+
+    private var bodyWeightLevel: Binding<Float> {
+        Binding(
+            get: { UserReaderFontResolver.bodyWeightLevel(readerConfig.readerBodyFontStrokeWidth) },
+            set: { readerConfig.readerBodyFontStrokeWidth = UserReaderFontResolver.bodyWeightAdjustment(level: $0) }
+        )
     }
 
     private var readerTextColorBinding: Binding<Color> {
