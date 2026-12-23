@@ -1822,6 +1822,31 @@ class GlobalSettings {
 
     // MARK: - Reader Font (persisted across sessions)
 
+    static let readerFontWeightStrengthKey = "yd_reader_font_weight_strength"
+
+    /// Continuous body-text weight strength in `0.0...1.0` (0 = regular, 1 = max bold stroke).
+    var readerFontWeightStrength: Double = {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: GlobalSettings.readerFontWeightStrengthKey) != nil {
+            return max(0, min(1, defaults.double(forKey: GlobalSettings.readerFontWeightStrengthKey)))
+        }
+        return defaults.bool(forKey: "yd_reader_font_bold") ? 1.0 : 0.0
+    }() {
+        didSet {
+            let clamped = max(0, min(1, readerFontWeightStrength))
+            if clamped != readerFontWeightStrength {
+                readerFontWeightStrength = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: Self.readerFontWeightStrengthKey)
+            let shouldUseNativeBold = false
+            if readerFontBold != shouldUseNativeBold {
+                readerFontBold = shouldUseNativeBold
+            }
+            publishSnapshot()
+        }
+    }
+
     var readerFontBold: Bool {
         didSet {
             UserDefaults.standard.set(readerFontBold, forKey: "yd_reader_font_bold")
