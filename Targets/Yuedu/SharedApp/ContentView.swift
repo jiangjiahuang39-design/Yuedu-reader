@@ -104,14 +104,9 @@ struct ContentView: View {
         "\(drawnGlobalFont ?? "system")|\(dynamicTypeSize)|\(isBoldTextOn)"
     }
 
-    var body: some View {
-        // For what reads the themes outside a view's colours (whether a page background
-        // hides the bar material, the 光暈 tint) — `DSColor` reads the environment value
-        // set at the end of this chain. A plain global, not SwiftUI state, so assigning
-        // it here is side-effect free as far as invalidation goes.
-        AppearanceThemePreset.activeAppThemes = resolvedAppThemes
-        GlobalAppTypography.activate(postScriptName: drawnGlobalFont, boldText: isBoldTextOn)
-        return bookshelfRootView
+    /// Split from `body` to keep the SwiftUI modifier chain fast to type-check.
+    private var appearanceTrackedRoot: some View {
+        bookshelfRootView
         .environment(\.rootTabBarVisibility, rootTabBar)
         // For 關於's 新手導覽, and the tabs that open the page a start names.
         .environment(onboarding)
@@ -144,6 +139,16 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    var body: some View {
+        // For what reads the themes outside a view's colours (whether a page background
+        // hides the bar material, the 光暈 tint) — `DSColor` reads the environment value
+        // set at the end of this chain. A plain global, not SwiftUI state, so assigning
+        // it here is side-effect free as far as invalidation goes.
+        AppearanceThemePreset.activeAppThemes = resolvedAppThemes
+        GlobalAppTypography.activate(postScriptName: drawnGlobalFont, boldText: isBoldTextOn)
+        return appearanceTrackedRoot
         .font(DSFont.body)
         .iPadAdaptiveRootTabStyle()
         // An overlay, as every platform view around a page is here: in a background it makes
