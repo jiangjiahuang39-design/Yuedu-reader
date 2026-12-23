@@ -3290,12 +3290,18 @@ class GlobalSettings {
         appearanceFollowsSystem = followsSystem
     }
 
-    /// What `ContentView` holds the window to, nil to follow the device: the appearance
-    /// picked with 跟隨系統 off, else 外觀主題's preview of the other slot.
+    /// Reads the real device appearance independent of any window override.
+    static var currentSystemIsDark: Bool {
+        UIScreen.main.traitCollection.userInterfaceStyle == .dark
+    }
+
+    /// Last observed real device appearance so 跟随系统切换 only fires on actual device transitions.
+    private var lastObservedSystemIsDark: Bool = GlobalSettings.currentSystemIsDark
+
+    /// Always pin the window to the last chosen appearance (manual tap or latest device change),
+    /// so manual switches work cleanly even while 跟随系统切换 is on.
     var appearanceWindowColorScheme: ColorScheme? {
-        guard appearanceFollowsSystem else { return appearancePinnedColorScheme.colorScheme }
-        guard appearanceUsesSeparateDarkTheme else { return nil }
-        return appearanceSlotPreview?.colorScheme
+        appearancePinnedColorScheme.colorScheme
     }
 
     /// Whether 外觀主題 shows its 淺色／深色 tab: to pick the dark slot's theme, and with
@@ -3351,18 +3357,18 @@ class GlobalSettings {
     /// Applies the pinned appearance immediately on active UIKit windows so already-pushed
     /// screens (like 外观主题) redraw right away instead of waiting for a navigation pop.
     func applyWindowInterfaceStyle() {
-        let style: UIUserInterfaceStyle
-        if appearanceFollowsSystem {
-            style = .unspecified
-        } else {
-            style = appearancePinnedColorScheme == .dark ? .dark : .light
-        }
-        DispatchQueue.main.async {
+        let style: UIUserInterfaceStyle = appearancePinnedColorScheme == .dark ? .dark : .light
+        let apply = {
             for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
                 for window in scene.windows where window.overrideUserInterfaceStyle != style {
                     window.overrideUserInterfaceStyle = style
                 }
             }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
 
@@ -3404,30 +3410,51 @@ class GlobalSettings {
         appearanceSlotPreview = AppearanceColorScheme(scheme)
     }
 
-    /// Sets the app's appearance mode from the 自动 / 浅色 / 深色 selector.
-    /// Pass `nil` for 自动 (follow system), or `.light` / `.dark` to pin.
-    func setAppAppearanceMode(_ pinned: ColorScheme?) {
+    /// Switches the active light/dark mode immediately without disabling 跟随系统切换.
+    /// Last write wins: if the phone later transitions light/dark, `handleSystemAppearanceChangeIfNeeded()` updates it.
+    func setManualAppAppearance(_ scheme: ColorScheme) {
         appearanceSlotPreview = nil
-        guard let pinned else {
-            appearanceFollowsSystem = true
-            if appearanceBindReaderTheme {
-                readerFollowSystemTheme = true
-            }
-            applyWindowInterfaceStyle()
-            return
-        }
-        let isDark = (pinned == .dark)
-        let target = AppearanceColorScheme(pinned)
-        appearanceFollowsSystem = false
+        let isDark = (scheme == .dark)
+        let target = AppearanceColorScheme(scheme)
         appearancePinnedColorScheme = target
         appearanceOnScreen = target
-        if appearanceBindReaderTheme {
-            readerFollowSystemTheme = false
-            if readerDarkMode != isDark {
-                readerDarkMode = isDark
-            }
+        if appearanceBindReaderTheme, readerDarkMode != isDark {
+            readerDarkMode = isDark
         }
         applyWindowInterfaceStyle()
+    }
+
+    /// Updates the independent 跟随系统切换 switch without overriding the current manual mode.
+    func setFollowSystemAppearanceTransitions(_ enabled: Bool) {
+        lastObservedSystemIsDark = Self.currentSystemIsDark
+        appearanceFollowsSystem = enabled
+        if appearanceBindReaderTheme {
+            readerFollowSystemTheme = enabled
+        }
+    }
+
+    /// Event-driven sync: only changes the active mode when the real device appearance actually flips.
+    func handleSystemAppearanceChangeIfNeeded() {
+        let systemIsDark = Self.currentSystemIsDark
+        guard systemIsDark != lastObservedSystemIsDark else { return }
+        lastObservedSystemIsDark = systemIsDark
+        guard appearanceFollowsSystem else { return }
+        let target: AppearanceColorScheme = systemIsDark ? .dark : .light
+        if appearancePinnedColorScheme != target { appearancePinnedColorScheme = target }
+        if appearanceOnScreen != target { appearanceOnScreen = target }
+        if appearanceBindReaderTheme, readerDarkMode != systemIsDark {
+            readerDarkMode = systemIsDark
+        }
+        applyWindowInterfaceStyle()
+    }
+
+    /// Legacy wrapper retained for callers expecting `setAppAppearanceMode`.
+    func setAppAppearanceMode(_ pinned: ColorScheme?) {
+        guard let pinned else {
+            setFollowSystemAppearanceTransitions(true)
+            return
+        }
+        setManualAppAppearance(pinned)
     }
 
     func effectiveAppearanceColorScheme(systemColorScheme: ColorScheme) -> ColorScheme {
