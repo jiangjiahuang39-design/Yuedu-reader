@@ -154,7 +154,7 @@ extension MetadataFillOrder {
     func providers(modules: [RuleModule]) -> [any MetadataFillProvider] {
         entries.filter(\.isEnabled).compactMap { entry -> (any MetadataFillProvider)? in
             switch entry.place {
-            case .bookSources: BookSourceFillProvider()
+            case .bookSources: return BookSourceFillProvider()
             case .module(let id):
                 guard id != OfficialRuleModules.openLibraryID else { return nil }
                 return modules.first { $0.id == id && $0.canFill }
