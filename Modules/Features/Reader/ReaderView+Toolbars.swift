@@ -379,11 +379,17 @@ extension ReaderView {
     /// now-playing artwork uses; kept in `modernCoverImage` so neither the top bar nor
     /// the book card decodes it during layout.
     func loadModernCoverImage() {
-        guard let coverPath = book?.coverImagePath else {
-            modernCoverImage = nil
+        if let coverPath = book?.coverImagePath, !coverPath.isEmpty,
+           let image = loadTOCStyleCoverImage(filename: coverPath) {
+            modernCoverImage = image
             return
         }
-        modernCoverImage = loadTOCStyleCoverImage(filename: coverPath)
+        if let book, let filledPath = store.filledCovers.path(for: book) {
+            modernCoverImage = CoverImagePipeline.shared.largestCachedImage(for: .indexedCover(path: filledPath))
+                ?? UIImage(contentsOfFile: filledPath)
+            return
+        }
+        modernCoverImage = nil
     }
 
     /// The book card's actions. 聽書 is not one of them — it is in the bottom bar — and
