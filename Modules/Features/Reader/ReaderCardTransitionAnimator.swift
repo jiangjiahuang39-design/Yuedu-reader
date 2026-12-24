@@ -306,7 +306,8 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     /// starts to grow. Swapped in only if it is already in memory: never waited for.
     /// Same artwork and proportions (`bestAvailableSnapshot`), so the crop is unchanged.
     private func refreshCoverContentsIfUpgraded(in stage: BookStage) {
-        guard let staged = stagedCoverImage,
+        guard operation == .push,
+              let staged = stagedCoverImage,
               let best = source.bestAvailableSnapshot(),
               best !== staged else { return }
         setCoverContents(best, on: stage.coverView)
@@ -666,7 +667,10 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         coverView.isUserInteractionEnabled = false
         // A pop builds its stage long after the tap, when the sharper rendering
         // is normally in memory already.
-        if let image = source.bestAvailableSnapshot() {
+        let coverImage = operation == .pop
+            ? source.bestClosingSnapshot()
+            : source.bestAvailableSnapshot()
+        if let image = coverImage {
             // Deliberately not a `UIImageView` with `.scaleAspectFill` +
             // `clipsToBounds`. That pairing clips a rounded, 3D-rotated layer,
             // which Core Animation can only satisfy with an offscreen pass on
