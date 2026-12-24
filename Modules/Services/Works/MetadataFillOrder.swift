@@ -22,9 +22,7 @@ enum MetadataFillPlace: Hashable, Sendable {
 
     init?(storageKey: String) {
         switch storageKey {
-        // Open Library became an official module (OL3, 2026-10-17): its stored place and
-        // check are the module's.
-        case "openLibrary": self = .module(OfficialRuleModules.openLibraryID)
+        case "openLibrary": return nil
         case "bookSources": self = .bookSources
         default:
             guard storageKey.hasPrefix("module:") else { return nil }
@@ -52,9 +50,9 @@ struct MetadataFillOrder: Equatable, Sendable {
     /// Phase 3's order, what a reader who never opened the list has: Open Library first, then
     /// 來源配置, then the other modules in the library's order.
     static func defaultOrder(modules: [String]) -> [MetadataFillPlace] {
-        let leading = modules.filter { $0 == OfficialRuleModules.openLibraryID }
-        return leading.map(MetadataFillPlace.module) + builtIn
-            + modules.filter { $0 != OfficialRuleModules.openLibraryID }.map(MetadataFillPlace.module)
+        builtIn + modules
+            .filter { $0 != OfficialRuleModules.openLibraryID }
+            .map(MetadataFillPlace.module)
     }
 
     /// The stored order as it applies now: the built-in places and every installed module
@@ -158,7 +156,8 @@ extension MetadataFillOrder {
             switch entry.place {
             case .bookSources: BookSourceFillProvider()
             case .module(let id):
-                modules.first { $0.id == id && $0.canFill }
+                guard id != OfficialRuleModules.openLibraryID else { return nil }
+                return modules.first { $0.id == id && $0.canFill }
                     .map { ModuleFillProvider(provider: ModuleProvider(module: $0)) }
             }
         }
