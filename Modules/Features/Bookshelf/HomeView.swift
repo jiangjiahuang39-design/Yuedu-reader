@@ -2432,13 +2432,13 @@ struct BookRow: View {
     }
 
     private var readingStateText: String {
-        let percent = Int(book.currentPosition * 100)
         if book.currentPosition >= 0.99 {
             return localized("已讀完")
-        } else if percent <= 0 {
+        } else if book.lastOpenedDate == nil && book.currentPosition <= 0 {
             return "未读过"
         } else {
-            return "已读 \(percent)%"
+            let percent = max(0.1, Double(Int(book.currentPosition * 1000)) / 10.0)
+            return String(format: "已读 %.1f%%", percent)
         }
     }
 
