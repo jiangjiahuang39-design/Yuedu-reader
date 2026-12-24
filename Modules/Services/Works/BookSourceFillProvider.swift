@@ -88,7 +88,13 @@ final class BookSourceFillProvider: MetadataFillProvider {
     static func eligibleSources(in sources: [BookSource]) -> [BookSource] {
         Array(sources
             .lazy
-            .filter { $0.enabled && (!$0.ruleSearch.intro.isEmpty || !$0.ruleSearch.kind.isEmpty) }
+            .filter {
+                $0.enabled && (
+                    !$0.ruleSearch.intro.isEmpty
+                    || !$0.ruleSearch.kind.isEmpty
+                    || !$0.ruleSearch.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
             .prefix(sourcesPerCopy))
     }
 
@@ -121,10 +127,25 @@ final class BookSourceFillProvider: MetadataFillProvider {
         }
         var result = Self.result(from: chosen, missing: missing, sourceURL: sourceURL)
         result.author = agreedAuthor
-        let cover = chosen.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        if missing.contains(.cover), !cover.isEmpty, result.place != nil,
-           let name = await saveCover(cover, chosen.sourceId) {
-            result.values[.cover] = .text(name)
+        if missing.contains(.cover) {
+            var seenCoverURLs = Set<String>()
+            var coverCandidates: [BookOrigin] = [chosen]
+            coverCandidates.append(contentsOf: origins.filter {
+                $0.sourceId != chosen.sourceId || $0.coverUrl != chosen.coverUrl
+            })
+            for candidate in coverCandidates {
+                let cover = candidate.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cover.isEmpty, seenCoverURLs.insert(cover).inserted else { continue }
+                if let name = await saveCover(cover, candidate.sourceId) {
+                    result.values[.cover] = .text(name)
+                    if result.place == nil, let url = sourceURL(candidate.sourceId) {
+                        let place = SourceInstanceKey(type: .bookSource, id: url)
+                        result.place = place
+                        result.sourceItem = SourceItemKey(instance: place, item: candidate.bookUrl)
+                    }
+                    break
+                }
+            }
         }
         return result
     }
