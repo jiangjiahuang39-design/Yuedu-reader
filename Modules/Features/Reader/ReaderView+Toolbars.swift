@@ -370,7 +370,8 @@ extension ReaderView {
     /// A position before the first entry (a cover) is 0.
     var modernChapterProgressText: String {
         guard !chapters.isEmpty else { return "" }
-        let current = chapters.firstIndex { $0.id == currentTOCChapterID }.map { $0 + 1 } ?? 0
+        guard let currentID = currentTOCChapterID else { return "0 / \(chapters.count)" }
+        let current = chapters.firstIndex { $0.id == currentID }.map { $0 + 1 } ?? 0
         return "\(current) / \(chapters.count)"
     }
 
