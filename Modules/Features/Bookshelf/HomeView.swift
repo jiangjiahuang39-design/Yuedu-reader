@@ -1887,18 +1887,6 @@ struct EditBookSheet: View {
             // (Technotes/iOS17MenuModalPresentation.md), and internal navigation
             // inside a sheet is the sanctioned pattern anyway.
             NavigationLink {
-                OnlineCoverSearchView(
-                    title: liveBook.title,
-                    author: liveBook.author
-                ) { candidate in
-                    applyCover(url: candidate.coverUrl, sourceId: candidate.sourceId)
-                }
-            } label: {
-                SettingsRowLabel(localized("封面搜索"), systemImage: "globe")
-            }
-            .disabled(isApplyingCover)
-
-            NavigationLink {
                 ChangeCoverView(
                     bookId: book.id,
                     title: liveBook.title,
