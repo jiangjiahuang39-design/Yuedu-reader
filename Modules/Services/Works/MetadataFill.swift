@@ -231,7 +231,12 @@ final class MetadataFillRunner {
                                           contentKind: copy.contentKind)
             guard provider.canLookUp(query) else { continue }
             if let entry = ledger.entry(copyID: copy.copyID, provider: provider.key),
-               !entry.shouldAskAgain(inputs: copy.inputs, now: now()) { continue }
+               !entry.shouldAskAgain(inputs: copy.inputs, now: now()) {
+                let shouldRetryMissingCover = wanted.contains(.cover)
+                    && entry.outcome == .found
+                    && now().timeIntervalSince(entry.at) > MetadataFillLedger.failureRetryInterval
+                if !shouldRetryMissingCover { continue }
+            }
 
             asked = true
             let result: MetadataFillResult
@@ -290,7 +295,7 @@ final class MetadataFillLedger {
         }
     }
 
-    nonisolated static let failureRetryInterval: TimeInterval = 7 * 86_400
+    nonisolated static let failureRetryInterval: TimeInterval = 3_600
 
     private let file: URL
     /// copy id → "type:id" of the provider → entry.
