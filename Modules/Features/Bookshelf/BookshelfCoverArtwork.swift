@@ -127,6 +127,28 @@ enum BookshelfCoverStyle {
         }
     }
 
+    /// Refreshes a default/generated cover snapshot for the closing (`pop`) transition
+    /// when appearance switched between light and dark while the reader was open.
+    /// Returns nil when the scheme did not change or when the book uses its own cover.
+    @MainActor
+    static func closingSnapshot(
+        for book: ReadingBook,
+        drawn: BookshelfDrawnCover?,
+        initialColorScheme: ColorScheme,
+        currentColorScheme: ColorScheme,
+        sourceSize: CGSize? = nil
+    ) -> UIImage? {
+        guard currentColorScheme != initialColorScheme else { return nil }
+        switch drawn {
+        case .generated:
+            return generatedSnapshot(for: book, colorScheme: currentColorScheme, sourceSize: sourceSize)
+        case .bitmap(_, .defaultCover):
+            return DefaultCoverLibrary.cachedImage(seed: book.id.uuidString, colorScheme: currentColorScheme)
+        default:
+            return nil
+        }
+    }
+
     /// Starts preparing the transition-size rendering of the bitmap the card is
     /// drawing and returns a memory-only lookup for it. The transition asks when it
     /// builds and again when it starts moving, and swaps it in only once it is ready;
