@@ -22,6 +22,9 @@ struct ReaderTransitionSource {
     /// A sharper rendering of the same artwork, prepared off the main thread after
     /// the tap. Memory lookup only: nil until it is ready, and nobody waits for it.
     private let snapshotUpgrade: (@MainActor () -> UIImage?)?
+    /// Optional live snapshot provider for closing (`pop`) transitions when appearance
+    /// changed while the reader was open. Nil falls back to `bestAvailableSnapshot()`.
+    private let closingSnapshotProvider: (@MainActor () -> UIImage?)?
     /// 開書方向。
     let direction: ReaderBookOpeningDirection
 
@@ -32,6 +35,7 @@ struct ReaderTransitionSource {
         frameProvider: (@MainActor () -> CGRect?)? = nil,
         snapshot: UIImage? = nil,
         snapshotUpgrade: (@MainActor () -> UIImage?)? = nil,
+        closingSnapshotProvider: (@MainActor () -> UIImage?)? = nil,
         direction: ReaderBookOpeningDirection = .leftSpine
     ) {
         self.bookID = bookID
@@ -40,6 +44,7 @@ struct ReaderTransitionSource {
         self.frameProvider = frameProvider
         self.snapshot = snapshot
         self.snapshotUpgrade = snapshotUpgrade
+        self.closingSnapshotProvider = closingSnapshotProvider
         self.direction = direction
     }
 
@@ -63,6 +68,16 @@ struct ReaderTransitionSource {
             return snapshot
         }
         return upgraded
+    }
+
+    /// Best cover bitmap for closing (`pop`): prefers a scheme-refreshed default cover
+    /// if appearance changed while reading, otherwise falls back to `bestAvailableSnapshot()`.
+    @MainActor
+    func bestClosingSnapshot() -> UIImage? {
+        if let refreshed = closingSnapshotProvider?() {
+            return refreshed
+        }
+        return bestAvailableSnapshot()
     }
 
     /// Resolve a snapshot of the geometry, or nil when unavailable.
@@ -92,6 +107,7 @@ struct ReaderTransitionSource {
             frameProvider: frameProvider,
             snapshot: snapshot,
             snapshotUpgrade: snapshotUpgrade,
+            closingSnapshotProvider: closingSnapshotProvider,
             direction: direction
         )
     }
