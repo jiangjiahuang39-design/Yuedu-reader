@@ -481,6 +481,10 @@ struct HomeView: View {
                 weak var transitionBookStore = store
                 weak var navigator = readerCoordinator
                 #endif
+                let initialColorScheme = colorScheme
+                let drawnCover = tapped?.drawnCover
+                let coverSourceSize = sourceGeometry?.frame.size
+                    ?? readerGeometryStore.frame(for: book.id, onPage: page)?.size
                 let source = ReaderTransitionSource(
                     bookID: book.id,
                     cornerRadius: sourceGeometry?.cornerRadius ?? DSRadius.md,
@@ -493,6 +497,19 @@ struct HomeView: View {
                     },
                     snapshot: snapshot,
                     snapshotUpgrade: snapshotUpgrade,
+                    closingSnapshotProvider: {
+                        let liveIsDark = GlobalSettings.shared.appearanceFollowsSystem
+                            ? GlobalSettings.currentSystemIsDark
+                            : (GlobalSettings.shared.appearancePinnedColorScheme == .dark)
+                        let liveScheme: ColorScheme = liveIsDark ? .dark : .light
+                        return BookshelfCoverStyle.closingSnapshot(
+                            for: book,
+                            drawn: drawnCover,
+                            initialColorScheme: initialColorScheme,
+                            currentColorScheme: liveScheme,
+                            sourceSize: coverSourceSize
+                        )
+                    },
                     direction: direction
                 )
                 let shouldInvalidateForRecentSort =
