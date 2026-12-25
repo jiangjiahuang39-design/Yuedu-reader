@@ -22,6 +22,7 @@ struct BookSourceEditView: View {
     @State private var showRuleDebugger = false
     @State private var showDebugger = false
     @State private var showVariables = false
+    @State private var showLogin = false
     @State private var showDiscardConfirm = false
     @State private var pasteFeedback: String? = nil
 
@@ -74,6 +75,16 @@ struct BookSourceEditView: View {
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !source.loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || !source.loginUi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button {
+                            showLogin = true
+                        } label: {
+                            Image(systemName: "person.crop.circle")
+                        }
+                        .accessibilityLabel(localized("登入"))
+                    }
+
                     Button {
                         performSave()
                     } label: {
@@ -126,6 +137,9 @@ struct BookSourceEditView: View {
                 ) { newValue in
                     source[keyPath: spec.keyPath] = newValue
                 }
+            }
+            .sheet(isPresented: $showLogin) {
+                BookSourceFormLoginView(source: source, onDismiss: { showLogin = false })
             }
             .sheet(isPresented: $showDebugger) {
                 BookSourceDebugView()
