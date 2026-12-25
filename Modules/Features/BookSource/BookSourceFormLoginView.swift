@@ -375,10 +375,13 @@ struct BookSourceFormLoginView: View {
 
     /// The one login engine: a `JSCoreEngine` wired to the source's runtime (jsLib,
     /// java.* handlers, localStorage-equivalent store) with toasts presented as alerts.
-    nonisolated static func makeLoginEngine(source: BookSource) -> JSCoreEngine {
+    nonisolated static func makeLoginEngine(
+        source: BookSource,
+        onLoginDataUpdated: (@Sendable ([String: String]) -> Void)? = nil
+    ) -> JSCoreEngine {
         let engine = JSCoreEngine()
         engine.bookSource = source
-        configureLegadoRuntime(engine, source: source)
+        configureLegadoRuntime(engine, source: source, onLoginDataUpdated: onLoginDataUpdated)
         engine.toastHandler = { msg in
             Task { @MainActor in BookSourceFormLoginView.presentToastAlert(message: msg) }
         }
@@ -696,7 +699,13 @@ struct BookSourceFormLoginView: View {
         // `java.startBrowserAwait` can stay up for minutes.
         Task.detached(priority: .userInitiated) {
             await SourceScriptThread.run {
-                let engine = Self.makeLoginEngine(source: source)
+                let engine = Self.makeLoginEngine(source: source) { updates in
+                    Task { @MainActor in
+                        for (key, value) in updates {
+                            self.values[key] = value
+                        }
+                    }
+                }
                 let spoke = MenuActionSpokeFlag()
 
                 engine.browserPresentHandler = { request, completion in
@@ -794,7 +803,11 @@ struct BookSourceFormLoginView: View {
         var fired = false
     }
 
-    nonisolated private static func configureLegadoRuntime(_ engine: JSCoreEngine, source: BookSource) {
+    nonisolated private static func configureLegadoRuntime(
+        _ engine: JSCoreEngine,
+        source: BookSource,
+        onLoginDataUpdated: (@Sendable ([String: String]) -> Void)? = nil
+    ) {
         let sourceUrl = source.bookSourceUrl
         let runtimeStore = BookSourceRuntimeStateStore.shared
         let ruleData = BookSourceRuleData(source: source)
@@ -948,6 +961,7 @@ struct BookSourceFormLoginView: View {
             var info = LoginManager.shared.getLoginInfo(sourceUrl: sourceUrl) ?? [:]
             info.merge(updates) { _, new in new }
             LoginManager.shared.storeLoginInfo(sourceUrl: sourceUrl, info: info)
+            onLoginDataUpdated?(updates)
         }
         if !source.jsLib.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             _ = engine.evaluate(source.jsLib, bindings: ["baseUrl": source.bookSourceUrl])
@@ -1058,7 +1072,7 @@ struct BookSourceFormLoginView: View {
         {"name": "版本", "type": "button", "action": "about()", "style": {"cols": 4}}
     ]
     """
-    return BookSourceFormLoginView(source: source, onDismiss: {})
+    BookSourceFormLoginView(source: source, onDismiss: {})
 }
 
 #Preview("來源配置選單") {
@@ -1079,5 +1093,5 @@ struct BookSourceFormLoginView: View {
          "style": {"layout_wrapBefore": true}}
     ]
     """
-    return BookSourceFormLoginView(source: source, onDismiss: {})
+    BookSourceFormLoginView(source: source, onDismiss: {})
 }
