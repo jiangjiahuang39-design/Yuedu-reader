@@ -1053,45 +1053,47 @@ struct BookSourceFormLoginView: View {
 // MARK: - Preview
 
 #Preview("登入表單") {
-    var source = BookSource()
-    source.bookSourceName = "範例來源配置"
-    source.bookSourceUrl = "https://example.com"
-    source.loginUrl = "function login() { return true; }"
-    // 輸入框整行、按鈕預設半行；cols 1/2/4 展示混合欄寬（登入＋註冊半行、
-    // 遊客體驗整行、條款/隱私/客服/版本四欄）。
-    source.loginUi = """
-    [
-        {"name": "帳號", "type": "text", "chars": ["手機號或 Email"]},
-        {"name": "密碼", "type": "password"},
-        {"name": "登入", "type": "button", "action": "login()"},
-        {"name": "註冊帳號", "type": "button", "action": "register()"},
-        {"name": "遊客體驗", "type": "button", "action": "guest()", "style": {"cols": 1}},
-        {"name": "條款", "type": "button", "action": "terms()", "style": {"cols": 4}},
-        {"name": "隱私", "type": "button", "action": "privacy()", "style": {"cols": 4}},
-        {"name": "客服", "type": "button", "action": "support()", "style": {"cols": 4}},
-        {"name": "版本", "type": "button", "action": "about()", "style": {"cols": 4}}
-    ]
-    """
+    let source: BookSource = {
+        var source = BookSource()
+        source.bookSourceName = "範例來源配置"
+        source.bookSourceUrl = "https://example.com"
+        source.loginUrl = "function login() { return true; }"
+        source.loginUi = """
+        [
+            {"name": "帳號", "type": "text", "chars": ["手機號或 Email"]},
+            {"name": "密碼", "type": "password"},
+            {"name": "登入", "type": "button", "action": "login()"},
+            {"name": "註冊帳號", "type": "button", "action": "register()"},
+            {"name": "遊客體驗", "type": "button", "action": "guest()", "style": {"cols": 1}},
+            {"name": "條款", "type": "button", "action": "terms()", "style": {"cols": 4}},
+            {"name": "隱私", "type": "button", "action": "privacy()", "style": {"cols": 4}},
+            {"name": "客服", "type": "button", "action": "support()", "style": {"cols": 4}},
+            {"name": "版本", "type": "button", "action": "about()", "style": {"cols": 4}}
+        ]
+        """
+        return source
+    }()
     BookSourceFormLoginView(source: source, onDismiss: {})
 }
 
 #Preview("來源配置選單") {
-    var source = BookSource()
-    source.bookSourceName = "範例來源配置・設定選單"
-    source.bookSourceUrl = "https://example.com"
-    source.loginUrl = "function noop() {}"
-    // 書源動態選單常見的組合：開關、下拉與動作按鈕；viewName 是引號字面值時
-    // 直接顯示、不求值。layout_wrapBefore 讓「登出」強制換行。
-    source.loginUi = """
-    [
-        {"name": "段評開關", "viewName": "'段評開關'", "type": "toggle",
-         "action": "noop()", "chars": ["🔳", "✅"], "default": "🔳"},
-        {"name": "字體", "viewName": "'字體'", "type": "select",
-         "chars": ["預設", "圓角", "襯線"], "default": "預設"},
-        {"name": "重新整理", "viewName": "'重新整理'", "type": "button", "action": "noop()"},
-        {"name": "登出", "viewName": "'登出'", "type": "button", "action": "noop()",
-         "style": {"layout_wrapBefore": true}}
-    ]
-    """
+    let source: BookSource = {
+        var source = BookSource()
+        source.bookSourceName = "範例來源配置・設定選單"
+        source.bookSourceUrl = "https://example.com"
+        source.loginUrl = "function noop() {}"
+        source.loginUi = """
+        [
+            {"name": "段評開關", "viewName": "'段評開關'", "type": "toggle",
+             "action": "noop()", "chars": ["🔳", "✅"], "default": "🔳"},
+            {"name": "字體", "viewName": "'字體'", "type": "select",
+             "chars": ["預設", "圓角", "襯線"], "default": "預設"},
+            {"name": "重新整理", "viewName": "'重新整理'", "type": "button", "action": "noop()"},
+            {"name": "登出", "viewName": "'登出'", "type": "button", "action": "noop()",
+             "style": {"layout_wrapBefore": true}}
+        ]
+        """
+        return source
+    }()
     BookSourceFormLoginView(source: source, onDismiss: {})
 }
