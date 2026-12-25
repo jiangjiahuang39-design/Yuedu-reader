@@ -26,6 +26,7 @@ struct BookSourceRuleDebugView: View {
     @State private var copiedMessage = localized("已複製到剪貼簿。")
     @State private var showEditSheet = false
     @State private var showVariablesSheet = false
+    @State private var showLoginSheet = false
     @State private var fullTextSheet: FullTextDetail? = nil
     @State private var recentKeywords: [String] = []
     @FocusState private var focusedRuleField: String?
@@ -110,7 +111,16 @@ struct BookSourceRuleDebugView: View {
                     }
                     .accessibilityLabel(localized("關閉"))
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !currentSource.loginUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || !currentSource.loginUi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button {
+                            showLoginSheet = true
+                        } label: {
+                            Image(systemName: "person.crop.circle")
+                        }
+                        .accessibilityLabel(localized("登入"))
+                    }
                     Menu {
                         Button {
                             showEditSheet = true
@@ -169,6 +179,9 @@ struct BookSourceRuleDebugView: View {
                     BookSourceStore.shared.update(updated)
                     engine.updateSource(updated)
                 }
+            }
+            .sheet(isPresented: $showLoginSheet) {
+                BookSourceFormLoginView(source: currentSource, onDismiss: { showLoginSheet = false })
             }
             .sheet(isPresented: $showVariablesSheet) {
                 AdaptiveSheetContainer(maxWidth: DSLayout.readablePanelWidth) {
