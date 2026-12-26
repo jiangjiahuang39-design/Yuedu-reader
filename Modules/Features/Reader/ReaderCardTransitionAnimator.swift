@@ -100,12 +100,14 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
 
         isAwaitingContentReady = true
         let gateStart = ProcessInfo.processInfo.systemUptime
+        openTrace?.mark("gateEnter")
         Task { @MainActor [weak self] in
             await contentReadyGate()
             guard let self, self.propertyAnimator === animator, !self.completionDelivered else {
                 return
             }
             self.isAwaitingContentReady = false
+            self.openTrace?.mark("gateExit")
             SourcePerfTrace.record(
                 "reader.open.contentGate",
                 "op=push",
