@@ -339,8 +339,18 @@ class BookStore: @MainActor ObservableObject, BookProvider {
         SourcePerfTrace.span("library.persist.wait", "site=init main=\(Thread.isMainThread)", thresholdMs: 5) {
             Self.persistQueue.sync {}
         }
+        #if DEBUG
+        let metaStart = SourcePerfTrace.now
+        #endif
         let shelfLoaded = loadMeta()
+        #if DEBUG
+        let recordsStart = SourcePerfTrace.now
+        #endif
         let readingRecordsLoaded = loadReadingRecords()
+        #if DEBUG
+        let recordsEnd = SourcePerfTrace.now
+        AppLogger.info("startup.meta=\(Int((recordsStart-metaStart)*1000))ms records=\(Int((recordsEnd-recordsStart)*1000))ms")
+        #endif
         finishLoadingChapterLists(complete: shelfLoaded && readingRecordsLoaded)
         // One book per work (feedback #16): the app's own shelf — its file, and the store that
         // takes its off-shelf records — merges copies of one work once per launch. A store on
