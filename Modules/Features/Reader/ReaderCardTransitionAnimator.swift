@@ -59,7 +59,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     private var cachedShadowPath: CGPath?
 
     /// Keyframe samples for the non-interactive declarative path
-    /// (`runDeclarativeAnimation`). ~60 samples across the 0.62s transition is
+    /// (`runDeclarativeAnimation`). ~60 samples across the transition is
     /// dense enough that linear interpolation between the sampled phased-model
     /// values is visually indistinguishable from the per-frame scrub path.
     private static let declarativeKeyframeCount = 60
@@ -83,7 +83,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     ) -> TimeInterval {
         UIAccessibility.isReduceMotionEnabled
             ? DSAnimation.readerBookReducedMotionDuration
-            : DSAnimation.readerBookTransitionDuration
+            : (operation == .push ? DSAnimation.readerBookOpeningDuration : DSAnimation.readerBookTransitionDuration)
     }
 
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
