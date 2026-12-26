@@ -93,7 +93,7 @@ private struct BookReaderContent: View {
                 FixedPageReaderView(bookId: bookId)
                     .modifier(CoverEdgeSwipeClose(isOn: closesCoverOnEdgeSwipe, close: closeReader))
             } else {
-                ReaderView(bookId: bookId, openingTOCTarget: openingTOCTarget)
+                ReaderView(bookId: bookId, openingTOCTarget: openingTOCTarget, openTrace: readerNavigator?.openTrace)
                     .modifier(CoverEdgeSwipeClose(isOn: closesCoverOnEdgeSwipe, close: closeReader))
             }
         }
