@@ -53,10 +53,17 @@ extension ReaderView {
     /// any chapter is built. The book is named as 讀者評論 names a work: its title and author.
     func attachCommentDecorator() {
         guard epubRenderer.decorationSource == nil, let book = book ?? snapshotBook, !book.title.isEmpty else { return }
-        let online = book.onlineChapters.flatMap { $0.isEmpty ? nil : $0.map(\.title) }
+        let online = book.onlineChapters
+        var titles: [String]?
         commentDecorator.reset(
             work: WorkReviewQuery(title: book.title, authors: [book.author], contentKind: .text),
-            chapterTitles: { online ?? spineChapters.map(\.title) })
+            chapterTitles: {
+                guard let online, !online.isEmpty else { return spineChapters.map(\.title) }
+                if let titles { return titles }
+                let mapped = online.map(\.title)
+                titles = mapped
+                return mapped
+            })
         epubRenderer.decorationSource = commentDecorator
     }
 
@@ -98,6 +105,7 @@ extension ReaderView {
     }
 
     func readerRenderSettings(for mode: ReaderDisplayMode) -> ReaderRenderSettings {
+        let margins = resolvedPageMargins(for: mode)
         let input = ReaderRenderSettingsSnapshotInput(
             theme: readerTheme.epubJSName,
             textColor: readerTheme.uiTextColor,
@@ -107,7 +115,7 @@ extension ReaderView {
             lineSpacing: readerConfig.lineSpacing,
             paragraphSpacing: readerConfig.paragraphSpacing,
             letterSpacing: readerConfig.letterSpacing,
-            marginH: pageMarginH(for: mode),
+            marginH: margins.horizontal,
             // The mode the engines lay a chapter out in when nothing more specific decides it: a publisher
             // EPUB's paged chapters each have their own (`BookWritingModes`); scroll mode lays out its
             // segment's.
@@ -133,7 +141,7 @@ extension ReaderView {
             bodyTextAlignment: settings.readerTextAlignment
         )
 
-        let sideMargins = pageSideMargins(for: mode)
+        let sideMargins = margins.sides
         let surface: ReaderRenderSurface
         switch mode {
         case .paged:
@@ -356,7 +364,10 @@ extension ReaderView {
         // apply sanitized URLs (only if any chapter actually changed) after the opening
         // transition settles.
         if refs.count > 100 {
-            let (lightweightChapters, lightweightHrefs) = ReaderTOCChapterMapper.lightweightChaptersAndSourceHrefs(from: refs)
+            let start = openTrace.map { _ in SourcePerfTrace.cpuStart() }
+            let result = ReaderOpeningTOC.shared.resolve(bookID: book.id, refs: refs)
+            openTrace?.mark(result.hit ? "tocHit" : "tocBuild", since: start)
+            let (lightweightChapters, lightweightHrefs) = result.rows
             finishLoadOnlineCoreText(
                 book,
                 refsCount: refs.count,
@@ -372,15 +383,15 @@ extension ReaderView {
                     _ = await navigator.awaitOpeningTransitionEnd()
                 }
                 guard self.book?.id == targetBookID else { return }
-                let sanitizedChapters = await Task.detached(priority: .utility) {
-                    ReaderTOCChapterMapper.chapters(from: targetRefs)
+                let corrected = await Task.detached(priority: .utility) {
+                    ReaderTOCChapterMapper.correctedRows(lightweightChapters, refs: targetRefs)
                 }.value
-                guard self.book?.id == targetBookID,
-                      sanitizedChapters.count == self.chapters.count else { return }
-                let hasDiff = zip(self.chapters, sanitizedChapters).contains { $0.href != $1.href }
-                if hasDiff {
-                    self.chapters = sanitizedChapters
-                }
+                guard let corrected, let current = self.book, current.id == targetBookID,
+                      let live = current.onlineChapters,
+                      ReaderOpeningTOC.sameSnapshot(live, targetRefs),
+                      self.chapters.count == corrected.count,
+                      self.chapters.first?.id == lightweightChapters.first?.id else { return }
+                self.chapters = corrected
             }
             return
         }
