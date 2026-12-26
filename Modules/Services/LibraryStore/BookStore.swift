@@ -188,11 +188,11 @@ class BookStore: @MainActor ObservableObject, BookProvider {
         Task.detached(priority: .utility) {
             for bookID in bookIDs {
                 if Task.isCancelled { return }
-                #if DEBUG
+                #if DEBUG && READER_PERF_TRACE
                 let started = SourcePerfTrace.now
                 #endif
                 _ = store.chapters(for: bookID)
-                #if DEBUG
+                #if DEBUG && READER_PERF_TRACE
                 let end = SourcePerfTrace.now
                 AppLogger.info("startup.chapterWarm id=\(bookID.uuidString.prefix(8)) uptime=\(started) main=\(pthread_main_np() != 0) totalMs=\(Int((end-started)*1000))")
                 #endif
@@ -347,15 +347,15 @@ class BookStore: @MainActor ObservableObject, BookProvider {
         SourcePerfTrace.span("library.persist.wait", "site=init main=\(Thread.isMainThread)", thresholdMs: 5) {
             Self.persistQueue.sync {}
         }
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         let metaStart = SourcePerfTrace.now
         #endif
         let shelfLoaded = loadMeta()
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         let recordsStart = SourcePerfTrace.now
         #endif
         let readingRecordsLoaded = loadReadingRecords()
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         let recordsEnd = SourcePerfTrace.now
         AppLogger.info("startup.meta=\(Int((recordsStart-metaStart)*1000))ms records=\(Int((recordsEnd-recordsStart)*1000))ms")
         #endif
