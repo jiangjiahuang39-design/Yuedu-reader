@@ -1,6 +1,62 @@
 import Foundation
 
+/// One evictable large TOC, never a reader, store or chapter body. Keep the
+/// original array alive: a writer must copy before editing, even for a change
+/// to a single middle row. Never save or dereference an escaped pointer.
+@MainActor
+final class ReaderOpeningTOC {
+    static let shared = ReaderOpeningTOC()
+    typealias Rows = (chapters: [BookChapter], sourceHrefs: [String?])
+    private final class Entry {
+        let bookID: UUID
+        let refs: [OnlineChapterRef]
+        let rows: Rows
+
+        init(bookID: UUID, refs: [OnlineChapterRef]) {
+            self.bookID = bookID
+            self.refs = refs
+            rows = ReaderTOCChapterMapper.lightweightChaptersAndSourceHrefs(from: refs)
+        }
+    }
+
+    private let cache = NSCache<NSString, Entry>()
+
+    func resolve(bookID: UUID, refs: [OnlineChapterRef]) -> (rows: Rows, hit: Bool) {
+        if let previous = cache.object(forKey: "last"), previous.bookID == bookID,
+           Self.sameSnapshot(previous.refs, refs) {
+            return (previous.rows, true)
+        }
+        let entry = Entry(bookID: bookID, refs: refs)
+        if (1000...20000).contains(refs.count) {
+            cache.setObject(entry, forKey: "last")
+        }
+        return (entry.rows, false)
+    }
+
+    static func sameSnapshot(_ a: [OnlineChapterRef], _ b: [OnlineChapterRef]) -> Bool {
+        guard a.count == b.count, !a.isEmpty else { return false }
+        return a.withUnsafeBufferPointer { left in
+            b.withUnsafeBufferPointer { right in left.baseAddress == right.baseAddress }
+        }
+    }
+}
+
 enum ReaderTOCChapterMapper {
+    /// Keep row identity. Array copy-on-write allocates only on the first edit.
+    static func correctedRows(_ rows: [BookChapter], refs: [OnlineChapterRef]) -> [BookChapter]? {
+        guard rows.count == refs.count else { return nil }
+        var result = rows
+        var changed = false
+        for index in refs.indices {
+            let href = refs[index].sanitizedContentURL
+            if href != rows[index].href {
+                result[index].href = href
+                changed = true
+            }
+        }
+        return changed ? result : nil
+    }
+
     /// An online book's table of contents. `index` is the chapter's position in the list —
     /// what the reader fetches, caches and pages by — not `OnlineChapterRef.index`.
     static func chapters(from refs: [OnlineChapterRef]) -> [BookChapter] {
