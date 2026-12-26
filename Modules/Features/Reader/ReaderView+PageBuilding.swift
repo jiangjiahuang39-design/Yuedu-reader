@@ -463,6 +463,7 @@ extension ReaderView {
         )
 
         attachTranslationSource()
+        let engineStart = openTrace.map { _ in SourcePerfTrace.cpuStart() }
         epubRenderer.loadWithProvider(
             contentProvider: bundle.provider,
             chapterSourceHrefs: bundle.chapterSourceHrefs,
@@ -476,6 +477,7 @@ extension ReaderView {
             // provider's bookIdentifier, because that is what the downloader writes under.
             imageCacheDirectory: OfflineStorageRoots.live.textImagesDirectory(bookId: book.id)
         )
+        openTrace?.mark("onlineEngineSync", since: engineStart)
 
         currentPage = 0
         isLoadingPipeline = false
