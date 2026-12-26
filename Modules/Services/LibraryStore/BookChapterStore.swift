@@ -173,17 +173,17 @@ final class BookChapterStore: Sendable {
         let url = fileURL(for: bookID)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             let started = SourcePerfTrace.now
             #endif
             let data = try Data(contentsOf: url)
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             let fetched = SourcePerfTrace.now
             #endif
             let chapters = try SourcePerfTrace.span("library.chapters.read", "bytes=\(data.count)", thresholdMs: 5) {
                 try JSONDecoder().decode([OnlineChapterRef].self, from: data)
             }
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             let end = SourcePerfTrace.now
             if end - started >= 0.005 {
                 AppLogger.info("startup.chapterRead id=\(bookID.uuidString.prefix(8)) main=\(Thread.isMainThread) uptime=\(started) bytes=\(data.count) count=\(chapters.count) ioMs=\(Int((fetched-started)*1000)) decodeSpanMs=\(Int((end-fetched)*1000))")
