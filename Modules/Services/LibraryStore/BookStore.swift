@@ -187,7 +187,14 @@ class BookStore: @MainActor ObservableObject, BookProvider {
         Task.detached(priority: .utility) {
             for bookID in bookIDs {
                 if Task.isCancelled { return }
+                #if DEBUG
+                let started = SourcePerfTrace.now
+                #endif
                 _ = store.chapters(for: bookID)
+                #if DEBUG
+                let end = SourcePerfTrace.now
+                AppLogger.info("startup.chapterWarm id=\(bookID.uuidString.prefix(8)) uptime=\(started) main=\(Thread.isMainThread) totalMs=\(Int((end-started)*1000))")
+                #endif
             }
         }
     }
