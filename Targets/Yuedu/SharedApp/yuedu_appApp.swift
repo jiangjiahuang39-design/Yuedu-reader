@@ -612,7 +612,12 @@ final class ShelfLaunchTiming: NSObject {
         // Nothing should log until migration and session setup have finished.
         if name == "migration" { return }
         if name == "diagnostics" {
-            AppLogger.info("startup.origin uptime=\(start) migrationEndMs=\(milestones["migration"] ?? -1)")
+            #if A0_PROFILE
+            let buildProfile = "A0"
+            #else
+            let buildProfile = "standard"
+            #endif
+            AppLogger.info("startup.origin uptime=\(start) profile=\(buildProfile) migrationEndMs=\(milestones["migration"] ?? -1)")
         }
         AppLogger.info("startup.\(name) offsetMs=\(ms)\(cpu)")
     }
