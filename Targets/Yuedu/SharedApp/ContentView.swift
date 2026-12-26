@@ -253,8 +253,15 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            selectedRootTab = gs.fallbackRootTab(for: selectedRootTab)
+            let fallback = gs.fallbackRootTab(for: selectedRootTab)
+            if fallback != selectedRootTab { selectedRootTab = fallback }
+            #if DEBUG
+            SourcePerfTrace.span("startup.feedbackPrompt", thresholdMs: 3, measuresCPU: true) {
+                FeedbackScreenshotPrompt.shared.start()
+            }
+            #else
             FeedbackScreenshotPrompt.shared.start()
+            #endif
             #if DEBUG
             // Pairs with `-open-diagnostics` / `-open-feedback-center` in `SettingsView`:
             // land on 設定 so the pushed page can be screenshotted straight from launch.
@@ -267,7 +274,8 @@ struct ContentView: View {
         .onChange(of: gs.visibleRootTabs) { _, tabs in
             // On iOS 17 a new tab set — or a new order (#92) — rebuilds every tab (`tabView`).
             CrashContext.breadcrumb("root tabs \(tabs.map(\.rawValue).joined(separator: ","))")
-            selectedRootTab = gs.fallbackRootTab(for: selectedRootTab)
+            let fallback = gs.fallbackRootTab(for: selectedRootTab)
+            if fallback != selectedRootTab { selectedRootTab = fallback }
         }
         .modifier(AudiobookPlayerPresentation(store: store))
         // Over the tabs, their overlays and the now-playing bar; under the launch image.
