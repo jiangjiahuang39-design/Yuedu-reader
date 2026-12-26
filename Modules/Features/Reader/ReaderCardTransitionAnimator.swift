@@ -15,6 +15,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         case pop
     }
 
+    var openTrace: ShelfOpenTrace?
     private let operation: Operation
     private let source: ReaderTransitionSource
     private let completion: (Bool) -> Void
@@ -153,9 +154,11 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
 
         switch operation {
         case .push:
+            let layoutStart = openTrace.map { _ in SourcePerfTrace.cpuStart() }
             toView.frame = fullFrame
             container.addSubview(toView)
             toView.layoutIfNeeded()
+            openTrace?.mark("initialLayout", since: layoutStart)
         case .pop:
             toView.frame = transitionContext.finalFrame(for: toController)
             if toView.frame.isEmpty { toView.frame = container.bounds }
@@ -318,6 +321,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     /// card at rest until the reader's first page exists, then start the
     /// property animator and every layer keyframe in lockstep.
     private func beginDrivingPresentation() {
+        openTrace?.mark("animationStart")
         guard !isDrivingPresentation else { return }
         isDrivingPresentation = true
         guard let state = runtimeState else { return }
