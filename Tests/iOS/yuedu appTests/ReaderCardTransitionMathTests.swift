@@ -111,7 +111,14 @@ struct ReaderCardTransitionMathTests {
         // 2026-09-30 as far too fast.
         #expect(ReaderCardTransitionMath.openingProgress(timeFraction: 0.5) == 0.5)
         #expect(ReaderCardTransitionMath.openingProgress(timeFraction: 0.25) < 0.25)
-        #expect(DSAnimation.readerBookTransitionDuration >= 0.6)
+        #expect(DSAnimation.readerBookOpeningDuration == 0.55)
+        #expect(DSAnimation.readerBookTransitionDuration == 0.62)
+        #expect(DSAnimation.readerBookReducedMotionDuration == 0.18)
+        let mount = DSAnimation.readerBookPageMountDelay
+        let reveal = DSAnimation.readerBookRevealDelay
+        #expect(mount > 0.17 && mount < 0.19)
+        #expect(reveal - mount > 0.03)
+        #expect(reveal < DSAnimation.readerBookOpeningDuration)
     }
 
     @Test("opening and closing timelines start at 0, end at 1 and never run backwards")
