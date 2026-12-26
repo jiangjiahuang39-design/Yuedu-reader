@@ -1,5 +1,9 @@
 import YueduCoreText
 import SwiftUI
+#if DEBUG
+import Darwin
+import UIKit
+#endif
 
 @main
 struct yuedu_appApp: App {
@@ -71,13 +75,19 @@ struct yuedu_appApp: App {
         // every store below reads from the new locations. A launch that touched a store
         // before this ran would come up with an empty shelf.
         #if DEBUG
-        ShelfLaunchTiming.start = SourcePerfTrace.now
+        ShelfLaunchTiming.begin()
         #endif
         StorageMigration.runIfNeeded()
+        #if DEBUG
+        ShelfLaunchTiming.mark("migration")
+        #endif
         // Immediately after the migration and before anything else can log: every
         // `AppLogger` call from here on is captured for 設定 → 診斷與回報, and the
         // session record is what tells the next launch whether this one survived.
         DiagnosticLog.shared.beginSession()
+        #if DEBUG
+        ShelfLaunchTiming.mark("diagnostics")
+        #endif
         // Books imported before `BookFileProtection.copy` kept the class of the app they came
         // from; one that locks with the device crashes 朗讀 behind the lock screen. Off main:
         // it lists Documents, and nothing waits on it.
@@ -88,6 +98,9 @@ struct yuedu_appApp: App {
         // Before the scene connects: every scene-settings update after that looks up two
         // SpringBoard classes by Swift name, and each miss searches the whole binary.
         SpringBoardSceneExtensionLookup.install()
+        #if DEBUG
+        ShelfLaunchTiming.mark("deviceAndLookup")
+        #endif
         #if DEBUG
         // Isolate first-install / upgrade UI cases without clearing the reader's books.
         if ProcessInfo.processInfo.arguments.contains("-reset-public-library-explore") {
@@ -203,6 +216,7 @@ struct yuedu_appApp: App {
         settings.loadInitialReaderStyleAssetRevision()
         #if DEBUG
         let fontEnd = SourcePerfTrace.now
+        ShelfLaunchTiming.mark("initEnd")
         AppLogger.info("startup.settingsAccess=\(Int((fontStart-settingsStart)*1000))ms fonts=\(Int((fontEnd-fontStart)*1000))ms")
         #endif
     }
@@ -270,6 +284,10 @@ struct yuedu_appApp: App {
                     BookSourceImportConfirmSheet(handler: bookSourceDeepLinkHandler)
                 }
                 .onAppear {
+                    #if DEBUG
+                    ShelfLaunchTiming.mark("rootAppear")
+                    if scenePhase == .active { ShelfLaunchTiming.mark("active") }
+                    #endif
                     // Bind stores synchronously so on-demand sync, imports, and cache writes
                     // always see an initialized store without blocking first-frame / EPUB prewarm.
                     FirestoreSyncManager.shared.bind(bookStore: bookStore)
@@ -286,6 +304,9 @@ struct yuedu_appApp: App {
                     // Prime the WebView cookie mirror before the first source request
                     // needs it, so no fetch pays a cold WebKit round trip.
                     WebViewCookieMirror.shared.start()
+                    #if DEBUG
+                    ShelfLaunchTiming.mark("servicesBound")
+                    #endif
                     #if DEBUG
                     DownloadActivityDebugHarness.startIfRequested()
                     #endif
@@ -342,6 +363,9 @@ struct yuedu_appApp: App {
         // still comes after the content's `onAppear` (iOS 17.5 and 27.1, 2026-11-02), so what
         // `onAppear` binds is bound by then.
         .onChange(of: scenePhase) { _, newPhase in
+            #if DEBUG
+            if newPhase == .active { ShelfLaunchTiming.mark("active") }
+            #endif
             MainThreadMonitor.shared.notePhase(String(describing: newPhase))
             // Named so a stall on the way into the background says whether this
             // handler was it: the field's background stalls all read "no
@@ -553,14 +577,81 @@ enum ChapterUpdater {
 }
 
 #if DEBUG
+// Offset from App.init; neither process birth nor a display callback is an icon tap.
 @MainActor
-enum ShelfLaunchTiming {
-    static var start: TimeInterval?
+final class ShelfLaunchTiming: NSObject {
+    private static var start: TimeInterval?
+    private static var wallStart: TimeInterval = 0
+    private static var milestones: [String: Int] = [:]
+    private static let probe = ShelfLaunchTiming()
+    private var previous: TimeInterval = 0
+    private var first: TimeInterval = 0
+    private var worst: TimeInterval = 0
+    private var worstAt = 0
+    private var gaps = 0
+
+    static func begin() {
+        start = SourcePerfTrace.now
+        wallStart = Date().timeIntervalSince1970
+    }
+
+    static func mark(_ name: String) {
+        guard let start, milestones[name] == nil else { return }
+        let ms = Int((SourcePerfTrace.now - start) * 1000)
+        milestones[name] = ms
+        // Nothing should log until migration and session setup have finished.
+        if name == "migration" { return }
+        if name == "diagnostics" {
+            AppLogger.info("startup.origin uptime=\(start) migrationEndMs=\(milestones["migration"] ?? -1)")
+        }
+        AppLogger.info("startup.\(name) offsetMs=\(ms)")
+    }
+
     static func appeared() {
-        guard let stamp = start else { return }
-        start = nil
-        SourcePerfTrace.record("startup.shelfAppear", since: stamp, thresholdMs: 0,
-                               mainThreadStallBreadcrumb: false)
+        guard start != nil, milestones["shelfAppear"] == nil else { return }
+        mark("shelfAppear")
+        DispatchQueue.main.async { ShelfLaunchTiming.mark("shelfMainQueueTurn") }
+        probe.previous = SourcePerfTrace.now
+        let link = CADisplayLink(target: probe, selector: #selector(ShelfLaunchTiming.tick(_:)))
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let start = Self.start else { link.invalidate(); return }
+        let now = SourcePerfTrace.now
+        if first == 0 {
+            first = now
+            Self.mark("firstDisplayCallback")
+        } else if previous == first {
+            Self.mark("secondDisplayCallback")
+        }
+        let gap = now - previous
+        if gap > 0.050 { gaps += 1 }
+        if gap > worst {
+            worst = gap
+            worstAt = Int((previous - start) * 1000)
+        }
+        previous = now
+        guard now - first >= 3 else { return }
+        link.invalidate()
+        AppLogger.info("startup.display gapsOver50ms=\(gaps) worstMs=\(Int(worst * 1000)) atOffsetMs=\(worstAt)")
+        Self.reportProcessAge()
+    }
+
+    // Query only our own process, off the launch path. Prewarming can inflate this age.
+    private static func reportProcessAge() {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var keys: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&keys, 4, &info, &size, nil, 0) == 0,
+              size == MemoryLayout<kinfo_proc>.size else {
+            AppLogger.info("startup.processAge unavailable")
+            return
+        }
+        let birth = info.kp_proc.p_starttime
+        let age = wallStart - Double(birth.tv_sec) - Double(birth.tv_usec) / 1_000_000
+        guard birth.tv_sec > 0, age >= 0 else { return }
+        AppLogger.info("startup.processAge atInitMs=\(Int(age * 1000))")
     }
 }
 #endif
