@@ -96,7 +96,7 @@ final class UserFontStorageManager: Sendable {
         )
     }
 
-    func registerAllOnLaunch() {
+    func registerAllOnLaunch(keeping listedFonts: [UserFontInfo] = []) {
         guard let directory = try? fontsDirectoryURL(),
               let urls = try? fileManager.contentsOfDirectory(
                 at: directory,
@@ -108,6 +108,11 @@ final class UserFontStorageManager: Sendable {
         for url in urls where ["ttf", "otf"].contains(url.pathExtension.lowercased()) {
             Self.registerFont(at: url)
         }
+        // Reuse the launch snapshot. Never scan a later import against an older font list.
+        guard !listedFonts.isEmpty, !urls.isEmpty else { return }
+        Task.detached(priority: .background) {
+            self.removeSupersededCopies(keeping: listedFonts, candidates: urls)
+        }
     }
 
     /// Deletes the copies that re-imports left behind before `importFont` replaced the
@@ -118,10 +123,7 @@ final class UserFontStorageManager: Sendable {
     /// One-time migration, run every launch because it is a directory listing once the
     /// copies are gone. Delete once no install from before 2026-10-12 is left.
     func removeSupersededCopies(keeping listedFonts: [UserFontInfo]) {
-        let listedNames = Set(listedFonts.map(\.postScriptName))
-        guard !listedNames.isEmpty else { return }
-        let listedFiles = Set(listedFonts.map(\.fileName))
-
+        guard !listedFonts.isEmpty else { return }
         let urls: [URL]
         do {
             let directory = try fontsDirectoryURL()
@@ -135,6 +137,14 @@ final class UserFontStorageManager: Sendable {
             AppLogger.error("UserFontStorage could not list the fonts directory", error: error)
             return
         }
+
+        removeSupersededCopies(keeping: listedFonts, candidates: urls)
+    }
+
+    private func removeSupersededCopies(keeping listedFonts: [UserFontInfo], candidates urls: [URL]) {
+        let listedNames = Set(listedFonts.map(\.postScriptName))
+        guard !listedNames.isEmpty else { return }
+        let listedFiles = Set(listedFonts.map(\.fileName))
 
         for url in urls
         where ["ttf", "otf"].contains(url.pathExtension.lowercased())
