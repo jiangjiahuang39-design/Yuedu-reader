@@ -173,10 +173,23 @@ final class BookChapterStore: Sendable {
         let url = fileURL(for: bookID)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
+            #if DEBUG
+            let started = SourcePerfTrace.now
+            #endif
             let data = try Data(contentsOf: url)
-            return try SourcePerfTrace.span("library.chapters.read", "bytes=\(data.count)", thresholdMs: 5) {
+            #if DEBUG
+            let fetched = SourcePerfTrace.now
+            #endif
+            let chapters = try SourcePerfTrace.span("library.chapters.read", "bytes=\(data.count)", thresholdMs: 5) {
                 try JSONDecoder().decode([OnlineChapterRef].self, from: data)
             }
+            #if DEBUG
+            let end = SourcePerfTrace.now
+            if end - started >= 0.005 {
+                AppLogger.info("startup.chapterRead id=\(bookID.uuidString.prefix(8)) main=\(Thread.isMainThread) uptime=\(started) bytes=\(data.count) count=\(chapters.count) ioMs=\(Int((fetched-started)*1000)) decodeSpanMs=\(Int((end-fetched)*1000))")
+            }
+            #endif
+            return chapters
         } catch {
             // Read as "no list": the book's next table-of-contents refresh writes a new one.
             AppLogger.error(
