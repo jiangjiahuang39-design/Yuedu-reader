@@ -70,6 +70,9 @@ struct yuedu_appApp: App {
         // covers and the caches out of the now user-visible Documents directory, and
         // every store below reads from the new locations. A launch that touched a store
         // before this ran would come up with an empty shelf.
+        #if DEBUG
+        ShelfLaunchTiming.start = SourcePerfTrace.now
+        #endif
         StorageMigration.runIfNeeded()
         // Immediately after the migration and before anything else can log: every
         // `AppLogger` call from here on is captured for 設定 → 診斷與回報, and the
@@ -168,7 +171,10 @@ struct yuedu_appApp: App {
         // every launch just to pass an argument that is ignored after the first.
         // Personal edition: Explore tab and PublicLibraryAvailability disabled.
         // Frees the retired semantic-search model's ~258 MB on devices that had downloaded it.
-        Task.detached(priority: .utility) { AIRetiredEmbeddingCleanup.run() }
+        Task.detached(priority: .background) {
+            try await Task.sleep(nanoseconds: 3_000_000_000)
+            AIRetiredEmbeddingCleanup.run()
+        }
         #if DEBUG
         // EPUB rollout remains Legacy. The separate Simulator-only interaction
         // hook lives in EPUBPageRenderer; old -browser-mode arguments stay inert.
@@ -185,13 +191,20 @@ struct yuedu_appApp: App {
                 + "browserEnabled=\(BrowserLayoutFeature.browserEnabled)"
         )
         #endif
-        let keptUserFonts = GlobalSettings.shared.userFonts
-        Task.detached(priority: .utility) {
-            UserFontStorageManager.shared.removeSupersededCopies(keeping: keptUserFonts)
-        }
-        UserFontStorageManager.shared.registerAllOnLaunch()
-        GlobalSettings.shared.validateGlobalFontSelection()
-        GlobalSettings.shared.loadInitialReaderStyleAssetRevision()
+        #if DEBUG
+        let settingsStart = SourcePerfTrace.now
+        #endif
+        let settings = GlobalSettings.shared
+        #if DEBUG
+        let fontStart = SourcePerfTrace.now
+        #endif
+        UserFontStorageManager.shared.registerAllOnLaunch(keeping: settings.userFonts)
+        settings.validateGlobalFontSelection()
+        settings.loadInitialReaderStyleAssetRevision()
+        #if DEBUG
+        let fontEnd = SourcePerfTrace.now
+        AppLogger.info("startup.settingsAccess=\(Int((fontStart-settingsStart)*1000))ms fonts=\(Int((fontEnd-fontStart)*1000))ms")
+        #endif
     }
 
     /// Presents the book-source import sheet whenever the deep-link handler
@@ -538,3 +551,16 @@ enum ChapterUpdater {
         }
     }
 }
+
+#if DEBUG
+@MainActor
+enum ShelfLaunchTiming {
+    static var start: TimeInterval?
+    static func appeared() {
+        guard let stamp = start else { return }
+        start = nil
+        SourcePerfTrace.record("startup.shelfAppear", since: stamp, thresholdMs: 0,
+                               mainThreadStallBreadcrumb: false)
+    }
+}
+#endif
