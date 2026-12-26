@@ -6,6 +6,24 @@ import Testing
 /// nobody pinned encodes exactly as before, so its sync hash does not change.
 @MainActor
 struct BookshelfPinTests {
+    @Test func prewarmMatchesStableSort() {
+        let books = (0..<40).map { index -> ReadingBook in
+            var item = book(String(index))
+            item.lastOpenedDate = index % 3 == 0 ? nil : Date(timeIntervalSince1970: Double(index % 5))
+            return item
+        }
+        for count in [0, 1, 3, 40] {
+            let input = Array(books.prefix(count))
+            for limit in [2, 4] {
+                let expected = input.filter { $0.title != "4" }.sorted {
+                    ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast)
+                }
+                let actual = recentShelfBooks(input, limit: limit) { $0.title != "4" }
+                #expect(actual.map(\.id) == expected.prefix(limit).map(\.id))
+            }
+        }
+    }
+
     private func book(_ title: String, pinnedAt: Date? = nil) -> ReadingBook {
         var book = ReadingBook(title: title, contentFilename: "\(title).txt")
         book.pinnedAt = pinnedAt
