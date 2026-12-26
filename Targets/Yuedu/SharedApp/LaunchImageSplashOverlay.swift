@@ -53,8 +53,13 @@ struct LaunchImageSplashOverlay: View {
             #if DEBUG
             ShelfLaunchTiming.mark(hasImage ? "splashShown" : "noSplash")
             #endif
-            // No image means no splash, however the entitlement wait below turns out.
-            if !hasImage { onFinished() }
+            // No image: unblock auto-resume now, without polling StoreKit or waking
+            // the main actor every 100 ms for an overlay that cannot be shown.
+            guard hasImage else {
+                visible = false
+                onFinished()
+                return
+            }
 
             // Wait for the entitlement gate to settle so we know whether to
             // hold the splash or dismiss fast. The image (if any) is already
@@ -72,10 +77,6 @@ struct LaunchImageSplashOverlay: View {
                 }
             }
 
-            guard hasImage else {
-                visible = false
-                return
-            }
 
             if subscriptionStore.hasAccess(.launchScreen) {
                 try? await Task.sleep(nanoseconds: holdDuration)
