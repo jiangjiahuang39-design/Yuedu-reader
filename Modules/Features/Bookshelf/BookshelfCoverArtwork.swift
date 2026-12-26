@@ -365,10 +365,18 @@ struct ShelfCoverSlot: View {
     let displaySize: CGSize
     @Environment(FilledCoverIndex.self) private var filledCovers: FilledCoverIndex?
 
+    private var shelfPlan: BookshelfCoverPlan {
+        #if DEBUG
+        let begin = SourcePerfTrace.cpuStart()
+        defer { SourcePerfTrace.record("startup.coverPlan", since: begin, thresholdMs: 3) }
+        #endif
+        return .shelf(for: book, colorScheme: colorScheme, filledCover: filledCovers?.path(for: book))
+    }
+
     var body: some View {
         BookshelfCoverArtwork(
             book: book,
-            plan: .shelf(for: book, colorScheme: colorScheme, filledCover: filledCovers?.path(for: book)),
+            plan: shelfPlan,
             displaySize: displaySize
         )
     }
