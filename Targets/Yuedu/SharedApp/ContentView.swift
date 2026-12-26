@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 // Own one browser per root, but don't construct WKWebView just to show the shelf.
