@@ -35,6 +35,9 @@ struct LaunchImageSplashOverlay: View {
             if visible, let image = currentImage {
                 splash(image)
                     .transition(.opacity)
+                    #if DEBUG
+                    .onDisappear { ShelfLaunchTiming.mark("splashDisappear") }
+                    #endif
             }
         }
         .animation(DSAnimation.splashFade, value: visible)
@@ -47,6 +50,9 @@ struct LaunchImageSplashOverlay: View {
             Self.hasPlayed = true
 
             let hasImage = currentImage != nil
+            #if DEBUG
+            ShelfLaunchTiming.mark(hasImage ? "splashShown" : "noSplash")
+            #endif
             // No image means no splash, however the entitlement wait below turns out.
             if !hasImage { onFinished() }
 
@@ -78,6 +84,9 @@ struct LaunchImageSplashOverlay: View {
                 // isn't shown stale branding they can no longer configure.
                 try? await Task.sleep(nanoseconds: minimalHoldDuration)
             }
+            #if DEBUG
+            ShelfLaunchTiming.mark("splashFadeStart")
+            #endif
             visible = false
             onFinished()
         }
