@@ -584,6 +584,7 @@ final class ShelfLaunchTiming: NSObject {
     private static var wallStart: TimeInterval = 0
     private static var milestones: [String: Int] = [:]
     private static let probe = ShelfLaunchTiming()
+    private static var shelfCPU: (main: TimeInterval, process: TimeInterval)?
     private var previous: TimeInterval = 0
     private var first: TimeInterval = 0
     private var worst: TimeInterval = 0
@@ -599,17 +600,35 @@ final class ShelfLaunchTiming: NSObject {
         guard let start, milestones[name] == nil else { return }
         let ms = Int((SourcePerfTrace.now - start) * 1000)
         milestones[name] = ms
+        if name == "shelfAppear" {
+            shelfCPU = (SourcePerfTrace.threadCPU, SourcePerfTrace.processCPU)
+        }
+        var cpu = ""
+        if let base = shelfCPU {
+            let main = Int((SourcePerfTrace.threadCPU - base.main) * 1000)
+            let process = Int((SourcePerfTrace.processCPU - base.process) * 1000)
+            cpu = " sinceShelfMainCPUms=\(main) sinceShelfProcessCPUms=\(process)"
+        }
         // Nothing should log until migration and session setup have finished.
         if name == "migration" { return }
         if name == "diagnostics" {
             AppLogger.info("startup.origin uptime=\(start) migrationEndMs=\(milestones["migration"] ?? -1)")
         }
-        AppLogger.info("startup.\(name) offsetMs=\(ms)")
+        AppLogger.info("startup.\(name) offsetMs=\(ms)\(cpu)")
     }
 
     static func appeared() {
         guard start != nil, milestones["shelfAppear"] == nil else { return }
         mark("shelfAppear")
+        // One shot, on the main run loop only. This is not a frame presentation timestamp.
+        if let observer = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max,
+            { _, _ in
+                MainActor.assumeIsolated { ShelfLaunchTiming.mark("firstBeforeWaiting") }
+            }
+        ) {
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        }
         DispatchQueue.main.async { ShelfLaunchTiming.mark("shelfMainQueueTurn") }
         probe.previous = SourcePerfTrace.now
         let link = CADisplayLink(target: probe, selector: #selector(ShelfLaunchTiming.tick(_:)))
@@ -619,13 +638,15 @@ final class ShelfLaunchTiming: NSObject {
     @objc private func tick(_ link: CADisplayLink) {
         guard let start = Self.start else { link.invalidate(); return }
         let now = SourcePerfTrace.now
-        if first == 0 {
+        let initialCallback = first == 0
+        if initialCallback {
             first = now
             Self.mark("firstDisplayCallback")
         } else if previous == first {
             Self.mark("secondDisplayCallback")
         }
-        let gap = now - previous
+        // First callback includes scene activation. Count only callback-to-callback gaps.
+        let gap = initialCallback ? 0 : now - previous
         if gap > 0.050 { gaps += 1 }
         if gap > worst {
             worst = gap
@@ -634,7 +655,7 @@ final class ShelfLaunchTiming: NSObject {
         previous = now
         guard now - first >= 3 else { return }
         link.invalidate()
-        AppLogger.info("startup.display gapsOver50ms=\(gaps) worstMs=\(Int(worst * 1000)) atOffsetMs=\(worstAt)")
+        AppLogger.info("startup.display callbackGapsOver50ms=\(gaps) worstMs=\(Int(worst * 1000)) atOffsetMs=\(worstAt)")
         Self.reportProcessAge()
     }
 
