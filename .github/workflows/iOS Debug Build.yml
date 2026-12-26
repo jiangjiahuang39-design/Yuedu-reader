@@ -12,7 +12,7 @@ on:
           - A0
           - Baseline
       runner:
-        description: '编译环境：macos-26-intel 稳 / macos-26 快但不易排队'
+        description: '编译环境：macos-26-intel 稳 / macos-26 快但难排队成功'
         type: choice
         required: true
         default: macos-26-intel
