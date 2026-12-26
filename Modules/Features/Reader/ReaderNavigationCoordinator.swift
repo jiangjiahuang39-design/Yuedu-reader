@@ -130,7 +130,8 @@ final class ReaderNavigationCoordinator: ObservableObject {
     static func contentGateDeadline(from accepted: ContinuousClock.Instant) -> ContinuousClock.Instant {
         accepted.advanced(by: .milliseconds(80))
     }
-    private static let openingCoverRevealWindow: TimeInterval = 0.24
+    // Snapshot once per deferred open. Reduced motion retains the original hold.
+    private var openingCoverRevealWindow: TimeInterval = 0.24
     private var readerContentReadyCeilingTask: Task<Void, Never>?
 
     /// True when the ceiling fired, i.e. the animation started while the reader
@@ -140,19 +141,15 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// render pass — the exact hitch this whole change removes. A book that
     /// made the deadline never sets it, so fast opens are never held back.
     private(set) var openingStartedWithoutContent = false
-    /// Seconds after the animation starts at which an already laid-out first page
-    /// (warm engine reuse) may replace the loading chrome while the opening cover
-    /// still hides the inner page. Later than this, the page waits for the
-    /// transition to commit as before. NEEDS ON-DEVICE TUNING: compare
-    /// `reader.open.transition` stalls/worst with and without it.
-    static let openingContentSwapDelay: TimeInterval = 0.24
+    /// Earliest mount time, not a deadline: the page still has to be ready.
+    private var openingContentSwapDelay: TimeInterval = 0.24
     /// Set when the held first page was released before the transition ended.
     private(set) var isOpeningContentReleasedEarly = false
 
     /// Remaining seconds until the early swap point; 0 once reached.
     var remainingOpeningContentSwapDelay: TimeInterval {
         guard let startedAt = openingAnimationStartedAt else { return 0 }
-        return max(0, Self.openingContentSwapDelay - (ProcessInfo.processInfo.systemUptime - startedAt))
+        return max(0, openingContentSwapDelay - (ProcessInfo.processInfo.systemUptime - startedAt))
     }
 
     func releaseOpeningContentEarly() {
@@ -161,13 +158,12 @@ final class ReaderNavigationCoordinator: ObservableObject {
     }
     private var openingAnimationStartedAt: TimeInterval?
 
-    /// Remaining seconds before the opening cover exposes the inner reading page (~240ms
-    /// after animation start). Zero once exposed or when not in a deferred-content open.
+    /// Estimated time until the cover reveals the page, or zero outside a deferred open.
     var remainingOpeningCoverRevealDelay: TimeInterval {
         guard isOpeningTransitionActive, openingStartedWithoutContent, let startedAt = openingAnimationStartedAt else {
             return 0
         }
-        return max(0, Self.openingCoverRevealWindow - (ProcessInfo.processInfo.systemUptime - startedAt))
+        return max(0, openingCoverRevealWindow - (ProcessInfo.processInfo.systemUptime - startedAt))
     }
 
     /// True only after the opening cover has flipped far enough (~240ms) to expose
@@ -457,6 +453,9 @@ final class ReaderNavigationCoordinator: ObservableObject {
             guard !Task.isCancelled, let self, !self.isReaderContentReady else { return }
             AppLogger.info("⟐ reader-nav content-ready ceiling fired; starting animation on the loading chrome")
             SourcePerfTrace.event("contentGate.ceiling", "bookID=\(self.readerBookID?.uuidString ?? "unknown")")
+            let reduced = UIAccessibility.isReduceMotionEnabled
+            self.openingCoverRevealWindow = reduced ? 0.24 : DSAnimation.readerBookRevealDelay
+            self.openingContentSwapDelay = reduced ? 0.24 : DSAnimation.readerBookPageMountDelay
             self.openingStartedWithoutContent = true
             self.openTrace?.mark("gateTimeout")
             self.openingAnimationStartedAt = ProcessInfo.processInfo.systemUptime
