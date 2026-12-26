@@ -177,7 +177,7 @@ final class BookshelfCoverFrameBox {
                 ? nil
                 : ReaderCardGeometry(frame: frame, cornerRadius: BookshelfCoverStyle.cornerRadius),
             drawnCover: drawnCover,
-            catalogImage: catalogImage
+            catalogImage: catalogImage, liveBox: self
         )
     }
 }
@@ -209,6 +209,7 @@ struct BookshelfTappedCover {
     var geometry: ReaderCardGeometry?
     var drawnCover: BookshelfDrawnCover?
     var catalogImage: UIImage?
+    weak var liveBox: BookshelfCoverFrameBox? = nil
 }
 
 /// The bookshelf ＋'s ways of putting a book on the shelf. Browsing a library is Explore's
@@ -365,6 +366,18 @@ struct HomeView: View {
     /// (not per cell, not per scroll), so every cell knows how large to decode its cover.
     @State private var gridGeometry = ShelfGridGeometry()
     @State private var pendingReaderOpenToken: UUID?
+    @State private var replayToken: UUID?
+
+    private func invalidateShelfReplay(_ reason: String) {
+        readerCoordinator.discardShelfReturn(reason)
+        if let replayToken {
+            if pendingReaderOpenToken == replayToken {
+                pendingReaderOpenToken = nil
+                AppLogger.info("⟐ shelfReturn discarded after direction start")
+            }
+            self.replayToken = nil
+        }
+    }
 
     /// Audiobooks and the iPad shell retain their modal reader presentation.
     /// Other iPhone shelf readers share the coordinator and card transition.
@@ -390,12 +403,26 @@ struct HomeView: View {
 
     /// `page` is where the book was tapped, and where its card goes back to when it closes:
     /// the reader covers the shelf, so nothing pages it or pops it in between.
-    private func openBook(_ book: ReadingBook, from page: ShelfPage, tapped: BookshelfTappedCover?) {
+    private func openBook(_ book: ReadingBook, from page: ShelfPage, tapped: BookshelfTappedCover?,
+                          replayTrace: ShelfOpenTrace? = nil, replaying: Bool = false) {
+        let trace = replaying ? replayTrace : ShelfOpenTrace.begin()
         let sourceGeometry = tapped?.geometry
         let usesCardTransition = BookCardNavigationGate.shouldUseCardTransition(
             for: book, isRegularWidth: sizeClass == .regular
         )
-        AppLogger.info("⟐ openBook tap bookID=\(book.id) title=\(book.title) pipelineKind=\(book.resolvedPipelineKind) useCard=\(usesCardTransition) hasGeometry=\(sourceGeometry != nil)")
+        AppLogger.info("⟐ openBook tap bookID=\(book.id) pipelineKind=\(book.resolvedPipelineKind) useCard=\(usesCardTransition) hasGeometry=\(sourceGeometry != nil)")
+        // Do not retain a tapped cover or run prewarm cancellation twice.
+        if !replaying {
+            let id = book.id
+            if usesCardTransition, tapped != nil, page == activePage,
+               readerCoordinator.queueDuringPop({ [weak box = tapped?.liveBox] bounds in
+                   replayShelfTap(id: id, page: page, box: box, bounds: bounds, trace: trace)
+               }) {
+                trace?.mark("queued")
+                return
+            }
+            invalidateShelfReplay("newTap")
+        }
         shelfPrewarmTask?.cancel()
         shelfPrewarmTask = nil
         EPUBBookService.shared.cancelActivePrewarm()
@@ -462,6 +489,7 @@ struct HomeView: View {
             }
             let requestToken = UUID()
             pendingReaderOpenToken = requestToken
+            if replaying { replayToken = requestToken }
             AppLogger.info("⟐ openBook staged token=\(requestToken) hasPendingToken=\(pendingReaderOpenToken != nil)")
             // What the tapped card reported drawing, so the lifted card carries the
             // very image the shelf was showing (including a 預設封面).
@@ -481,12 +509,22 @@ struct HomeView: View {
                 AppLogger.info("⟐ openBook begin resolveOpeningDirection bookID=\(book.id)")
                 let directionStartedAt = CACurrentMediaTime()
                 let direction = await resolveOpeningDirection(for: book)
+                trace?.mark("directionDone")
                 AppLogger.info("⟐ openBook directionAwaitDone elapsedMs=\(Int((CACurrentMediaTime() - directionStartedAt) * 1000)) bookID=\(book.id)")
                 guard pendingReaderOpenToken == requestToken else {
                     AppLogger.info("⟐ openBook DROPPED: token mismatch (newTap=\(String(describing: pendingReaderOpenToken))) stale=\(requestToken)")
                     return
                 }
                 pendingReaderOpenToken = nil
+                if replaying {
+                    replayToken = nil
+                    guard activePage == page, store.readingBook(id: book.id) != nil,
+                          UIApplication.shared.applicationState == .active,
+                          !readerCoordinator.shouldIgnoreOpenRequest() else {
+                        AppLogger.info("⟐ shelfReturn discarded reason=changedDuringDirection")
+                        return
+                    }
+                }
                 AppLogger.info("⟐ openBook direction resolved=\(direction) calling coordinator.open elapsedSinceDirectionStartMs=\(Int((CACurrentMediaTime() - directionStartedAt) * 1000))")
                 #if compiler(>=6.2)
                 weak let geometryStore = readerGeometryStore
@@ -538,6 +576,7 @@ struct HomeView: View {
                 readerCoordinator.open(
                     bookID: readerBookID,
                     source: source,
+                    trace: trace,
                     destination: {
                         ReaderHostingController(content: AnyView(
                             BookReaderView(bookId: readerBookID)
@@ -610,6 +649,24 @@ struct HomeView: View {
         )
         AppLogger.info("⟐ resolveOpeningDirection follows 排版方向 done direction=\(direction)")
         return direction
+    }
+
+    private func replayShelfTap(id: UUID, page: ShelfPage, box: BookshelfCoverFrameBox?,
+                                bounds: CGRect, trace: ShelfOpenTrace?) {
+        guard activePage == page, editMode != .active, modalReaderBookId == nil,
+              pendingReaderOpenToken == nil,
+              let book = store.readingBook(id: id),
+              entries(onPage: page).contains(where: { $0.book?.id == id }),
+              BookCardNavigationGate.shouldUseCardTransition(for: book, isRegularWidth: sizeClass == .regular),
+              let box, !box.frame.isEmpty, bounds.intersects(box.frame) else {
+            AppLogger.info("⟐ shelfReturn discarded reason=stalePageBookOrFrame")
+            return
+        }
+        readerGeometryStore.update(box.frame, for: id, onPage: page)
+        let cover = box.tappedCover()
+        AppLogger.info("⟐ shelfReturn consumed reason=settled")
+        trace?.mark("consumed")
+        openBook(book, from: page, tapped: cover, replayTrace: trace, replaying: true)
     }
 
     /// The page the shelf's buttons act on: a group opened from its folder, otherwise the
@@ -973,6 +1030,11 @@ struct HomeView: View {
                     }
             }
         }
+        .onChange(of: activePage) { _, _ in invalidateShelfReplay("pageChanged") }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            invalidateShelfReplay("inactive")
+        }
+        .onDisappear { invalidateShelfReplay("shelfHidden") }
         // The iPad shell and videos retain their original modal presentation, and so does an
         // audiobook tapped while something covers the tabs (`NowPlayingHub.openIfAudiobook`).
         .fullScreenCover(
