@@ -3,6 +3,22 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
+// Stable like sorted().prefix(limit), including equal and missing dates. Only
+// keep indices so insertion never shifts large ReadingBook values around.
+func recentShelfBooks(_ books: [ReadingBook], limit: Int,
+                      matching include: (ReadingBook) -> Bool) -> [ReadingBook] {
+    guard limit > 0 else { return [] }
+    var best: [(index: Int, date: Date)] = []
+    for index in books.indices where include(books[index]) {
+        let date = books[index].lastOpenedDate ?? .distantPast
+        if best.count == limit, let last = best.last, date <= last.date { continue }
+        let position = best.firstIndex { date > $0.date } ?? best.count
+        best.insert((index, date), at: position)
+        if best.count > limit { best.removeLast() }
+    }
+    return best.map { books[$0.index] }
+}
+
 // MARK: - Bookshelf Home
 /// A place on the shelf that lists books: 全部 or a group's page, which the shelf swipes
 /// between, or a group opened from its folder on 全部.
@@ -628,7 +644,7 @@ struct HomeView: View {
             return sortedBooks(inGroup: group).map(ShelfEntry.book)
         case .all:
             let books = sortedBooks(inGroup: nil)
-            let groups = Dictionary(grouping: books.filter { !$0.group.isEmpty }, by: \.group)
+            let groups = Dictionary(grouping: books.lazy.filter { !$0.group.isEmpty }, by: \.group)
             var placed = Set<String>()
             var entries: [ShelfEntry] = []
             for book in books {
@@ -701,6 +717,9 @@ struct HomeView: View {
                     }
                 }
             }
+            #if DEBUG
+            .onAppear { ShelfLaunchTiming.appeared() }
+            #endif
             .themedAppSurface(for: .bookshelf)
             .animation(DSAnimation.standard, value: store.books.isEmpty)
             .rootTabTitle(localized("書架"), onScroll: .fadesTitle)
@@ -883,13 +902,9 @@ struct HomeView: View {
                     .onAppear {
                         shelfPrewarmTask?.cancel()
                         let prewarmStore = store
-                        let recentOnlineIDs = Array(
-                            prewarmStore.books
-                                .filter { $0.isOnline }
-                                .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
-                                .prefix(4)
-                                .map(\.id)
-                        )
+                        let recentOnlineIDs = recentShelfBooks(prewarmStore.books, limit: 4) {
+                            $0.isOnline
+                        }.map(\.id)
                         prewarmStore.prewarmChapters(for: recentOnlineIDs)
                         shelfPrewarmTask = Task(priority: .utility) {
                             // Just yield so the shelf's first frame is not starved; the
@@ -898,16 +913,9 @@ struct HomeView: View {
                             await Task.yield()
                             if Task.isCancelled || readerCoordinator.isReaderPresented { return }
                             if ProcessInfo.processInfo.isLowPowerModeEnabled { return }
-                            let candidates = Array(
-                                prewarmStore.books
-                                    .filter { !$0.isOnline && $0.remoteSource == nil }
-                                    .sorted(by: { ($0.lastOpenedDate ?? .distantPast) > ($1.lastOpenedDate ?? .distantPast) })
-                                    .prefix(2)
-                            )
-                            // Serial and EPUB-first. The cold EPUB session parse
-                            // (~0.7s) is what the tap waits on, and a concurrent TXT
-                            // preparation measurably slowed it (0.7s -> 1.5s+ on the
-                            // device log), so TXT warms only after every EPUB is done.
+                            let candidates = recentShelfBooks(prewarmStore.books, limit: 2) {
+                                !$0.isOnline && $0.remoteSource == nil
+                            }
                             let epubCandidates = candidates.filter { $0.resolvedPipelineKind == .epub }
                             for (index, book) in epubCandidates.enumerated() {
                                 if Task.isCancelled || readerCoordinator.isReaderPresented { return }
