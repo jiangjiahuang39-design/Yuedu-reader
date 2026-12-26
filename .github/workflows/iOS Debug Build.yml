@@ -3,6 +3,15 @@ name: iOS Debug Build
 
 on:
   workflow_dispatch:
+    inputs:
+      startup_profile:
+        description: '启动对照：A0 优化版 / Baseline 原始 Debug'
+        type: choice
+        required: true
+        default: A0
+        options:
+          - A0
+          - Baseline
 
 permissions:
   contents: read
@@ -16,6 +25,7 @@ jobs:
       PROJECT_PATH: Yuedu-Reader.xcodeproj
       SCHEME: Yuedu-Reader
       CONFIGURATION: Debug
+      STARTUP_PROFILE: ${{ inputs.startup_profile }}
       DERIVED_DATA: ${{ github.workspace }}/.ci/YueduDerivedData
       PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
 
@@ -55,6 +65,14 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Retain DEBUG diagnostics and the same app identity in both builds.
+          case "$STARTUP_PROFILE" in
+            A0)
+              flags=(SWIFT_OPTIMIZATION_LEVEL=-Osize ENABLE_DEBUG_DYLIB=NO
+                     'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) A0_PROFILE') ;;
+            Baseline) flags=(SWIFT_OPTIMIZATION_LEVEL=-Onone) ;;
+            *) exit 2 ;;
+          esac
           xcodebuild build \
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
@@ -68,7 +86,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             SWIFT_COMPILATION_MODE=incremental \
-            SWIFT_OPTIMIZATION_LEVEL=-Onone \
+            "${flags[@]}" \
             DEBUG_INFORMATION_FORMAT=dwarf \
             GCC_GENERATE_DEBUGGING_SYMBOLS=YES \
             DEPLOYMENT_POSTPROCESSING=YES \
@@ -93,6 +111,35 @@ jobs:
 
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
           echo "Found: $APP_PATH"
+
+      - name: Inspect startup binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist")
+          report="$GITHUB_WORKSPACE/output/startup-${STARTUP_PROFILE}.txt"
+          {
+            echo "profile=$STARTUP_PROFILE run=$GITHUB_RUN_NUMBER"
+            xcodebuild -version
+            du -sk "$APP_PATH"
+            for bin in "$APP_PATH/$exe" "$APP_PATH"/*.debug.dylib; do
+              [[ -f "$bin" ]] || continue
+              echo "=== $(basename "$bin") ==="
+              stat -f 'bytes=%z' "$bin"
+              xcrun size -m "$bin" | grep -E '^(Segment|Total)' || true
+              xcrun otool -L "$bin"
+            done
+            if [[ -d "$APP_PATH/Frameworks" ]]; then
+              du -sk "$APP_PATH"/Frameworks/* | sort -nr || true
+            fi
+          } | tee "$report"
+
+      - name: Upload startup report
+        uses: actions/upload-artifact@v7
+        with:
+          name: Startup-${{ inputs.startup_profile }}-${{ github.run_number }}
+          path: ${{ github.workspace }}/output/startup-*.txt
+          retention-days: 7
 
       - name: Package unsigned IPA
         run: |
