@@ -41,7 +41,7 @@ final class ShelfOpenTrace {
     private var seen = Set<String>()
 
     static func begin() -> ShelfOpenTrace? {
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         guard !UserDefaults.standard.bool(forKey: "DisableShelfOpenTrace") else { return nil }
         let trace = ShelfOpenTrace()
         trace.mark("tap")
