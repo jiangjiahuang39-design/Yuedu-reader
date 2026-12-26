@@ -56,6 +56,11 @@ import Foundation
 /// Only spans at or above their reporting threshold are logged, so hot paths
 /// (per-chapter title rules etc.) don't flood the Console.
 enum SourcePerfTrace {
+    #if DEBUG && READER_PERF_TRACE
+    static let readerDetailsEnabled = true
+    #else
+    static let readerDetailsEnabled = false
+    #endif
 
     /// Start stamp for the manual `record(since:)` form, so call sites that cannot wrap their
     /// work in a closure don't each spell out the clock.
