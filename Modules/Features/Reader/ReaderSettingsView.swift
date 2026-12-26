@@ -71,9 +71,10 @@ struct ReaderSettingsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // High-frequency appearance/typography/paging controls live in the quick panels;
-                // 更多设置 keeps only low-frequency scope, decoration, and backup options.
+                // 更多设置 keeps low-frequency scope, paging/touch zones, decoration, and backup options.
                 Form {
                     scopeSection
+                    pagingSection
                     readerDecorationSection
                     readerSettingsBackupSection
                 }
@@ -811,14 +812,6 @@ struct ReaderSettingsView: View {
                 SettingsRowLabel(localized("全局翻頁"), systemImage: "hand.tap")
             }
 
-            Toggle(isOn: $settings.readerSwipeUpToExit) {
-                SettingsRowLabel(localized("上滑退出閱讀"), systemImage: "rectangle.portrait.and.arrow.right")
-            }
-
-            Toggle(isOn: $settings.readerPullDownToBookmark) {
-                SettingsRowLabel(localized("下拉加入書籤"), systemImage: "bookmark")
-            }
-
             if let onOpenTouchZoneEditor {
                 if premiumVisibility.showsTouchZoneEditor {
                     Button {
@@ -837,7 +830,7 @@ struct ReaderSettingsView: View {
             Text(localized("翻頁與手勢"))
                 .foregroundStyle(DSColor.textSecondary)
         } footer: {
-            Text(localized("全局翻頁：點畫面左右兩側都翻到下一頁，中間仍呼出選單。上滑退出與下拉書籤都要滑過一半再鬆手。"))
+            Text(localized("全局翻頁：點畫面左右兩側都翻到下一頁，中間仍呼出選單。"))
                 .dsSectionFooter()
         }
         .interfaceSectionSurface()
