@@ -1332,7 +1332,13 @@ enum DSAnimation {
     static let dragSettle = Animation.spring(response: 0.35, dampingFraction: 0.85)
     /// The launch image fading away once the app is ready behind it.
     static let splashFade = Animation.easeOut(duration: 0.45)
-    /// Deliberate physical open/close duration for the reader book-card transition.
+    /// Opening only. Closing and interactive completion retain their original timing.
+    static let readerBookOpeningDuration: TimeInterval = 0.55
+    /// Preserve the previous cover phase (240ms into a 620ms opening).
+    static let readerBookRevealDelay = readerBookOpeningDuration * (0.24 / 0.62)
+    /// Give a ready page about two 60 Hz frames to mount behind the cover.
+    static let readerBookPageMountDelay = max(0, readerBookRevealDelay - 2.0 / 60.0)
+    /// Physical close duration, including interactive progress calculations.
     static let readerBookTransitionDuration: TimeInterval = 0.62
     /// Minimum visible settle time when a short interactive close reverses.
     static let readerBookCancellationSettleDuration: TimeInterval = 0.20
