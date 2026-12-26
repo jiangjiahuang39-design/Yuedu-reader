@@ -16,10 +16,13 @@ private enum ReaderSettingsDeferredPresentationRoute {
 struct ReaderView: View {
     let bookId: UUID
 
-    private let openTrace: ShelfOpenTrace?
+    let openTrace: ShelfOpenTrace?
 
     init(bookId: UUID, openingTOCTarget: ReaderTOCTarget? = nil, openTrace: ShelfOpenTrace? = nil) {
         self.openTrace = openTrace
+        let insets = ReaderPrewarmSettingsBuilder.initialWindowSafeAreaInsets()
+        _readerSafeAreaTop = State(initialValue: insets.top)
+        _readerSafeAreaBottom = State(initialValue: insets.bottom)
         _readerViewModel = StateObject(wrappedValue: Self.makeReaderModel(trace: openTrace))
         self.bookId = bookId
         _pendingOpeningTOCTarget = State(initialValue: openingTOCTarget)
@@ -175,11 +178,11 @@ struct ReaderView: View {
     @State var didRevalidateTOCForFailures = false
 
     /// Top safe area (points), passed to EPUB engine as minimum margin-top.
-    @State var readerSafeAreaTop: CGFloat = ReaderPrewarmSettingsBuilder.initialWindowSafeAreaInsets().top
+    @State var readerSafeAreaTop: CGFloat
     /// Tracked the same way as the top, and for the same reason — the bars ask for
     /// it while the body is being evaluated. Seeded with the common home-indicator
     /// inset so the first layout is close before the real value arrives.
-    @State var readerSafeAreaBottom: CGFloat = ReaderPrewarmSettingsBuilder.initialWindowSafeAreaInsets().bottom
+    @State var readerSafeAreaBottom: CGFloat
     /// The reader's own window size, as reported by `reportsReaderViewport` — zero until the
     /// view has been laid out. Not seeded from `UIScreen`: the reader is often not the screen's
     /// size (a Stage Manager or Split View window), and everything seeded from it — the first
@@ -569,8 +572,11 @@ struct ReaderView: View {
     }
 
     func pageMarginH(for mode: ReaderDisplayMode) -> CGFloat {
-        let sides = readerTextSideInsets(for: mode)
-        return ReaderReadableWidthPolicy.effectiveMargin(
+        pageMarginH(sides: readerTextSideInsets(for: mode))
+    }
+
+    private func pageMarginH(sides: ReaderSideInsets) -> CGFloat {
+        ReaderReadableWidthPolicy.effectiveMargin(
             readerConfig.pageMarginH,
             pageWidth: max(0, currentReaderRenderSize.width - sides.left - sides.right)
         )
@@ -583,9 +589,14 @@ struct ReaderView: View {
     /// unused on that left (2026-10-27). iPhone landscape reports the same inset on both sides,
     /// so turning the phone over still needs no relayout there.
     func pageSideMargins(for mode: ReaderDisplayMode) -> ReaderSideInsets {
+        resolvedPageMargins(for: mode).sides
+    }
+
+    // One text band and viewport for both the snapshot and its surface.
+    func resolvedPageMargins(for mode: ReaderDisplayMode) -> (horizontal: CGFloat, sides: ReaderSideInsets) {
         let sides = readerTextSideInsets(for: mode)
-        let margin = pageMarginH(for: mode)
-        return ReaderSideInsets(left: sides.left + margin, right: sides.right + margin)
+        let margin = pageMarginH(sides: sides)
+        return (margin, ReaderSideInsets(left: sides.left + margin, right: sides.right + margin))
     }
 
     /// What the text keeps clear of on each side in `mode`, before the reader's own margin.
@@ -2743,6 +2754,7 @@ struct ReaderView: View {
                     if let baseline = bookReadingBaseline { settings.setReadingBaseline(baseline) }
                 }
                 .onAppear {
+            let setupStart = hasPerformedInitialLoad ? nil : openTrace.map { _ in SourcePerfTrace.cpuStart() }
             readerViewModel.configure(
                 chapterFetcher: dependencies.chapterFetcher,
                 offlineDownloadManager: dependencies.offlineDownloadManager
@@ -2755,7 +2767,10 @@ struct ReaderView: View {
             if !hasPerformedInitialLoad {
                 snapshotBook = book
                 hasPerformedInitialLoad = true
+                openTrace?.mark("setup", since: setupStart)
+                let loadStart = openTrace.map { _ in SourcePerfTrace.cpuStart() }
                 performInitialLoad()
+                openTrace?.mark("loadSync", since: loadStart)
             } else {
                 snapshotBook = book
                 restoreReaderDisplayStateAfterResume()
