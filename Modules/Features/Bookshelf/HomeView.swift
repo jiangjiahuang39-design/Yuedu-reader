@@ -635,7 +635,15 @@ struct HomeView: View {
         entriesMemo.entries(
             revision: store.mutationRevision,
             key: ShelfEntriesMemo.Key(sortOrder: sortOrder, page: page)
-        ) { computeEntries(onPage: page) }
+        ) {
+            #if DEBUG
+            return SourcePerfTrace.span("startup.shelfEntries", thresholdMs: 3, measuresCPU: true) {
+                computeEntries(onPage: page)
+            }
+            #else
+            return computeEntries(onPage: page)
+            #endif
+        }
     }
 
     private func computeEntries(onPage page: ShelfPage) -> [ShelfEntry] {
@@ -900,6 +908,12 @@ struct HomeView: View {
                     // Runs before the direction inspection below, most recent
                     // book first; repeated appears are cheap (cache hits).
                     .onAppear {
+                        #if DEBUG
+                        let setupStart = SourcePerfTrace.cpuStart()
+                        defer {
+                            SourcePerfTrace.record("startup.prewarmSetup", since: setupStart, thresholdMs: 1)
+                        }
+                        #endif
                         shelfPrewarmTask?.cancel()
                         let prewarmStore = store
                         let recentOnlineIDs = recentShelfBooks(prewarmStore.books, limit: 4) {
@@ -1290,7 +1304,7 @@ struct HomeView: View {
         Binding(
             get: { selectedGroup },
             set: { page in
-                if let page { selectedGroup = page }
+                if let page, page != selectedGroup { selectedGroup = page }
             }
         )
     }
