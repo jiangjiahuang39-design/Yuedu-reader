@@ -74,11 +74,11 @@ struct yuedu_appApp: App {
         // covers and the caches out of the now user-visible Documents directory, and
         // every store below reads from the new locations. A launch that touched a store
         // before this ran would come up with an empty shelf.
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         ShelfLaunchTiming.begin()
         #endif
         StorageMigration.runIfNeeded()
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         ShelfLaunchTiming.mark("migration")
         #endif
         // Immediately after the migration and before anything else can log: every
@@ -86,7 +86,11 @@ struct yuedu_appApp: App {
         // session record is what tells the next launch whether this one survived.
         DiagnosticLog.shared.beginSession()
         #if DEBUG
+        #if READER_PERF_TRACE
         ShelfLaunchTiming.mark("diagnostics")
+        #else
+        AppLogger.info("startup.summary detailedTrace=off")
+        #endif
         #endif
         // Books imported before `BookFileProtection.copy` kept the class of the app they came
         // from; one that locks with the device crashes 朗讀 behind the lock screen. Off main:
@@ -98,7 +102,7 @@ struct yuedu_appApp: App {
         // Before the scene connects: every scene-settings update after that looks up two
         // SpringBoard classes by Swift name, and each miss searches the whole binary.
         SpringBoardSceneExtensionLookup.install()
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         ShelfLaunchTiming.mark("deviceAndLookup")
         #endif
         #if DEBUG
@@ -204,17 +208,17 @@ struct yuedu_appApp: App {
                 + "browserEnabled=\(BrowserLayoutFeature.browserEnabled)"
         )
         #endif
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         let settingsStart = SourcePerfTrace.now
         #endif
         let settings = GlobalSettings.shared
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         let fontStart = SourcePerfTrace.now
         #endif
         UserFontStorageManager.shared.registerAllOnLaunch(keeping: settings.userFonts)
         settings.validateGlobalFontSelection()
         settings.loadInitialReaderStyleAssetRevision()
-        #if DEBUG
+        #if DEBUG && READER_PERF_TRACE
         let fontEnd = SourcePerfTrace.now
         ShelfLaunchTiming.mark("initEnd")
         AppLogger.info("startup.settingsAccess=\(Int((fontStart-settingsStart)*1000))ms fonts=\(Int((fontEnd-fontStart)*1000))ms")
@@ -284,7 +288,7 @@ struct yuedu_appApp: App {
                     BookSourceImportConfirmSheet(handler: bookSourceDeepLinkHandler)
                 }
                 .onAppear {
-                    #if DEBUG
+                    #if DEBUG && READER_PERF_TRACE
                     ShelfLaunchTiming.mark("rootAppear")
                     if scenePhase == .active { ShelfLaunchTiming.mark("active") }
                     #endif
@@ -304,7 +308,7 @@ struct yuedu_appApp: App {
                     // Prime the WebView cookie mirror before the first source request
                     // needs it, so no fetch pays a cold WebKit round trip.
                     WebViewCookieMirror.shared.start()
-                    #if DEBUG
+                    #if DEBUG && READER_PERF_TRACE
                     ShelfLaunchTiming.mark("servicesBound")
                     #endif
                     #if DEBUG
@@ -363,7 +367,7 @@ struct yuedu_appApp: App {
         // still comes after the content's `onAppear` (iOS 17.5 and 27.1, 2026-11-02), so what
         // `onAppear` binds is bound by then.
         .onChange(of: scenePhase) { _, newPhase in
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             if newPhase == .active { ShelfLaunchTiming.mark("active") }
             #endif
             MainThreadMonitor.shared.notePhase(String(describing: newPhase))
@@ -576,7 +580,7 @@ enum ChapterUpdater {
     }
 }
 
-#if DEBUG
+#if DEBUG && READER_PERF_TRACE
 // Offset from App.init; neither process birth nor a display callback is an icon tap.
 @MainActor
 final class ShelfLaunchTiming: NSObject {
