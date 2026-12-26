@@ -9,7 +9,28 @@ final class UniversalBookResourceAdapter: BookResourceProvider {
     private let chapterSourceHrefs: [String?]
 
     let customScheme: String
-    let chapters: [BookResourceChapterDescriptor]
+    // The online engine opens individual resources by index. Do not parse
+    // every HTML title just to check an index or create the style resolver.
+    private let descriptors = OSAllocatedUnfairLock(initialState: [BookResourceChapterDescriptor]?.none)
+
+    var chapters: [BookResourceChapterDescriptor] {
+        if let cached = descriptors.withLock({ $0 }) { return cached }
+        // Never invoke provider code under the lock. Concurrent first reads
+        // may build twice, but publish just one immutable snapshot.
+        let rows = chapterSourceHrefs.indices.map { index in
+            BookResourceChapterDescriptor(
+                index: index,
+                href: "chapter/\(index).xhtml",
+                title: contentProvider.chapterTitle(at: index),
+                mediaType: "application/xhtml+xml"
+            )
+        }
+        return descriptors.withLock { cached in
+            if let cached { return cached }
+            cached = rows
+            return rows
+        }
+    }
 
     init(
         contentProvider: any BookContentProvider,
@@ -22,15 +43,6 @@ final class UniversalBookResourceAdapter: BookResourceProvider {
         self.session = session
 
         let total = contentProvider.totalChapters
-        self.chapters = (0..<total).map { index in
-            BookResourceChapterDescriptor(
-                index: index,
-                href: "chapter/\(index).xhtml",
-                title: contentProvider.chapterTitle(at: index),
-                mediaType: "application/xhtml+xml"
-            )
-        }
-
         if chapterSourceHrefs.count == total {
             self.chapterSourceHrefs = chapterSourceHrefs
         } else {
@@ -65,7 +77,7 @@ final class UniversalBookResourceAdapter: BookResourceProvider {
     }
 
     func chapterIndex(for href: String) -> Int? {
-        if let parsed = parseSyntheticChapterIndex(from: href), chapters.indices.contains(parsed) {
+        if let parsed = parseSyntheticChapterIndex(from: href), chapterSourceHrefs.indices.contains(parsed) {
             return parsed
         }
 
@@ -94,7 +106,7 @@ final class UniversalBookResourceAdapter: BookResourceProvider {
 
     func response(for requestURL: URL) async throws -> PublicationResourceResponse {
         if requestURL.scheme == customScheme {
-            guard let index = parseSyntheticChapterIndex(from: requestURL.absoluteString), chapters.indices.contains(index) else {
+            guard let index = parseSyntheticChapterIndex(from: requestURL.absoluteString), chapterSourceHrefs.indices.contains(index) else {
                 throw PublicationSessionError.resourceNotFound(requestURL.absoluteString)
             }
             let html = try await chapterHTML(at: index)
