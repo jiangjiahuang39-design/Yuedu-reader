@@ -2203,6 +2203,7 @@ struct ReaderView: View {
                     if navigator.isOpeningTransitionActive {
                         SourcePerfTrace.event("contentHold.earlySwap", "delayMs=\(Int(delay * 1000)) txt=\(isTXT)")
                         navigator.releaseOpeningContentEarly()
+                        openTrace?.mark("pageReleased")
                         released = true
                     }
                 }
@@ -2353,6 +2354,9 @@ struct ReaderView: View {
                     onPageChanged: { newPage, visiblePosition in
                         let activeNavigator = readerNavigator
                         let shouldDeferByteScan = activeNavigator?.isOpeningTransitionActive == true
+                        // First positioned page across all paged formats, not necessarily
+                        // the restored target tracked by recordOpeningPageShown.
+                        if visiblePosition != nil { openTrace?.mark("firstPositionedPage") }
                         let didRecordOpeningShown = epubRenderer.recordOpeningPageShown(
                             newPage,
                             visible: visiblePosition,
