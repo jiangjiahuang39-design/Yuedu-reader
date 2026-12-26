@@ -50,6 +50,9 @@ final class ReaderNavigationTransitionDriver: NSObject {
     /// The reader `startPush` put on the stack, while it is there.
     private weak var pushedReader: UIViewController?
     private var interactionController: UIPercentDrivenInteractiveTransition?
+    var shelfReturn = ShelfReturnSlot()
+    var popTarget: UIViewController? { pendingOperation == .pop ? expectedToViewController : nil }
+    var openTrace: ShelfOpenTrace?
     private var pendingOperation: PendingOperation?
     private var isDetailTransitionActive = false
     private var activeAnimator: ReaderCardTransitionAnimator?
@@ -114,6 +117,8 @@ final class ReaderNavigationTransitionDriver: NSObject {
     }
 
     func detach() {
+        shelfReturn.discard("detach")
+        openTrace = nil
         cancelPendingReconciliation()
         if isInteractivePopInFlight, !interactionIsSettling {
             interactionIsSettling = true
@@ -276,6 +281,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
     }
 
     @objc private func handleTransitionInvalidation(_ notification: Notification) {
+        shelfReturn.discard("environment")
         cancelInteractionForEnvironmentChange()
     }
 
@@ -326,6 +332,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
 
             guard navigationController.popViewController(animated: true) != nil else {
                 AppLogger.info("⟐ reader-nav edge pop rejected: popViewController returned nil")
+                shelfReturn.discard("gestureFailed")
                 interactionController = nil
                 pendingOperation = nil
                 expectedFromViewController = nil
@@ -405,6 +412,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
         cancelPendingReconciliation()
         AppLogger.info("⟐ finishTransition operation=\(operation == .push ? "push" : "pop") completed=\(completed) wasInteractive=\(isInteractivePopInFlight)")
         let wasInteractive = isInteractivePopInFlight
+        if operation == .pop { shelfReturn.finish(completed: completed) }
         interactionController = nil
         activeAnimator = nil
         pendingOperation = nil
@@ -589,6 +597,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
                     }
                     let completed = self.stalledTransitionShouldComplete(operation: operation)
                     AppLogger.info("⟐ watchdog force-settling stalled \(operation == .push ? "push" : "pop") retry=\(retryCount) fraction=\(fraction.map { String(format: "%.2f", $0) } ?? "nil") completed=\(completed)")
+                    self.shelfReturn.discard("watchdog")
                     animator.forceSettleStalledTransition(completed: completed)
                     return
                 }
@@ -605,6 +614,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
                         // visible reader behind a coordinator that thinks the
                         // shelf is frontmost (breaking the edge-swipe gate).
                         AppLogger.info("⟐ watchdog max retries reached; reconciling stuck \(operation == .push ? "push" : "pop") from stack state")
+                        self.shelfReturn.discard("watchdog")
                         switch operation {
                         case .push:
                             self.reconcilePendingPushAsCompleted()
@@ -616,6 +626,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
                     self.schedulePendingReconciliation(for: operation, retryCount: retryCount + 1)
                     return
                 }
+                self.shelfReturn.discard("watchdog")
                 // UIKit dropped the transition: reconcile now
                 switch operation {
                 case .push:
@@ -760,6 +771,7 @@ extension ReaderNavigationTransitionDriver: UINavigationControllerDelegate {
         ) { [weak self] completed in
             self?.finishTransition(operation: expectedOperation, completed: completed)
         }
+        if expectedOperation == .push { animator.openTrace = openTrace }
         activeAnimator = animator
         return animator
     }
