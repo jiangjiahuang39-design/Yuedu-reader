@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import Foundation
 import OSLog
 import os
@@ -193,7 +194,7 @@ class BookStore: @MainActor ObservableObject, BookProvider {
                 _ = store.chapters(for: bookID)
                 #if DEBUG
                 let end = SourcePerfTrace.now
-                AppLogger.info("startup.chapterWarm id=\(bookID.uuidString.prefix(8)) uptime=\(started) main=\(Thread.isMainThread) totalMs=\(Int((end-started)*1000))")
+                AppLogger.info("startup.chapterWarm id=\(bookID.uuidString.prefix(8)) uptime=\(started) main=\(pthread_main_np() != 0) totalMs=\(Int((end-started)*1000))")
                 #endif
             }
         }
