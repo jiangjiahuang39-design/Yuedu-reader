@@ -123,10 +123,13 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// a non-CoreText path that never drives `isCoreTextReady`). Without it the
     /// card would freeze on the shelf tile for as long as the book takes, which
     /// reads as a hung app — far worse than opening onto a spinner. Measured
-    /// warm first-page work is 34–67ms, so 100ms clears the common case with
+    /// warm first-page work is 34–67ms, so 80ms clears the common case with
     /// room to spare while keeping the tap responsive. Can be deleted only if
     /// every reader path is made to signal on both success and failure exits.
-    private static let readerContentReadyCeiling: Duration = .milliseconds(80)
+    // A late first turn on the main actor must not restart the 80ms budget.
+    static func contentGateDeadline(from accepted: ContinuousClock.Instant) -> ContinuousClock.Instant {
+        accepted.advanced(by: .milliseconds(80))
+    }
     private static let openingCoverRevealWindow: TimeInterval = 0.24
     private var readerContentReadyCeilingTask: Task<Void, Never>?
 
@@ -388,12 +391,13 @@ final class ReaderNavigationCoordinator: ObservableObject {
             if allowDeferredRetry { schedulePendingPushRetry() }
             return
         }
+        let gateDeadline = Self.contentGateDeadline(from: ContinuousClock.now)
         AppLogger.info("⟐ coordinator.beginPendingPush startPush accepted")
         SourcePerfTrace.event("push.accepted", "bookID=\(readerBookID?.uuidString ?? "unknown")")
         openingTransitionStart = ProcessInfo.processInfo.systemUptime
         isOpeningTransitionActive = true
         beginOpeningStallSampling()
-        armReaderContentReadyCeiling()
+        armReaderContentReadyCeiling(until: gateDeadline)
         pendingPushRetryTask?.cancel()
         pendingPushRetryTask = nil
         pendingDestinationViewController = nil
@@ -444,10 +448,12 @@ final class ReaderNavigationCoordinator: ObservableObject {
         }
     }
 
-    private func armReaderContentReadyCeiling() {
+    private func armReaderContentReadyCeiling(until deadline: ContinuousClock.Instant) {
         readerContentReadyCeilingTask?.cancel()
         readerContentReadyCeilingTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.readerContentReadyCeiling)
+            if ContinuousClock.now < deadline {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+            }
             guard !Task.isCancelled, let self, !self.isReaderContentReady else { return }
             AppLogger.info("⟐ reader-nav content-ready ceiling fired; starting animation on the loading chrome")
             SourcePerfTrace.event("contentGate.ceiling", "bookID=\(self.readerBookID?.uuidString ?? "unknown")")
