@@ -1,5 +1,12 @@
 import SwiftUI
 
+// Own one browser per root, but don't construct WKWebView just to show the shelf.
+// Browser screens observe BrowserState directly; navigation shouldn't redraw the root.
+@MainActor
+private final class RootBrowserSession: ObservableObject {
+    lazy var browser = BrowserState()
+}
+
 struct ContentView: View {
     @EnvironmentObject private var store: BookStore
     @EnvironmentObject private var subscriptionStore: SubscriptionStore
@@ -14,7 +21,7 @@ struct ContentView: View {
     @Environment(\.displayScale) private var displayScale
     @Bindable private var gs = GlobalSettings.shared
     /// 探索's browser, which 資源庫's pages open too: one browser, left as it was.
-    @StateObject private var browser = BrowserState()
+    @StateObject private var browserSession = RootBrowserSession()
     @ObservedObject private var importDrainer = SharedImportQueueDrainer.shared
     @ObservedObject private var autoResume = AutoResumeReading.shared
     /// Whether any screen is hiding the tab bar — answered from every tab, not only the
@@ -55,13 +62,6 @@ struct ContentView: View {
     /// for itself, so 外觀主題's preview has to come through here too.
     private var preferredAppearanceColorScheme: ColorScheme? {
         gs.appearanceWindowColorScheme
-    }
-
-    /// The theme on screen, nil for 默認: the surfaces and the tint wear the same one.
-    /// (The tint used to skip the launch-time optimism the surfaces had, so a Pro
-    /// theme's colours came up under 默認's accent until StoreKit answered.)
-    private var appearanceTheme: AppearanceThemePreset? {
-        resolvedAppTheme(for: effectiveColorScheme)
     }
 
     /// The theme whose surface colors should retint the whole app, or nil for
@@ -105,7 +105,7 @@ struct ContentView: View {
     }
 
     /// Split from `body` to keep the SwiftUI modifier chain fast to type-check.
-    private var appearanceTrackedRoot: some View {
+    private func appearanceTrackedRoot(theme: AppearanceThemePreset?) -> some View {
         bookshelfRootView
         .environment(\.rootTabBarVisibility, rootTabBar)
         // For 關於's 新手導覽, and the tabs that open the page a start names.
@@ -115,8 +115,8 @@ struct ContentView: View {
             gs.endAppearanceSlotPreview()
         }
         // Classic (默認) = the app's original look: no tint override at all.
-        .tint(appearanceTheme?.accentColor)
-        .accentColor(appearanceTheme?.accentColor)
+        .tint(theme?.accentColor)
+        .accentColor(theme?.accentColor)
         .preferredColorScheme(preferredAppearanceColorScheme)
         .onChange(of: preferredAppearanceColorScheme, initial: true) { _, _ in
             gs.applyWindowInterfaceStyle()
@@ -146,9 +146,11 @@ struct ContentView: View {
         // hides the bar material, the 光暈 tint) — `DSColor` reads the environment value
         // set at the end of this chain. A plain global, not SwiftUI state, so assigning
         // it here is side-effect free as far as invalidation goes.
-        AppearanceThemePreset.activeAppThemes = resolvedAppThemes
+        let themes = resolvedAppThemes
+        let currentTheme = themes.theme(for: effectiveColorScheme)
+        AppearanceThemePreset.activeAppThemes = themes
         GlobalAppTypography.activate(postScriptName: drawnGlobalFont, boldText: isBoldTextOn)
-        return appearanceTrackedRoot
+        return appearanceTrackedRoot(theme: currentTheme)
         .font(DSFont.body)
         .iPadAdaptiveRootTabStyle()
         // An overlay, as every platform view around a page is here: in a background it makes
@@ -269,7 +271,7 @@ struct ContentView: View {
         .modifier(AudiobookPlayerPresentation(store: store))
         // Over the tabs, their overlays and the now-playing bar; under the launch image.
         .modifier(OnboardingPresentation(state: onboarding, selectedTab: $selectedRootTab,
-                                         tint: appearanceTheme?.accentColor))
+                                         tint: currentTheme?.accentColor))
         // Cold-launch splash: sits above every tab/overlay and fades out.
         .overlay {
             LaunchImageSplashOverlay(onFinished: {
@@ -323,9 +325,9 @@ struct ContentView: View {
         // Outermost, so the sheets and overlays above resolve their colours from it too:
         // `DSColor`'s themed colours read the themes from here when they draw
         // (`AppThemesTrait`), and follow a switch without their views being rebuilt.
-        .environment(\.appThemes, resolvedAppThemes)
+        .environment(\.appThemes, themes)
         // The same for UIKit views outside this environment.
-        .onChange(of: resolvedAppThemes, initial: true) { _, themes in
+        .onChange(of: themes, initial: true) { _, themes in
             AppThemesTrait.apply(themes)
         }
     }
@@ -375,7 +377,7 @@ struct ContentView: View {
                         isProActive: subscriptionStore.hasAccess(.readerThemePacks)
                     ))
             case .discover:
-                SourceDiscoverRootView(browser: browser, onDismiss: { activeSubpage = nil })
+                SourceDiscoverRootView(browser: browserSession.browser, onDismiss: { activeSubpage = nil })
                     .modifier(ThemedSurfaceBackground(
                         scope: .explore,
                         isProActive: subscriptionStore.hasAccess(.readerThemePacks)
@@ -447,9 +449,9 @@ struct ContentView: View {
         case .bookshelf:
             HomeView()
         case .explore:
-            BrowserView(browser: browser)
+            BrowserView(browser: browserSession.browser)
         case .library:
-            LibraryTabRoot(browser: browser)
+            LibraryTabRoot(browser: browserSession.browser)
         case .rss:
             // Not a tab since 5h (`RootTabItem.tabs` leaves it out); its feeds are in 資源庫.
             EmptyView()
