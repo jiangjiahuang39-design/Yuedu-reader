@@ -35,7 +35,7 @@ struct LaunchImageSplashOverlay: View {
             if visible, let image = currentImage {
                 splash(image)
                     .transition(.opacity)
-                    #if DEBUG
+                    #if DEBUG && READER_PERF_TRACE
                     .onDisappear { ShelfLaunchTiming.mark("splashDisappear") }
                     #endif
             }
@@ -50,7 +50,7 @@ struct LaunchImageSplashOverlay: View {
             Self.hasPlayed = true
 
             let hasImage = currentImage != nil
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             ShelfLaunchTiming.mark(hasImage ? "splashShown" : "noSplash")
             #endif
             // No image: unblock auto-resume now, without polling StoreKit or waking
@@ -85,7 +85,7 @@ struct LaunchImageSplashOverlay: View {
                 // isn't shown stale branding they can no longer configure.
                 try? await Task.sleep(nanoseconds: minimalHoldDuration)
             }
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             ShelfLaunchTiming.mark("splashFadeStart")
             #endif
             visible = false
