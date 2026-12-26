@@ -72,24 +72,27 @@ private struct BookReaderContent: View {
 
     var body: some View {
         Group {
-            if book?.remoteSource != nil && !remoteReady {
+            // Scope the lookup to routing only; tasks below still read live state.
+            let route = book
+            let kind = route?.resolvedPipelineKind
+            if route?.remoteSource != nil && !remoteReady {
                 ReaderPreparingView(
                     error: remoteError,
                     onRetry: { retryGeneration += 1 },
                     onClose: closeReader
                 )
-            } else if book?.isConvertedAtImport == true && !conversionReady {
+            } else if route?.isConvertedAtImport == true && !conversionReady {
                 ReaderPreparingView(error: nil, onRetry: {}, onClose: closeReader)
-            } else if isAudiobook {
+            } else if kind == .audio {
                 if playsUnderNowPlayingBar {
                     // Handed to the now-playing bar as it appears (`handAudiobookToNowPlayingBar`).
                     Color.clear
                 } else {
                     AudiobookReaderView(bookId: bookId)
                 }
-            } else if book?.resolvedPipelineKind == .video {
+            } else if kind == .video {
                 VideoPlayerView(content: .shelf(bookId), onClose: closeReader)
-            } else if shouldUseFixedPageReader {
+            } else if kind == .manga || kind == .fixedPage {
                 FixedPageReaderView(bookId: bookId)
                     .modifier(CoverEdgeSwipeClose(isOn: closesCoverOnEdgeSwipe, close: closeReader))
             } else {
@@ -205,11 +208,6 @@ private struct BookReaderContent: View {
     /// system's back gesture instead.
     private var closesCoverOnEdgeSwipe: Bool {
         !isInTabNavigation
-    }
-
-    private var shouldUseFixedPageReader: Bool {
-        guard let kind = book?.resolvedPipelineKind else { return false }
-        return kind == .manga || kind == .fixedPage
     }
 
     private var isAudiobook: Bool { book?.resolvedPipelineKind == .audio }
