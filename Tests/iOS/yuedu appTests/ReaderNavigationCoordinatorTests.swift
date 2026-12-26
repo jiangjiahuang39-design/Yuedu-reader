@@ -16,6 +16,44 @@ import UIKit
 @MainActor
 @Suite("ReaderNavigationCoordinator opening gate", .serialized)
 struct ReaderNavigationOpeningGateTests {
+    @Test("Only the last tap is released, once, after commit")
+    func shelfReturnCommit() {
+        var slot = ShelfReturnSlot()
+        var opened = [Int]()
+        slot.queue { opened.append(1) }
+        slot.queue { opened.append(2) }
+        slot.take()?()
+        #expect(opened.isEmpty)
+        slot.finish(completed: true)
+        slot.take()?()
+        slot.take()?()
+        #expect(opened == [2])
+    }
+
+    @Test("Cancelled or invalidated returns cannot replay")
+    func shelfReturnCancellation() {
+        var slot = ShelfReturnSlot()
+        var opened = false
+        slot.queue { opened = true }
+        slot.finish(completed: false)
+        slot.finish(completed: true)
+        slot.take()?()
+        slot.queue { opened = true }
+        slot.finish(completed: true)
+        slot.discard("detach")
+        slot.take()?()
+        #expect(!opened)
+    }
+
+
+    @Test("A delayed main actor turn consumes the original gate budget")
+    func openingDeadline() {
+        let accepted = ContinuousClock.now
+        let deadline = ReaderNavigationCoordinator.contentGateDeadline(from: accepted)
+        let late = accepted.advanced(by: .milliseconds(60))
+        #expect(late.duration(to: deadline) == Duration.milliseconds(20))
+        #expect(accepted.advanced(by: .milliseconds(90)) > deadline)
+    }
 
     @Test("an idle coordinator never parks a waiter")
     func idleGateReturnsImmediately() async {
