@@ -2,6 +2,10 @@ import UIKit
 
 @MainActor
 enum GlobalAppTypographyUIKitBridge {
+    // UIAppearance is process-wide. Until this bridge has installed a custom
+    // font, system typography needs no overrides or controller-tree traversal.
+    private static var hasInstalledOverride = false
+
     /// Pushes the user's global font choice into the UIKit chrome (navigation
     /// bars, tab bars) that SwiftUI's `.font` cannot reach.
     ///
@@ -11,6 +15,8 @@ enum GlobalAppTypographyUIKitBridge {
     /// Dynamic-Type behavior, so the custom tab font below deliberately stays
     /// at its semantic base size while the bar keeps its normal fixed height.
     static func apply(postScriptName: String?) {
+        guard postScriptName != nil || hasInstalledOverride else { return }
+        hasInstalledOverride = postScriptName != nil
         let titleFont = chromeFont(.headline, postScriptName: postScriptName, weight: .semibold)
         let largeTitleFont = chromeFont(.largeTitle, postScriptName: postScriptName, weight: .bold)
         let tabFont = tabBarFont(postScriptName: postScriptName)
