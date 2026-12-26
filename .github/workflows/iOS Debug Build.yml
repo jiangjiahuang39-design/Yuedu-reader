@@ -1,4 +1,3 @@
-
 name: iOS Debug Build
 
 on:
@@ -12,6 +11,14 @@ on:
         options:
           - A0
           - Baseline
+      runner:
+        description: '编译环境：macos-26-intel 稳 / macos-26 快但易排队'
+        type: choice
+        required: true
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
 
 permissions:
   contents: read
@@ -19,7 +26,7 @@ permissions:
 jobs:
   build:
     name: Build Yuedu Reader
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.runner }}
 
     env:
       PROJECT_PATH: Yuedu-Reader.xcodeproj
@@ -40,6 +47,15 @@ jobs:
           key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
           restore-keys: |
             ${{ runner.os }}-spm-
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.DERIVED_DATA }}
+          key: ${{ runner.os }}-${{ runner.arch }}-dd-${{ inputs.startup_profile }}-${{ hashFiles('**/Package.resolved', 'Yuedu-Reader.xcodeproj/project.pbxproj') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-dd-${{ inputs.startup_profile }}-${{ hashFiles('**/Package.resolved', 'Yuedu-Reader.xcodeproj/project.pbxproj') }}-
+            ${{ runner.os }}-${{ runner.arch }}-dd-${{ inputs.startup_profile }}-
 
       - name: Check Xcode
         run: |
