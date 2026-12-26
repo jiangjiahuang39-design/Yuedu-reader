@@ -166,7 +166,7 @@ struct ShelfWorkMerger {
     @discardableResult
     func mergeDuplicates() async -> [Report] {
         let books = store.books
-        let sets = SourcePerfTrace.span("shelf.duplicateSets", "\(books.count) books") {
+        let sets = SourcePerfTrace.span("shelf.duplicateSets", "\(books.count) books", measuresCPU: true) {
             ShelfWork.duplicateSets(in: books, decisions: store.workDecisions.decisions)
         }
         var reports: [Report] = []
