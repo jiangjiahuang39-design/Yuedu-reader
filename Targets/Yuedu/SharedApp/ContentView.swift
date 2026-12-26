@@ -255,7 +255,7 @@ struct ContentView: View {
         .onAppear {
             let fallback = gs.fallbackRootTab(for: selectedRootTab)
             if fallback != selectedRootTab { selectedRootTab = fallback }
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             SourcePerfTrace.span("startup.feedbackPrompt", thresholdMs: 3, measuresCPU: true) {
                 FeedbackScreenshotPrompt.shared.start()
             }
