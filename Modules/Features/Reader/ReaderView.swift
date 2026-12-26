@@ -16,7 +16,11 @@ private enum ReaderSettingsDeferredPresentationRoute {
 struct ReaderView: View {
     let bookId: UUID
 
-    init(bookId: UUID, openingTOCTarget: ReaderTOCTarget? = nil) {
+    private let openTrace: ShelfOpenTrace?
+
+    init(bookId: UUID, openingTOCTarget: ReaderTOCTarget? = nil, openTrace: ShelfOpenTrace? = nil) {
+        self.openTrace = openTrace
+        _readerViewModel = StateObject(wrappedValue: Self.makeReaderModel(trace: openTrace))
         self.bookId = bookId
         _pendingOpeningTOCTarget = State(initialValue: openingTOCTarget)
         // The book's 整章翻譯 setting is part of the first layout, so a translated book never
@@ -151,7 +155,14 @@ struct ReaderView: View {
     @State var readerOverlaySVGAssetStoreIsPersistent = false
 
     // Online chapter lazy loading
-    @StateObject var readerViewModel = ReaderViewModel()
+    @StateObject var readerViewModel: ReaderViewModel
+
+    private static func makeReaderModel(trace: ShelfOpenTrace?) -> ReaderViewModel {
+        let start = trace.map { _ in SourcePerfTrace.cpuStart() }
+        let model = ReaderViewModel()
+        trace?.mark("model", since: start)
+        return model
+    }
     @State var observedChapterStates: [Int: ChapterLoadState] = [:]
     /// Chapters already refetched once because their `.ready` state disagreed with the cache
     /// on disk. Bounds `recoverInconsistentChapterOnce` so a genuinely broken chapter still
@@ -2337,6 +2348,7 @@ struct ReaderView: View {
                             engine: ctEngine,
                             deferByteScan: shouldDeferByteScan
                         )
+                        if didRecordOpeningShown { openTrace?.mark("pageShown") }
                         if didRecordOpeningShown, shouldDeferByteScan, let activeNavigator {
                             let renderer = epubRenderer
                             Task { @MainActor in
@@ -3587,11 +3599,15 @@ struct ReaderView: View {
         .onChanged(of: chapters.isEmpty) { isEmpty in
             holdContentForOpeningTransitionIfNeeded(contentIsEmpty: isEmpty)
         }
+        .onChanged(of: epubRenderer.scrollEngineReady) { ready in
+            if ready { openTrace?.mark("scrollReady") }
+        }
         .onChanged(of: epubRenderer.isCoreTextReady) { ready in
             if ready {
                 // Releases the card animation, which is holding at the shelf
                 // tile so this chapter's CSS/font/pagination work does not land
                 // inside the animation window.
+                openTrace?.mark("coreTextReady")
                 readerNavigator?.signalReaderContentReady()
                 holdContentForOpeningTransitionIfNeeded(contentIsEmpty: chapters.isEmpty)
                 if !isHoldingContentForOpeningTransition {
