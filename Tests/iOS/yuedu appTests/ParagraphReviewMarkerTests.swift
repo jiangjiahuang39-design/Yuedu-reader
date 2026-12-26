@@ -1,6 +1,7 @@
 @testable import YueduCoreText
 import CoreText
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import yuedu_app
@@ -525,6 +526,21 @@ struct ParagraphReviewMarkerTests {
         #expect(ReaderHTMLUtilities.isTitleReviewHref(href))
     }
 
+    @Test("Opening and synthetic link lookup do not request the complete chapter list")
+    func lazyResourceDescriptors() {
+        let provider = SingleChapterReviewProvider(html: "")
+        let adapter = UniversalBookResourceAdapter(contentProvider: provider)
+        #expect(adapter.chapterIndex(for: "chapter/0.xhtml") == 0)
+        #expect(adapter.chapterIndex(for: "chapter/1.xhtml") == nil)
+        #expect(provider.titleReads.withLock { $0 } == 0)
+        let rows = adapter.chapters
+        #expect(rows.count == 1)
+        #expect(rows.first?.title == "Chapter")
+        #expect(rows.first?.href == "chapter/0.xhtml")
+        #expect(adapter.chapters == rows)
+        #expect(provider.titleReads.withLock { $0 } == 1)
+    }
+
     @Test("paged adapter rewrites raw cached review markers before rendering")
     func pagedAdapterRewritesRawCachedReviewMarkers() async throws {
         let raw = #"""
@@ -663,11 +679,13 @@ struct ParagraphReviewMarkerTests {
 }
 
 private struct SingleChapterReviewProvider: BookContentProvider {
+    let titleReads = OSAllocatedUnfairLock(initialState: 0)
     let html: String
     var totalChapters: Int { 1 }
 
     func chapterTitle(at index: Int) -> String {
-        index == 0 ? "Chapter" : ""
+        titleReads.withLock { $0 += 1 }
+        return index == 0 ? "Chapter" : ""
     }
 
     func contentForChapter(index: Int) async throws -> ChapterContentPayload {
