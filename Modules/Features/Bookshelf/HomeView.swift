@@ -693,7 +693,7 @@ struct HomeView: View {
             revision: store.mutationRevision,
             key: ShelfEntriesMemo.Key(sortOrder: sortOrder, page: page)
         ) {
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             return SourcePerfTrace.span("startup.shelfEntries", thresholdMs: 3, measuresCPU: true) {
                 computeEntries(onPage: page)
             }
@@ -782,7 +782,7 @@ struct HomeView: View {
                     }
                 }
             }
-            #if DEBUG
+            #if DEBUG && READER_PERF_TRACE
             .onAppear { ShelfLaunchTiming.appeared() }
             #endif
             .themedAppSurface(for: .bookshelf)
@@ -965,7 +965,7 @@ struct HomeView: View {
                     // Runs before the direction inspection below, most recent
                     // book first; repeated appears are cheap (cache hits).
                     .onAppear {
-                        #if DEBUG
+                        #if DEBUG && READER_PERF_TRACE
                         let setupStart = SourcePerfTrace.cpuStart()
                         defer {
                             SourcePerfTrace.record("startup.prewarmSetup", since: setupStart, thresholdMs: 1)
