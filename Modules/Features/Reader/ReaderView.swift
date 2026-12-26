@@ -2227,11 +2227,15 @@ struct ReaderView: View {
 
     private func buildBody() -> AnyView {
         // Synchronous scope only: never leave a main-thread activity open across await.
+        #if DEBUG && READER_PERF_TRACE
         let synchronousPerfStart = SourcePerfTrace.cpuStart()
+        #endif
         MainThreadActivity.push("reader.body.build")
         defer {
             MainThreadActivity.pop()
+            #if DEBUG && READER_PERF_TRACE
             SourcePerfTrace.record("reader.body.build", since: synchronousPerfStart, thresholdMs: 20)
+            #endif
         }
 
         // Only the page number is needed here, so the full bar snapshot — reading
