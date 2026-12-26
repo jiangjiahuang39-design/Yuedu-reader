@@ -139,6 +139,42 @@ struct ChapterUpdateTimeTests {
         #expect(fingerprint(timed) != fingerprint(later))
     }
 
+    @MainActor
+    @Test("Opening rows follow the exact book and snapshot, including middle edits")
+    func openingSnapshot() {
+        let cache = ReaderOpeningTOC()
+        let id = UUID()
+        var refs = (0..<1000).map { OnlineChapterRef(index: $0 + 1, title: "x", url: "https://toc.example/1") }
+        let first = cache.resolve(bookID: id, refs: refs)
+        #expect(!first.hit)
+        let again = cache.resolve(bookID: id, refs: refs)
+        #expect(again.hit)
+        #expect(again.rows.chapters[500].id == first.rows.chapters[500].id)
+        refs[500].title = "new"
+        refs[500].url = "https://toc.example/2"
+        refs[500].updateTime = "12-26"
+        let edited = cache.resolve(bookID: id, refs: refs)
+        #expect(!edited.hit)
+        #expect(edited.rows.chapters[500].index == 500)
+        #expect(edited.rows.chapters[500].title == "new")
+        #expect(edited.rows.chapters[500].updateTime == "12-26")
+        #expect(edited.rows.sourceHrefs[500] == refs[500].url)
+        let other = cache.resolve(bookID: UUID(), refs: refs)
+        #expect(!other.hit)
+    }
+
+    @Test("URL cleanup leaves cached rows intact and preserves row identity")
+    func openingCleanup() throws {
+        let refs = [OnlineChapterRef(index: 9, title: "x", url: " https://toc.example/1 ")]
+        let rows = ReaderTOCChapterMapper.lightweightChaptersAndSourceHrefs(from: refs).chapters
+        let fixed = try #require(ReaderTOCChapterMapper.correctedRows(rows, refs: refs))
+        #expect(fixed[0].id == rows[0].id)
+        #expect(rows[0].href == refs[0].url)
+        #expect(fixed[0].href == refs[0].sanitizedContentURL)
+        let unchanged = ReaderTOCChapterMapper.correctedRows(fixed, refs: refs)
+        #expect(unchanged == nil)
+    }
+
     // MARK: Table of contents
 
     @Test("an online book's rows carry the time, indexed by position")
