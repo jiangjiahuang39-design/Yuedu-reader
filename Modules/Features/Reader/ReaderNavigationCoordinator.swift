@@ -3,6 +3,65 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// A shelf tap is not a staged push. Only a committed pop can release it.
+@MainActor
+struct ShelfReturnSlot {
+    private var action: (@MainActor () -> Void)?
+    private(set) var committed = false
+
+    mutating func queue(_ action: @escaping @MainActor () -> Void) {
+        discard("superseded")
+        self.action = action
+        AppLogger.info("⟐ shelfReturn queued reason=pop")
+    }
+
+    mutating func finish(completed: Bool) {
+        if !completed { discard("cancelled") }
+        else { committed = action != nil }
+    }
+
+    mutating func take() -> (@MainActor () -> Void)? {
+        guard committed else { return nil }
+        defer { action = nil; committed = false }
+        return action
+    }
+
+    mutating func discard(_ reason: String) {
+        guard action != nil else { return }
+        action = nil
+        committed = false
+        AppLogger.info("⟐ shelfReturn discarded reason=\(reason)")
+    }
+}
+
+@MainActor
+final class ShelfOpenTrace {
+    private let start = SourcePerfTrace.now
+    private let id = String(UUID().uuidString.prefix(8))
+    private var seen = Set<String>()
+
+    static func begin() -> ShelfOpenTrace? {
+        #if DEBUG
+        guard !UserDefaults.standard.bool(forKey: "DisableShelfOpenTrace") else { return nil }
+        let trace = ShelfOpenTrace()
+        trace.mark("tap")
+        return trace
+        #else
+        return nil
+        #endif
+    }
+
+    func mark(_ stage: String, since: SourcePerfTrace.CPUStart? = nil) {
+        guard seen.insert(stage).inserted else { return }
+        let now = SourcePerfTrace.now
+        var detail = "req=\(id) tapMs=\(Int((now - start) * 1000))"
+        if let since {
+            detail += " wallMs=\(Int((now - since.wall) * 1000)) cpuMs=\(Int((SourcePerfTrace.threadCPU - since.cpu) * 1000))"
+        }
+        SourcePerfTrace.event("shelf.\(stage)", detail)
+    }
+}
+
 // MARK: - ReaderNavigationCoordinator
 //
 // Owns reader push/pop requests, the directly-pushed UIKit destination, and
@@ -146,6 +205,27 @@ final class ReaderNavigationCoordinator: ObservableObject {
     private var openingStallStartupBlock: CFTimeInterval = 0
 
     private let transitionDriver: ReaderNavigationTransitionDriver
+    var openTrace: ShelfOpenTrace? { transitionDriver.openTrace }
+
+    func discardShelfReturn(_ reason: String) { transitionDriver.shelfReturn.discard(reason) }
+
+    func queueDuringPop(_ replay: @escaping @MainActor (CGRect) -> Void) -> Bool {
+        guard let target = transitionDriver.popTarget else { return false }
+        transitionDriver.shelfReturn.queue { [weak self, weak target] in
+            guard let self, let target, let nav = self.transitionDriver.navigationController,
+                  nav.topViewController === target, nav.visibleViewController === target,
+                  let window = target.viewIfLoaded?.window, window.isKeyWindow,
+                  window.windowScene?.activationState == .foregroundActive,
+                  !self.transitionDriver.isTransitionActive,
+                  !self.shouldIgnoreOpenRequest() else {
+                AppLogger.info("⟐ shelfReturn discarded reason=notVisibleOrBusy")
+                return
+            }
+            replay(window.bounds)
+        }
+        return true
+    }
+
     private var navigationAttachmentOwner: UUID?
     private var pendingNavigationDetach: Task<Void, Never>?
     private var pendingDestinationFactory: (@MainActor () -> UIViewController)?
@@ -219,6 +299,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
     func open(
         bookID: UUID,
         source: ReaderTransitionSource? = nil,
+        trace: ShelfOpenTrace? = nil,
         destination: @escaping @MainActor () -> UIViewController,
         onTransitionCompleted: (@MainActor () -> Void)? = nil,
         onReaderClosed: (() -> Void)? = nil
@@ -252,6 +333,9 @@ final class ReaderNavigationCoordinator: ObservableObject {
             return
         }
 
+        discardShelfReturn("newOpen")
+        transitionDriver.openTrace = trace
+        trace?.mark("accepted")
         pendingCloseAfterPush = false
         isProgrammaticPopPending = false
         // A fresh book must lay out its own first page before the card starts
@@ -288,13 +372,16 @@ final class ReaderNavigationCoordinator: ObservableObject {
         } else {
             guard let factory = pendingDestinationFactory else { return }
             pendingDestinationFactory = nil
+            let start = openTrace.map { _ in SourcePerfTrace.cpuStart() }
             destination = factory()
+            openTrace?.mark("container", since: start)
             pendingDestinationViewController = destination
         }
 
         // Set this before calling UIKit because a non-animated test/fallback
         // transaction may synchronously deliver `didShow` from inside push.
         isReaderPresented = true
+        openTrace?.mark("push")
         guard transitionDriver.startPush(destination) else {
             AppLogger.info("⟐ coordinator.beginPendingPush startPush refused; will retry=\(allowDeferredRetry)")
             isReaderPresented = false
@@ -365,6 +452,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
             AppLogger.info("⟐ reader-nav content-ready ceiling fired; starting animation on the loading chrome")
             SourcePerfTrace.event("contentGate.ceiling", "bookID=\(self.readerBookID?.uuidString ?? "unknown")")
             self.openingStartedWithoutContent = true
+            self.openTrace?.mark("gateTimeout")
             self.openingAnimationStartedAt = ProcessInfo.processInfo.systemUptime
             self.signalReaderContentReady()
         }
@@ -476,6 +564,8 @@ final class ReaderNavigationCoordinator: ObservableObject {
         reconcileDetailIfDetached()
         reconcileIfReaderDetached()
         beginPendingPushIfPossible()
+        let replay = transitionDriver.shelfReturn.take()
+        replay?()
     }
 
     /// Reset reader state when the pushed reader controller has left the
@@ -603,6 +693,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
     }
 
     private func notifyReaderClosed() {
+        transitionDriver.openTrace = nil
         // Release the callbacks before invoking them: temporary-book cleanup can
         // publish shelf changes and synchronously re-enter navigation code.
         let closing = readerClosingHandler
@@ -695,6 +786,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
     }
 
     private func completePushTransition(completed: Bool) {
+        openTrace?.mark(completed ? "transitionEnd" : "pushCancelled")
         endOpeningTransition(committed: completed)
         let completion = pendingOpenCompletion
         pendingOpenCompletion = nil
