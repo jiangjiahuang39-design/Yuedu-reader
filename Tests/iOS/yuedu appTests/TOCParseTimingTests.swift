@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSoup
 import Testing
 @testable import yuedu_app
 
