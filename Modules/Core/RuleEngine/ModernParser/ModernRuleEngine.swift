@@ -24,6 +24,33 @@ struct JsoupSelection {
 /// 6. Regex post-processing: ##pattern##replacement via RegexReplacer
 /// 7. Variable storage: @put/@get via RuleDataInterface chain
 final class ModernRuleEngine {
+    private final class TOCListMetrics {
+        var prep = 0.0, dom = 0.0, select = 0.0, wrap = 0.0
+        var nodes = 0
+        var cache: String?
+
+        func recordLookup(_ status: String) {
+            if cache == nil { cache = status }
+            else if cache != status { cache = "mixed" }
+        }
+
+        var summary: String {
+            guard cache != nil || nodes > 0 || select > 0 else { return "" }
+            func ms(_ seconds: Double) -> String { String(format: "%.2fms", seconds * 1000) }
+            return " prepCpu=\(ms(prep)) domCpu=\(ms(dom)) selectCpu=\(ms(select))"
+                + " wrapCpu=\(ms(wrap)) domCache=\(cache ?? "node") nodes=\(nodes)"
+        }
+    }
+    private var tocMetrics: TOCListMetrics?
+
+    func measuredTOCElements(ruleStr: String) -> ([Any], String) {
+        let previous = tocMetrics
+        let metrics = TOCListMetrics()
+        tocMetrics = metrics
+        defer { tocMetrics = previous }
+        let rows = getElements(ruleStr: ruleStr)
+        return (rows, metrics.summary)
+    }
 
     // MARK: - Global Extractor Registry (Open/Closed Principle)
 
@@ -1128,6 +1155,7 @@ final class ModernRuleEngine {
     /// when it is an element; anything else is parsed, as Legado parses it.
     private func extractJsoupElements(content: Any, rule: String, extractor: RuleExtractor) -> Any? {
         do {
+            let metrics = tocMetrics
             let root: Element
             if let node = content as? RuleHTMLElement {
                 root = node.element
@@ -1135,8 +1163,25 @@ final class ModernRuleEngine {
                 // CssExtractor parses with an empty base, JsoupDefaultExtractor with the page's;
                 // each keeps the base it reads values with.
                 let base = extractor is CssExtractor ? "" : pageURL
-                root = try JsoupDocumentCache.current.document(
-                    for: Self.toString(content).truncatedForSwiftSoup(), baseURL: base)
+                let start = metrics == nil ? 0 : SourcePerfTrace.threadCPU
+                let html = Self.toString(content).truncatedForSwiftSoup()
+                let prepared = metrics == nil ? 0 : SourcePerfTrace.threadCPU
+                let lookup = try JsoupDocumentCache.current.lookup(for: html, baseURL: base)
+                root = lookup.document
+                if let metrics {
+                    metrics.prep += prepared - start
+                    metrics.dom += SourcePerfTrace.threadCPU - prepared
+                    metrics.recordLookup(lookup.status)
+                }
+            }
+            let selectionStart = metrics == nil ? 0 : SourcePerfTrace.threadCPU
+            var wrapStart: TimeInterval?
+            defer {
+                if let metrics {
+                    let end = SourcePerfTrace.threadCPU
+                    metrics.select += (wrapStart ?? end) - selectionStart
+                    if let wrapStart { metrics.wrap += end - wrapStart }
+                }
             }
             let selected: [Element]?
             if let css = extractor as? CssExtractor {
@@ -1152,7 +1197,11 @@ final class ModernRuleEngine {
             } else {
                 selected = nil
             }
-            return (selected ?? []).map { RuleHTMLElement($0) }
+            if let metrics {
+                metrics.nodes += selected?.count ?? 0
+                wrapStart = SourcePerfTrace.threadCPU
+            }
+            return RuleHTMLElement.wrapSelection(selected ?? [], from: root)
         } catch {
             AppLogger.parse("getElements extraction failed", context: [
                 "rule": String(rule.prefix(120)),
