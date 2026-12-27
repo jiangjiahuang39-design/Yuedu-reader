@@ -85,9 +85,10 @@ struct JsoupDefaultExtractor: RuleExtractor {
 
     /// The elements a list rule selects, for `getElements`, or nil when its last step reads a
     /// value (`extractList` decides the same way): such a list is its values.
-    func extractElements(from root: Element, rule: String) throws -> [Element]? {
+    func extractElements(from root: Element, rule: String, toc: TOCSteps? = nil) throws -> [Element]? {
         guard !rule.isEmpty else { return [] }
         if shouldExtractValuesForList(rule: rule) { return nil }
+        if let toc { return try selectTOC(root, rule: rule, trace: toc) }
         return try getElements(from: root, rule: rule).array()
     }
 
@@ -222,9 +223,106 @@ struct JsoupDefaultExtractor: RuleExtractor {
 
     // MARK: - Single-Step Element Selection (port of ElementsSingle)
 
+    final class TOCSteps {
+        var records: [String] = []
+    }
+
+    private struct Step {
+        let parsed: ParsedSingleRule
+        let type: String
+        let name: String
+        let walkClass: [UInt8]?
+        let walkID: Bool
+
+        init(_ rule: String, toc: Bool) {
+            let parsed = JsoupDefaultExtractor.parseSingleRule(rule)
+            let parts = parsed.beforeRule.components(separatedBy: ".")
+            let type = parts[0].lowercased()
+            let name = parts.count > 1 ? parts[1] : ""
+            self.parsed = parsed
+            self.type = type
+            self.name = name
+            walkID = toc && type == "id" && !name.isEmpty
+            if toc, parts.count == 2, type == "class" || type.isEmpty,
+               let first = name.utf8.first, first == 95 || (65...90).contains(first) || (97...122).contains(first),
+               name.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0)
+                   || (48...57).contains($0) || $0 == 45 || $0 == 95 }) {
+                walkClass = Array(name.lowercased().utf8)
+            } else { walkClass = nil }
+        }
+
+        var mode: String {
+            if walkID { return "idWalk" }
+            if walkClass != nil { return "classWalk" }
+            return ["tag", "class", "children", "text", "id"].contains(type) ? type : "css"
+        }
+    }
+
+    // Iterative preorder, including the search root. Do not build page-wide indexes.
+    private func walk(_ root: Element, step: Step) throws -> [Element] {
+        var stack = [root], found: [Element] = []
+        while let node = stack.popLast() {
+            if let key = step.walkClass {
+                if node.hasClass(key) {
+                    // SwiftSoup indexes each occurrence, including repeated class tokens.
+                    let value = try node.attr("class")
+                    let tokens = value.utf8.split { $0 == 32 || (9...13).contains($0) }
+                    if tokens.count > 1 {
+                        for token in tokens where token.elementsEqual(key, by: { byte, target in
+                            ((65...90).contains(byte) ? byte + 32 : byte) == target
+                        }) { found.append(node) }
+                    } else { found.append(node) }
+                }
+            } else if try node.attr("id") == step.name { found.append(node) }
+            for child in node.getChildNodes().reversed() {
+                if let element = child as? Element { stack.append(element) }
+            }
+        }
+        return found
+    }
+
+    private func selectTOC(_ root: Element, rule: String, trace: TOCSteps) throws -> [Element] {
+        let analyzer = RuleAnalyzer(data: rule)
+        analyzer.trim()
+        var rules = analyzer.splitRule("@")
+        if rules.count <= 1 { rules = [rule.trimmingCharacters(in: .whitespacesAndNewlines)] }
+        var current = [root]
+        for (index, raw) in rules.enumerated() {
+            guard !current.isEmpty else { break }
+            let start = SourcePerfTrace.threadCPU
+            let step = Step(raw, toc: true)
+            let filtered = step.parsed.split != " "
+            var next: [Element] = []
+            var filterCPU = 0.0
+            for parent in current {
+                var matches = try selectSingle(parent, step: step)
+                if filtered {
+                    let before = current.count == 1 ? SourcePerfTrace.threadCPU : 0
+                    matches = Self.applyIndexFilter(parsed: step.parsed, to: matches).array()
+                    if current.count == 1 { filterCPU = SourcePerfTrace.threadCPU - before }
+                }
+                if current.count == 1 { next = matches }
+                else { next.append(contentsOf: matches) }
+            }
+            let elapsed = SourcePerfTrace.threadCPU - start
+            func ms(_ value: Double) -> String { String(format: "%.2fms", value * 1000) }
+            let filter = filtered && current.count > 1 ? "included" : ms(filterCPU)
+            let merge = current.count > 1 ? "included" : "0ms"
+            trace.records.append("step=\(index) stepMode=\(step.mode) stepIn=\(current.count) stepOut=\(next.count)"
+                + " stepCpu=\(ms(elapsed)) filterCpu=\(filter) mergeCpu=\(merge)")
+            current = next
+        }
+        return current
+    }
     /// Process one rule step like `class.content`, `tag.div.0`, `tag.p[-1]`.
     private func getElementsSingle(from element: Element, rule: String) throws -> Elements {
-        let parsed = Self.parseSingleRule(rule)
+        let step = Step(rule, toc: false)
+        return Self.applyIndexFilter(parsed: step.parsed, to: try selectSingle(element, step: step))
+    }
+
+    private func selectSingle(_ element: Element, step: Step) throws -> [Element] {
+        if step.walkID || step.walkClass != nil { return try walk(element, step: step) }
+        let parsed = step.parsed
 
         var elements: [Element]
 
@@ -236,9 +334,8 @@ struct JsoupDefaultExtractor: RuleExtractor {
             // second dot. 瀚海书阁 (YCK1330 index 88) reads its book link with
             // `tag.div.bg-light-secondary@onclick`, which Legado runs as `getElementsByTag("div")`;
             // taking `div.bg-light-secondary` as the tag name matched nothing.
-            let rules = parsed.beforeRule.components(separatedBy: ".")
-            let type = rules[0].lowercased()
-            let name = rules.count > 1 ? rules[1] : ""
+            let type = step.type
+            let name = step.name
 
             switch type {
             case "children":
@@ -273,7 +370,7 @@ struct JsoupDefaultExtractor: RuleExtractor {
             }
         }
 
-        return Self.applyIndexFilter(parsed: parsed, to: elements)
+        return elements
     }
 
     // MARK: - Index Filtering
