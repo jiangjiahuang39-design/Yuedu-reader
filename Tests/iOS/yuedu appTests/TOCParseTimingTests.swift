@@ -454,6 +454,37 @@ struct TOCParseTimingTests {
         #expect(first.document === second.document)
     }
 
+    @Test("TOC walks preserve duplicate IDs, class tokens, order and per-parent filters")
+    func tocWalkParity() {
+        let html = """
+        <section id='list' class='X float-list'><ul><li>A</li><li>B</li></ul>
+        <section id='list' class='float-list other'><ul><li>C</li><li>D</li></ul></section></section>
+        <section id='List' class='float-list-extra'><ul><li>E</li></ul></section>
+        """
+        func values(_ items: [Any]) -> [String] {
+            items.compactMap { ($0 as? RuleHTMLElement)?.outerHTML }
+        }
+        for rule in ["id.list", "id.list@tag.li", "id.list@id.list", ".float-list@li",
+                     "class.float-list@tag.li.0", "class.float-list@tag.li[-1]", ".float-list.other@li",
+                     "id.list@ul@li", "id.missing@li", "class.x"] {
+            let engine = ModernRuleEngine()
+            engine.setContent(html)
+            let (fast, trace) = engine.measuredTOCElements(ruleStr: rule)
+            let slow = engine.getElements(ruleStr: rule)
+            #expect(values(fast) == values(slow), "\(rule)")
+            if rule == "id.list" {
+                #expect(fast.count == 2)
+                #expect(trace.contains("stepMode=idWalk"))
+            }
+            if rule == ".float-list@li" {
+                #expect(fast.count == 6)
+                #expect(trace.contains("stepMode=classWalk"))
+                #expect(trace.contains("stepIn=2 stepOut=6"))
+            }
+            if rule == ".float-list.other@li" { #expect(!trace.contains("classWalk")) }
+        }
+    }
+
     @Test("TOC selection retains ancestors after the parser releases its page")
     func tocSelectionLifetime() throws {
         func selectRows() -> ([Any], String) {
