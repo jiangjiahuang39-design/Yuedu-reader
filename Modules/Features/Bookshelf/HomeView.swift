@@ -19,6 +19,18 @@ func recentShelfBooks(_ books: [ReadingBook], limit: Int,
     return best.map { books[$0.index] }
 }
 
+// Only supplement the normal two slots; never displace a TXT or warm an unread book.
+@MainActor
+func supplementalShelfEPUB(_ books: [ReadingBook], candidates: [ReadingBook], now: Date) -> ReadingBook? {
+    guard !candidates.contains(where: { $0.resolvedPipelineKind == .epub }) else { return nil }
+    let cutoff = now.addingTimeInterval(-30 * 86400)
+    return recentShelfBooks(books, limit: 1) { book in
+        guard let date = book.lastOpenedDate, date >= cutoff, date <= now,
+              !book.isOnline, book.remoteSource == nil else { return false }
+        return book.resolvedPipelineKind == .epub
+    }.first
+}
+
 // MARK: - Bookshelf Home
 /// A place on the shelf that lists books: 全部 or a group's page, which the shelf swipes
 /// between, or a group opened from its folder on 全部.
@@ -301,6 +313,7 @@ struct HomeView: View {
     /// Pushed rather than presented: a sheet asked for from a menu action can be dropped on iOS 17.
     @State private var showBookshelfOrganizer = false
     @State private var showAIPaywall = false
+    @State private var shelfTXTPrewarmTask: Task<Void, Never>? = nil
     @State private var shelfPrewarmTask: Task<Void, Never>? = nil
     @ObservedObject private var subscription = SubscriptionStore.shared
     @AppStorage("bookLayoutIsGrid") private var isGridMode = false
@@ -423,6 +436,8 @@ struct HomeView: View {
             }
             invalidateShelfReplay("newTap")
         }
+        shelfTXTPrewarmTask?.cancel()
+        shelfTXTPrewarmTask = nil
         shelfPrewarmTask?.cancel()
         shelfPrewarmTask = nil
         EPUBBookService.shared.cancelActivePrewarm()
@@ -971,21 +986,53 @@ struct HomeView: View {
                             SourcePerfTrace.record("startup.prewarmSetup", since: setupStart, thresholdMs: 1)
                         }
                         #endif
+                        shelfTXTPrewarmTask?.cancel()
+                        shelfTXTPrewarmTask = nil
                         shelfPrewarmTask?.cancel()
                         let prewarmStore = store
                         let recentOnlineIDs = recentShelfBooks(prewarmStore.books, limit: 4) {
                             $0.isOnline
                         }.map(\.id)
                         prewarmStore.prewarmChapters(for: recentOnlineIDs)
-                        shelfPrewarmTask = Task(priority: .utility) {
-                            // Just yield so the shelf's first frame is not starved; the
-                            // EPUB session parse is the long pole of a cold open, so it
-                            // should start as early as the shelf exists.
-                            await Task.yield()
-                            if Task.isCancelled || readerCoordinator.isReaderPresented { return }
-                            if ProcessInfo.processInfo.isLowPowerModeEnabled { return }
-                            let candidates = recentShelfBooks(prewarmStore.books, limit: 2) {
+                        // Queue immediately after shelf setup, not after another yield.
+                        // The existing session service owns cache/in-flight deduplication.
+                        shelfPrewarmTask = Task(priority: .utility) { @MainActor in
+                            guard !Task.isCancelled, !readerCoordinator.isReaderPresented,
+                                  !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+                            let books = prewarmStore.books
+                            let candidates = recentShelfBooks(books, limit: 2) {
                                 !$0.isOnline && $0.remoteSource == nil
+                            }
+                            // Independent lifetime under the same shelf cancellation hooks.
+                            // Register before the first EPUB await, even for two TXT slots.
+                            shelfTXTPrewarmTask = Task(priority: .utility) { @MainActor in
+                                guard !Task.isCancelled, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+                                for book in candidates where book.resolvedPipelineKind == .txt {
+                                    if Task.isCancelled || readerCoordinator.isReaderPresented { return }
+                                    let name = book.contentFilename.lowercased()
+                                    guard !name.hasSuffix(".md"), !name.hasSuffix(".markdown") else { continue }
+                                    AppLogger.info("⟐ shelf.prewarm txt bookID=\(book.id)")
+                                    TXTReaderPreparationService.prewarm(
+                                        url: StorageLocations.bookFile(book.contentFilename),
+                                        bookId: book.id,
+                                        bookTitle: book.title
+                                    )
+                                }
+                            }
+                            if let extra = supplementalShelfEPUB(books, candidates: candidates, now: Date()) {
+                                let url = EPUBBookService.shared.localURL(for: extra, using: prewarmStore)
+                                let readable = await Task.detached(priority: .utility) {
+                                    FileManager.default.isReadableFile(atPath: url.path)
+                                }.value
+                                guard readable, !Task.isCancelled, !readerCoordinator.isReaderPresented,
+                                      !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                      prewarmStore.books.contains(where: {
+                                          $0.id == extra.id && $0.contentFilename == extra.contentFilename &&
+                                          !$0.isOnline && $0.remoteSource == nil && $0.resolvedPipelineKind == .epub
+                                      }) else { return }
+                                AppLogger.info("⟐ shelf.prewarm epubSessionOnly bookID=\(extra.id)")
+                                await EPUBBookService.shared.prewarmLocalSessionIfNeeded(for: extra, using: prewarmStore)
+                                return
                             }
                             let epubCandidates = candidates.filter { $0.resolvedPipelineKind == .epub }
                             for (index, book) in epubCandidates.enumerated() {
@@ -997,20 +1044,11 @@ struct HomeView: View {
                                     prewarmWarmEngine: index == 0
                                 )
                             }
-                            for book in candidates where book.resolvedPipelineKind == .txt {
-                                if Task.isCancelled || readerCoordinator.isReaderPresented { return }
-                                let name = book.contentFilename.lowercased()
-                                guard !name.hasSuffix(".md"), !name.hasSuffix(".markdown") else { continue }
-                                AppLogger.info("⟐ shelf.prewarm txt bookID=\(book.id)")
-                                TXTReaderPreparationService.prewarm(
-                                    url: StorageLocations.bookFile(book.contentFilename),
-                                    bookId: book.id,
-                                    bookTitle: book.title
-                                )
-                            }
                         }
                     }
                     .onDisappear {
+                        shelfTXTPrewarmTask?.cancel()
+                        shelfTXTPrewarmTask = nil
                         shelfPrewarmTask?.cancel()
                         shelfPrewarmTask = nil
                     }
