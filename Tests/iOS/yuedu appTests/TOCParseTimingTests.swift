@@ -464,7 +464,21 @@ struct TOCParseTimingTests {
         let slow = reference.compactMap { ($0 as? RuleHTMLElement)?.outerHTML }
         #expect(fast.count == 2)
         #expect(fast == slow)
-        #expect(log.contains("idRead=dedicated"))
+        #expect(log.contains("idRead=lazyGuard"))
+    }
+
+    @Test("ID guard skips unrelated keys and preserves nested matches and attributes")
+    func lazyIDGuardParity() {
+        let engine = ModernRuleEngine()
+        engine.setContent("<section data-id='list'><a href='/1' title='list'>甲</a><div class='x' ID='list'><a href='/2'>乙</a></div><p id='list'>丙</p></section>")
+        let (rows, log) = engine.measuredTOCElements(ruleStr: "id.list")
+        let fast = rows.compactMap { ($0 as? RuleHTMLElement)?.outerHTML }
+        let slow = engine.getElements(ruleStr: "id.list").compactMap { ($0 as? RuleHTMLElement)?.outerHTML }
+        #expect(fast.count == 2)
+        #expect(fast == slow)
+        #expect(log.contains("idVisited="))
+        #expect(log.contains("idLazyMiss="))
+        #expect(log.contains("idFallback="))
     }
 
     @Test("Prepared title cleanup preserves paired reads and caps CPU sampling")
