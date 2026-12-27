@@ -112,17 +112,22 @@ final class JsoupDocumentCache {
     /// Parse-or-reuse. `content` must already be in its final parse form
     /// (callers that truncate for SwiftSoup pass the truncated string).
     func document(for content: String, baseURL: String) throws -> Document {
-        guard content.count >= minimumCacheableLength else {
-            return try SwiftSoup.parse(content, baseURL)
+        try lookup(for: content, baseURL: baseURL).document
+    }
+
+    func lookup(for content: String, baseURL: String) throws -> (document: Document, status: String) {
+        guard content.index(content.startIndex, offsetBy: minimumCacheableLength,
+                            limitedBy: content.endIndex) != nil else {
+            return (try SwiftSoup.parse(content, baseURL), "bypass")
         }
 
         if let entry, entry.baseURL == baseURL, entry.content == content {
-            return entry.document
+            return (entry.document, "hit")
         }
 
         let document = try SwiftSoup.parse(content, baseURL)
         entry = Entry(content: content, baseURL: baseURL, document: document)
-        return document
+        return (document, "miss")
     }
 
     /// Forget `document` once a script has changed it (`LegadoJsoupElement`'s jsoup mutators):
