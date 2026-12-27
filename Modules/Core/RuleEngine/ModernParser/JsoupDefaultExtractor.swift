@@ -258,8 +258,15 @@ struct JsoupDefaultExtractor: RuleExtractor {
         }
     }
 
+    private struct IDStats {
+        var visited = 0, lazyMiss = 0, fallback = 0
+        var trace: String {
+            " idRead=lazyGuard idVisited=\(visited) idLazyMiss=\(lazyMiss) idFallback=\(fallback) idNoAttrs=\(visited - lazyMiss - fallback)"
+        }
+    }
+
     // Iterative preorder, including the search root. Do not build page-wide indexes.
-    private func walk(_ root: Element, step: Step) throws -> [Element] {
+    private func walk(_ root: Element, step: Step, stats: inout IDStats) throws -> [Element] {
         var stack = [root], found: [Element] = []
         while let node = stack.popLast() {
             if let key = step.walkClass {
@@ -273,7 +280,15 @@ struct JsoupDefaultExtractor: RuleExtractor {
                         }) { found.append(node) }
                     } else { found.append(node) }
                 }
-            } else if node.id() == step.name { found.append(node) }
+            } else {
+                stats.visited += 1
+                let lookup = node.tocIDLookup()
+                if lookup.lazyMiss { stats.lazyMiss += 1 }
+                if let value = lookup.value {
+                    stats.fallback += 1
+                    if value == step.name { found.append(node) }
+                }
+            }
             for child in node.getChildNodes().reversed() {
                 if let element = child as? Element { stack.append(element) }
             }
@@ -294,8 +309,14 @@ struct JsoupDefaultExtractor: RuleExtractor {
             let filtered = step.parsed.split != " "
             var next: [Element] = []
             var filterCPU = 0.0
+            var stats = IDStats()
             for parent in current {
-                var matches = try selectSingle(parent, step: step)
+                var matches: [Element]
+                if step.walkID || step.walkClass != nil {
+                    matches = try walk(parent, step: step, stats: &stats)
+                } else {
+                    matches = try selectSingle(parent, step: step)
+                }
                 if filtered {
                     let before = current.count == 1 ? SourcePerfTrace.threadCPU : 0
                     matches = Self.applyIndexFilter(parsed: step.parsed, to: matches).array()
@@ -309,7 +330,7 @@ struct JsoupDefaultExtractor: RuleExtractor {
             let filter = filtered && current.count > 1 ? "included" : ms(filterCPU)
             let merge = current.count > 1 ? "included" : "0ms"
             trace.records.append("step=\(index) stepMode=\(step.mode) stepIn=\(current.count) stepOut=\(next.count)"
-                + (step.walkID ? " idRead=dedicated" : "")
+                + (step.walkID ? stats.trace : "")
                 + " stepCpu=\(ms(elapsed)) filterCpu=\(filter) mergeCpu=\(merge)")
             current = next
         }
@@ -322,7 +343,6 @@ struct JsoupDefaultExtractor: RuleExtractor {
     }
 
     private func selectSingle(_ element: Element, step: Step) throws -> [Element] {
-        if step.walkID || step.walkClass != nil { return try walk(element, step: step) }
         let parsed = step.parsed
 
         var elements: [Element]
