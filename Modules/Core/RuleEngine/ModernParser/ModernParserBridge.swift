@@ -1499,8 +1499,15 @@ class ModernParserBridge {
         // otherwise pays one JS round trip per chapter: 七猫 7205 rows spent 8 992 ms of an
         // 11 212 ms `toc.rules` CPU in this one step. Anything that could mean something other
         // than "script(row) → text" stays on the per-row path.
-        let batchURLScript = Self.batchableJSRule(chapterUrlRules)
+        let stepPlan = elements.first is NSDictionary ? Self.stepURLPlan(chapterUrlRules) : nil
+        let batchURLScript = stepPlan?.script ?? Self.batchableJSRule(chapterUrlRules)
+        var stepRows = 0, stepBatches = 0, stepFallbacks = 0
         if batchURLScript != nil { batchSummary = "url" }
+        defer {
+            if stepPlan != nil {
+                batchSummary = "url-step batchRows=\(stepRows) batchCount=\(stepBatches) batchFallback=\(stepFallbacks)"
+            }
+        }
         // The per-row chapter scope (a fresh `RuleData`, the bridges) is only there for a rule
         // that can read or write it. A batched URL step, a plain JSONPath (`$.title`) or a
         // `{{$.words}}` template filled from the row's JSON never reaches the scope: 七猫's
@@ -1624,7 +1631,7 @@ class ModernParserBridge {
             tocShape += " dbgSample=\(debugSampleLimit)"
         }
         let reportDOM = simpleFieldsEnabled && isDOMRows
-        let urlTag = reportDOM && batchURLScript == nil ? urlDOMBuild.reason : urlBuild.reason
+        let urlTag = stepPlan != nil ? "batch-step" : (reportDOM && batchURLScript == nil ? urlDOMBuild.reason : urlBuild.reason)
         let titleTag = reportDOM ? titleDOMBuild.reason : titleBuild.reason
         let vipTag = reportDOM ? isVipDOMBuild.reason : isVipBuild.reason
         let timeTag = reportDOM ? updateTimeDOMBuild.reason : updateTimeBuild.reason
@@ -1654,8 +1661,8 @@ class ModernParserBridge {
         runtimeChapterScope = nil
         engine.chapter = nil
         setBookContext(runtimeVariables: bookRuntimeVariables)
-        let bookBaseline = needsPerRowContext ? (dumpRuntimeVariables() ?? [:]) : [:]
-        if needsPerRowContext {
+        let bookBaseline = (needsPerRowContext || stepPlan != nil) ? (dumpRuntimeVariables() ?? [:]) : [:]
+        if needsPerRowContext || stepPlan != nil {
             jsEngine.setChapterBridge(LegadoChapterBridge(chapterScope: currentChapterScope))
         }
         var bookBridgeDirty = false
@@ -1673,15 +1680,21 @@ class ModernParserBridge {
                     // allows it. The script runs before any row's chapter scope exists — the
                     // gate admits no variable writes — and every row's values are read by the
                     // same code `getChapterURL` would have run after its JS step.
+                    let urlStart = stepPlan != nil && savedObserver != nil
+                        ? min(batchEnd, max(batchStart, debugSampleLimit)) : batchStart
                     var batchedURLs: [String?]?
-                    if let script = batchURLScript {
+                    if let script = batchURLScript, urlStart < batchEnd {
                         // A JSONPath list hands over parsed objects, a script list JSON text.
                         // `javaText` is a second serialisation of every row, only what a script
                         // reading `result`/`src` as Rhino's `LinkedHashMap` sees; 七猫's script
                         // only fills its rewritten `__yueduBatchTpl` slots, so it is skipped.
                         let wantsJavaText = Self.batchScriptNeedsJavaText(script)
                         let wireClock = SourcePerfTrace.threadCPU
-                        let items = elements[batchStart..<batchEnd].compactMap { element -> JSCoreEngine.BatchRow? in
+                        let items = elements[urlStart..<batchEnd].compactMap { element -> JSCoreEngine.BatchRow? in
+                            if let plan = stepPlan {
+                                guard let row = element as? NSDictionary, let text = plan.input(row) else { return nil }
+                                return JSCoreEngine.BatchRow(raw: text)
+                            }
                             if let text = element as? String { return JSCoreEngine.BatchRow(raw: text) }
                             guard let map = element as? NSDictionary,
                                   let text = OrderedJSON.jsonText(map) else { return nil }
@@ -1691,15 +1704,25 @@ class ModernParserBridge {
                             )
                         }
                         wireCPU += SourcePerfTrace.threadCPU - wireClock
-                        if items.count == batchEnd - batchStart {
+                        if items.count == batchEnd - urlStart {
                             let clock = SourcePerfTrace.threadCPU
                             batchedURLs = jsEngine.evaluateRuleStepBatch(
                                 script.script,
                                 items: items,
                                 templatePaths: script.templatePaths,
+                                plainStepStrings: stepPlan != nil,
                                 bindings: ["baseUrl": engine.baseUrl, "baseURL": engine.baseUrl]
                             )
                             urlCPU += SourcePerfTrace.threadCPU - clock
+                        }
+                    }
+                    if stepPlan != nil, urlStart < batchEnd {
+                        if batchedURLs?.count == batchEnd - urlStart {
+                            stepRows += batchEnd - urlStart
+                            stepBatches += 1
+                        } else {
+                            batchedURLs = nil
+                            stepFallbacks += 1
                         }
                     }
                     if batchURLScript != nil, batchedURLs == nil {
@@ -1710,8 +1733,11 @@ class ModernParserBridge {
                     }
                     for index in batchStart..<batchEnd {
                     rowCount += 1
+                    let stepLegacy = stepPlan != nil && (index < urlStart || batchedURLs == nil)
+                    let useRowContext = needsPerRowContext || stepLegacy
+                    if stepLegacy { jsEvals += 1 }
                     var activeChapterScope: RuleData?
-                    if needsPerRowContext {
+                    if useRowContext {
                         // Each chapter starts from the list rule's book scope. Only re-inject
                         // the JS bridges when the previous row actually mutated them.
                         let chapterScope = RuleData()
@@ -1783,11 +1809,11 @@ class ModernParserBridge {
                     }
                     titleCPU += SourcePerfTrace.threadCPU - titleClock
                     let url: String
-                    if let batchedURLs {
+                    if let batchedURLs, index >= urlStart {
                         // The batch produced the URL text; resolving it (the page-relative link
                         // and the `,{options}` split) is still per row and belongs in urlCpu.
                         let resolveClock = SourcePerfTrace.threadCPU
-                        url = engine.resolveChapterURL(batchedURLs[index - batchStart] ?? "")
+                        url = engine.resolveChapterURL(batchedURLs[index - urlStart] ?? "")
                         urlCPU += SourcePerfTrace.threadCPU - resolveClock
                     } else if !observeRow, let urlField, let row = rowDict {
                         // Pure-template URL rule: all {{…}} slots are JSONPath reads or hoisted
@@ -1812,7 +1838,7 @@ class ModernParserBridge {
                         // The URL rule already ran for this row (it is read before the guard),
                         // so a dropped row still paid both fields' JS.
                         jsEvals += rowJSSteps
-                        if needsPerRowContext {
+                        if useRowContext {
                             if jsEngine.bookBridge.didMutate { bookBridgeDirty = true }
                             if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
                         }
@@ -1888,7 +1914,7 @@ class ModernParserBridge {
                     }
 
                     let chapterDelta: [String: String]
-                    if needsPerRowContext {
+                    if useRowContext {
                         let bookMutated = jsEngine.bookBridge.didMutate
                         if bookMutated { bookBridgeDirty = true }
                         if jsEngine.chapterBridge.didMutate { chapterBridgeDirty = true }
@@ -1992,6 +2018,31 @@ class ModernParserBridge {
 
     /// What a batch of rows runs in one JS entry for a chapter URL rule
     /// (`JSCoreEngine.evaluateRuleStepBatch`).
+    struct StepURLPlan {
+        let field: SimpleField
+        let key: String
+        let script: BatchableJSRule
+
+        func input(_ row: NSDictionary) -> String? {
+            guard let value = row[key], value is String || value is NSNumber else { return nil }
+            return field.evaluate(row)
+        }
+    }
+
+    static func stepURLPlan(_ rules: [SourceRule]) -> StepURLPlan? {
+        guard rules.count == 2, rules[0].paramSize == 0,
+              let field = SimpleField.make([rules[0]], assumeJSONKeys: true),
+              let script = batchableJSRule([rules[1]]), script.templatePaths.isEmpty else { return nil }
+        let path = rules[0].rule.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = path.hasPrefix("$.") ? String(path.dropFirst(2)) : path
+        guard !key.isEmpty, key.first?.isNumber == false,
+              key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return nil }
+        // No row-bound bridges, state or dynamic code in the projected input mode.
+        let excluded = ["java", "book.", "chapter.", "chapter[", "source[", "cache", "globalThis", "eval(", "Function(", "this.", "@get:"]
+        guard !excluded.contains(where: { script.script.contains($0) }) else { return nil }
+        return StepURLPlan(field: field, key: key, script: script)
+    }
+
     struct BatchableJSRule {
         /// The script as the batch runs it: `{{…}}` templates rewritten to `__yueduBatchTpl(i)`
         /// so every row compiles and runs the same function text.
