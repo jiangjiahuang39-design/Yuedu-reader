@@ -273,7 +273,7 @@ struct JsoupDefaultExtractor: RuleExtractor {
                         }) { found.append(node) }
                     } else { found.append(node) }
                 }
-            } else if try node.attr("id") == step.name { found.append(node) }
+            } else if node.id() == step.name { found.append(node) }
             for child in node.getChildNodes().reversed() {
                 if let element = child as? Element { stack.append(element) }
             }
@@ -309,6 +309,7 @@ struct JsoupDefaultExtractor: RuleExtractor {
             let filter = filtered && current.count > 1 ? "included" : ms(filterCPU)
             let merge = current.count > 1 ? "included" : "0ms"
             trace.records.append("step=\(index) stepMode=\(step.mode) stepIn=\(current.count) stepOut=\(next.count)"
+                + (step.walkID ? " idRead=dedicated" : "")
                 + " stepCpu=\(ms(elapsed)) filterCpu=\(filter) mergeCpu=\(merge)")
             current = next
         }
