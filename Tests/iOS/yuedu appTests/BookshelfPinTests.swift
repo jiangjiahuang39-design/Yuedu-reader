@@ -6,6 +6,23 @@ import Testing
 /// nobody pinned encodes exactly as before, so its sync hash does not change.
 @MainActor
 struct BookshelfPinTests {
+    @Test func supplementalEPUBRespectsLocalSlotsAndRecency() {
+        let now = Date(timeIntervalSince1970: 10_000_000)
+        let slots = [book("one"), book("two")]
+        var epub = ReadingBook(title: "recent", contentFilename: "recent.epub")
+        epub.source = "local_epub"
+        var older = ReadingBook(title: "older", contentFilename: "older.epub")
+        older.source = "local_epub"
+        #expect(supplementalShelfEPUB([epub], candidates: slots, now: now) == nil)
+        older.lastOpenedDate = now.addingTimeInterval(-31 * 86400)
+        #expect(supplementalShelfEPUB([older], candidates: slots, now: now) == nil)
+        older.lastOpenedDate = now.addingTimeInterval(-86400)
+        epub.lastOpenedDate = now
+        let books = slots + [older, epub]
+        #expect(supplementalShelfEPUB(books, candidates: slots, now: now)?.id == epub.id)
+        #expect(supplementalShelfEPUB(books, candidates: [slots[0], epub], now: now) == nil)
+    }
+
     @Test func prewarmMatchesStableSort() {
         let books = (0..<40).map { index -> ReadingBook in
             var item = book(String(index))
