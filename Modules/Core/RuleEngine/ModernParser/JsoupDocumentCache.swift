@@ -108,7 +108,8 @@ final class JsoupDocumentCache {
     final class DetailMetrics {
         var builds = 0, hits = 0, misses = 0, bypasses = 0
         var dom = 0.0, build = 0.0, select = 0.0, idCPU = 0.0
-        var idCount = 0
+        var idCount = 0, propertyCount = 0
+        var propertyCPU = 0.0
         private var firstPage = ""
 
         static func page(_ html: String, base: String) -> String {
@@ -139,6 +140,7 @@ final class JsoupDocumentCache {
             return " domCpu=\(ms(dom)) domBuildCpu=\(ms(build)) domBuilds=\(builds)"
                 + " domCacheHits=\(hits) domCacheMisses=\(misses) domBypass=\(bypasses)"
                 + " defaultSelectCpu=\(ms(select)) idLookupCpu=\(ms(idCPU)) idLookupCount=\(idCount)"
+                + " propertyWalks=\(propertyCount) propertyCpu=\(ms(propertyCPU))"
                 + firstPage
         }
     }
