@@ -1603,6 +1603,7 @@ class ModernParserBridge {
         let isVipField = isVipBuild.field
         let urlField = urlBuild.field
         let titleDOMField = titleDOMBuild.field
+        let titleStats = titleDOMField?.makeTitleStats()
         let updateTimeDOMField = updateTimeDOMBuild.field
         let isVipDOMField = isVipDOMBuild.field
         let urlDOMField = urlDOMBuild.field
@@ -1613,6 +1614,7 @@ class ModernParserBridge {
             || updateTimeField != nil || volumePlan.json != nil || payPlan.json != nil
         var sharedRows = 0, volumeHits = 0, payHits = 0
         defer {
+            if let titleStats { tocShape += titleStats.summary }
             tocShape += " sharedDOM=\(sharedRows) volField=\(volumePlan.reason) volHits=\(volumeHits)"
                 + " payField=\(payPlan.reason) payHits=\(payHits)"
         }
@@ -1766,12 +1768,12 @@ class ModernParserBridge {
                     } else if !observeRow, let titleDOMField, let node = element as? RuleHTMLElement {
                         let rawTitle: String
                         if shareDOM, let urlDOMField {
-                            let pair = titleDOMField.evaluatePair(node, with: urlDOMField)
+                            let pair = titleDOMField.evaluatePair(node, with: urlDOMField, stats: titleStats)
                             rawTitle = pair.0
                             sharedURL = pair.1
                             sharedRows += 1
                         } else {
-                            rawTitle = titleDOMField.evaluate(node)
+                            rawTitle = titleDOMField.evaluate(node, stats: titleStats)
                         }
                         title = ReaderHTMLUtilities.displayText(fromHTMLFragment: rawTitle)
                     } else {
@@ -2334,7 +2336,30 @@ class ModernParserBridge {
     struct SimpleDOMField {
         private let steps: [FastDOMStep]
         private let attr: String
-        private let tail: (pattern: String, replacement: String, replaceFirst: Bool)?
+        private struct Tail {
+            let pattern: String
+            let replacement: String
+            let replaceFirst: Bool
+            let compiled: NSRegularExpression?
+        }
+        private let tail: Tail?
+
+        final class TitleStats {
+            let mode: String
+            var rows = 0, changed = 0, samples = 0
+            var cpu: TimeInterval = 0
+            init(mode: String) { self.mode = mode }
+            var summary: String {
+                let ms = String(format: "%.2f", cpu * 1000)
+                return " titleRegex=\(mode) regexRows=\(rows) regexChanged=\(changed)"
+                    + " regexSamples=\(samples) regexCpu=\(ms)ms"
+            }
+        }
+
+        func makeTitleStats() -> TitleStats? {
+            guard let tail, !tail.pattern.isEmpty else { return nil }
+            return TitleStats(mode: tail.compiled == nil ? "fallback" : "prepared")
+        }
 
         private static let allowedDirectAttrs: Set<String> = [
             "text", "textNodes", "ownText", "href", "src", "title", "alt", "target", "value"
@@ -2368,7 +2393,7 @@ class ModernParserBridge {
             let selectorPart = segments[0].trimmingCharacters(in: .whitespacesAndNewlines)
             guard !selectorPart.isEmpty else { return (nil, "emptySel") }
 
-            var tail: (pattern: String, replacement: String, replaceFirst: Bool)? = nil
+            var tail: Tail? = nil
             if segments.count > 1 {
                 let replacement = segments.count > 2 ? segments[2] : ""
                 // Skip `$N` back-reference replacements to keep exact general-path semantics.
@@ -2376,7 +2401,9 @@ class ModernParserBridge {
                     return (nil, "tailGroup")
                 }
                 let replaceFirst = segments.count > 3 || raw.hasSuffix("###")
-                tail = (pattern: segments[1], replacement: replacement, replaceFirst: replaceFirst)
+                let pattern = segments[1]
+                tail = Tail(pattern: pattern, replacement: replacement, replaceFirst: replaceFirst,
+                            compiled: pattern.isEmpty ? nil : RegexCache.shared.regex(for: pattern))
             }
 
             // Strip optional `@css:` prefix (case-insensitive).
@@ -2440,8 +2467,8 @@ class ModernParserBridge {
             return (SimpleDOMField(steps: steps, attr: attrName, tail: tail), reason)
         }
 
-        func evaluate(_ node: RuleHTMLElement) -> String {
-            clean(node.evaluateFastDOM(steps: steps, attr: attr))
+        func evaluate(_ node: RuleHTMLElement, stats: TitleStats? = nil) -> String {
+            clean(node.evaluateFastDOM(steps: steps, attr: attr), stats: stats)
         }
 
         func sharesSelection(with other: SimpleDOMField?) -> Bool {
@@ -2449,20 +2476,31 @@ class ModernParserBridge {
             return !steps.isEmpty && steps == other.steps
         }
 
-        func evaluatePair(_ node: RuleHTMLElement, with other: SimpleDOMField) -> (String, String) {
+        func evaluatePair(_ node: RuleHTMLElement, with other: SimpleDOMField, stats: TitleStats? = nil) -> (String, String) {
             let pair = node.evaluateFastDOMPair(steps: steps, first: attr, second: other.attr)
-            return (clean(pair.0), other.clean(pair.1))
+            return (clean(pair.0, stats: stats), other.clean(pair.1))
         }
 
-        private func clean(_ value: String) -> String {
+        private func clean(_ value: String, stats: TitleStats? = nil) -> String {
             if attr == "createdate" { return value.trimmingCharacters(in: .whitespacesAndNewlines) }
             guard let tail, !value.isEmpty else { return value }
-            return RegexReplacer.replaceRegex(
+            let sample = (stats?.samples ?? 256) < 256
+            let start = sample ? SourcePerfTrace.threadCPU : 0
+            let output = RegexReplacer.applyPrepared(tail.compiled,
                 result: value,
                 pattern: tail.pattern,
                 replacement: tail.replacement,
                 replaceFirst: tail.replaceFirst
             )
+            if let stats {
+                if sample {
+                    stats.cpu += SourcePerfTrace.threadCPU - start
+                    stats.samples += 1
+                }
+                stats.rows += 1
+                if output != value { stats.changed += 1 }
+            }
+            return output
         }
     }
     static func flagPlan(_ rules: [SourceRule], json: Bool, dom: Bool, enabled: Bool)
