@@ -1451,10 +1451,10 @@ class ModernParserBridge {
         // Each page in its own order: the `-` reverses the whole TOC once every page is read
         // (`BookSourceFetcher.assembledTOC`).
         let listSpan = SourcePerfTrace.cpuStart()
-        let elements = engine.getElements(ruleStr: Self.tocListRule(listRule).rule)
+        let (elements, listMetrics) = engine.measuredTOCElements(ruleStr: Self.tocListRule(listRule).rule)
         SourcePerfTrace.record(
             "toc.list",
-            "rows=\(elements.count) bytes=\(html.utf8.count) \(source.bookSourceName)",
+            "rows=\(elements.count) bytes=\(html.utf8.count)\(listMetrics) \(source.bookSourceName)",
             since: listSpan
         )
         guard !elements.isEmpty else {
@@ -1621,10 +1621,11 @@ class ModernParserBridge {
         if savedObserver != nil {
             tocShape += " dbgSample=\(debugSampleLimit)"
         }
-        let urlTag = urlDOMField != nil ? urlDOMBuild.reason : urlBuild.reason
-        let titleTag = titleDOMField != nil ? titleDOMBuild.reason : titleBuild.reason
-        let vipTag = isVipDOMField != nil ? isVipDOMBuild.reason : isVipBuild.reason
-        let timeTag = updateTimeDOMField != nil ? updateTimeDOMBuild.reason : updateTimeBuild.reason
+        let reportDOM = simpleFieldsEnabled && isDOMRows
+        let urlTag = reportDOM && batchURLScript == nil ? urlDOMBuild.reason : urlBuild.reason
+        let titleTag = reportDOM ? titleDOMBuild.reason : titleBuild.reason
+        let vipTag = reportDOM ? isVipDOMBuild.reason : isVipBuild.reason
+        let timeTag = reportDOM ? updateTimeDOMBuild.reason : updateTimeBuild.reason
         tocShape += " urlField=\(urlTag)"
             + " titleField=\(titleTag)"
             + " vipField=\(vipTag)"
@@ -2385,6 +2386,11 @@ class ModernParserBridge {
             }
             guard !normalized.isEmpty else { return (nil, "emptySel") }
 
+            // Only read a bare attribute on this row; multi-node attributes need
+            // the general engine's trimming, deduplication and joining semantics.
+            if raw == "createdate" {
+                return (SimpleDOMField(steps: [], attr: raw, tail: nil), "dom")
+            }
             // Handle leading `@attr` (e.g. `@text`, `@href`, `@title`).
             if normalized.hasPrefix("@") {
                 let attrName = String(normalized.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2439,7 +2445,8 @@ class ModernParserBridge {
         }
 
         func sharesSelection(with other: SimpleDOMField?) -> Bool {
-            !steps.isEmpty && steps == other?.steps
+            guard let other else { return false }
+            return !steps.isEmpty && steps == other.steps
         }
 
         func evaluatePair(_ node: RuleHTMLElement, with other: SimpleDOMField) -> (String, String) {
@@ -2448,6 +2455,7 @@ class ModernParserBridge {
         }
 
         private func clean(_ value: String) -> String {
+            if attr == "createdate" { return value.trimmingCharacters(in: .whitespacesAndNewlines) }
             guard let tail, !value.isEmpty else { return value }
             return RegexReplacer.replaceRegex(
                 result: value,
