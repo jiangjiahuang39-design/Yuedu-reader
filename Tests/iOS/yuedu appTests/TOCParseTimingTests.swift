@@ -435,6 +435,65 @@ struct TOCParseTimingTests {
         }
     }
 
+    @Test("HTML limits count graphemes, not UTF-8 bytes")
+    func htmlCharacterLimits() throws {
+        for text in ["ABC", "章回录", "👩‍💻e\u{301}章"] {
+            for limit in 0...4 {
+                #expect(text.limitedHTML(maxCharacters: limit) == String(text.prefix(limit)))
+            }
+        }
+        let cache = JsoupDocumentCache()
+        let short = String(repeating: "章", count: 4095)
+        let page = short + "👩‍💻"
+        let small = try cache.lookup(for: short, baseURL: "")
+        let first = try cache.lookup(for: page, baseURL: "")
+        let second = try cache.lookup(for: page, baseURL: "")
+        #expect(small.status == "bypass")
+        #expect(first.status == "miss")
+        #expect(second.status == "hit")
+        #expect(first.document === second.document)
+    }
+
+    @Test("TOC selection retains ancestors after the parser releases its page")
+    func tocSelectionLifetime() throws {
+        func selectRows() -> ([Any], String) {
+            let engine = ModernRuleEngine()
+            engine.setContent("<ul><li>甲</li><li>乙</li></ul>")
+            return engine.measuredTOCElements(ruleStr: "li")
+        }
+        let (rows, metrics) = selectRows()
+        #expect(rows.count == 2)
+        #expect(metrics.contains("domCache=bypass"))
+        #expect(metrics.contains("nodes=2"))
+        for key in ["prepCpu", "domCpu", "selectCpu", "wrapCpu"] {
+            #expect(metrics.contains(key + "="))
+        }
+        for item in rows {
+            let row = try #require(item as? RuleHTMLElement)
+            #expect(row.element.parent() != nil)
+            let single = RuleHTMLElement(row.element)
+            #expect(row.outerHTML == single.outerHTML)
+        }
+    }
+
+    @Test("Bare createdate matches the general path; nested attributes fall back")
+    func tocCreatedateParity() throws {
+        let engine = ModernRuleEngine()
+        engine.setContent("<ul><li createdate=' 2026-01-02 '>甲</li><li createdate=' '>乙</li><li>丙</li></ul>")
+        let rows = engine.getElements(ruleStr: "li")
+        #expect(rows.count == 3)
+        let rules = engine.splitSourceRule("createdate")
+        let field = try #require(ModernParserBridge.SimpleDOMField.make(rules))
+        for (item, expected) in zip(rows, ["2026-01-02", "", ""]) {
+            let row = try #require(item as? RuleHTMLElement)
+            engine.setElementContent(row)
+            #expect(field.evaluate(row) == expected)
+            #expect(field.evaluate(row) == engine.getString(ruleList: rules))
+        }
+        let nested = engine.splitSourceRule("a@createdate")
+        #expect(ModernParserBridge.SimpleDOMField.make(nested) == nil)
+    }
+
     @Test("Shared TOC selection preserves cleanup, multiple matches and empty rows")
     func sharedTOCSelection() throws {
         let engine = ModernRuleEngine()
