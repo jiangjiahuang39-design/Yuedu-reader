@@ -1,6 +1,6 @@
 import Foundation
-import SwiftSoup
 import Testing
+import SwiftSoup
 @testable import yuedu_app
 
 /// Where a slow `toc.rules` goes: the per-row rule loop. This is a 七猫官方-shaped source — a
@@ -392,6 +392,42 @@ struct TOCParseTimingTests {
         let slow = try flags(rule + " /* cache.get */")
         #expect(fast.count == values.count)
         #expect(fast == slow)
+    }
+
+    @Test("Detail metrics separate builds, hits and bypasses and match TOC parser input")
+    func detailDOMMetrics() throws {
+        let scope = JsoupDocumentCache.beginParse()
+        defer { _ = scope.end() }
+        let cache = JsoupDocumentCache.current
+        let previous = cache.detailMetrics
+        defer { cache.detailMetrics = previous }
+        let metrics = JsoupDocumentCache.DetailMetrics()
+        cache.detailMetrics = metrics
+        let html = "<div id='info'>ABC</div>" + String(repeating: " ", count: 4200) + UUID().uuidString
+        let engine = ModernRuleEngine()
+        engine.detailIDWalk = true
+        engine.setContent(html)
+        for _ in 0..<2 {
+            let value = engine.getString(ruleStr: "id.info@text")
+            #expect(value == "ABC")
+        }
+        #expect(metrics.idCount == 2)
+        #expect(metrics.builds == 1)
+        #expect(metrics.misses == 1)
+        #expect(metrics.hits == 1)
+        let page = JsoupDocumentCache.DetailMetrics.page(html, base: "")
+        #expect(metrics.summary.contains(page))
+        #expect(page != JsoupDocumentCache.DetailMetrics.page(html, base: "other"))
+        #expect(page != JsoupDocumentCache.DetailMetrics.page(html + "!", base: ""))
+        engine.setContent("<div id='info'>B</div>")
+        _ = engine.getString(ruleStr: "id.info@text")
+        #expect(metrics.bypasses == 1)
+        #expect(metrics.builds == 2)
+        cache.detailMetrics = nil
+        engine.setContent(html)
+        let (_, log) = engine.measuredTOCElements(ruleStr: "id.info")
+        #expect(log.contains(page))
+        #expect(metrics.hits == 1)
     }
 
     @Test("Detail ID reads preserve duplicate order, indexes and case")
