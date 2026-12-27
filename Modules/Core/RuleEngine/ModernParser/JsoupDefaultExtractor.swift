@@ -339,7 +339,19 @@ struct JsoupDefaultExtractor: RuleExtractor {
     }
     /// Process one rule step like `class.content`, `tag.div.0`, `tag.p[-1]`.
     private func getElementsSingle(from element: Element, rule: String) throws -> Elements {
+        let trace = detailIDWalk ? JsoupDocumentCache.current.detailMetrics : nil
+        let start = trace == nil ? 0 : SourcePerfTrace.threadCPU
         let step = Step(rule, toc: false)
+        defer {
+            if let trace {
+                let elapsed = SourcePerfTrace.threadCPU - start
+                trace.select += elapsed
+                if step.type == "id" {
+                    trace.idCount += 1
+                    trace.idCPU += elapsed
+                }
+            }
+        }
         return Self.applyIndexFilter(parsed: step.parsed, to: try selectSingle(element, step: step))
     }
 
