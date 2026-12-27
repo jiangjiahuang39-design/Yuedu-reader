@@ -46,6 +46,7 @@ extension String {
 ///
 /// Reference: `io.legado.app.model.analyzeRule.AnalyzeByJSoup`
 struct JsoupDefaultExtractor: RuleExtractor {
+    var detailIDWalk = false
 
     // MARK: - RuleExtractor Protocol
 
@@ -380,6 +381,10 @@ struct JsoupDefaultExtractor: RuleExtractor {
             case "tag":
                 elements = try element.getElementsByTag(name).array()
             case "id":
+                if detailIDWalk && !name.isEmpty {
+                    var stats = IDStats()
+                    return try walk(element, step: step, stats: &stats)
+                }
                 // Legado's `Collector.collect(Evaluator.Id(name), temp)`: every element with that
                 // id, the element itself included, as jsoup's collectors include it.
                 elements = try element.getAllElements().array().filter { try $0.attr("id") == name }
