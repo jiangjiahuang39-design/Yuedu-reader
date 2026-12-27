@@ -1,5 +1,4 @@
 import Foundation
-import SwiftSoup
 import Testing
 @testable import yuedu_app
 
@@ -343,6 +342,47 @@ struct TOCParseTimingTests {
                      "$.id@js:'{{$.title}}'+result", "$.a.id@js:result", "$.id##a##b@js:result"] {
             #expect(plan(rule) == nil)
         }
+    }
+
+    @Test("VIP string inversion matches JS for scalar, missing and complex values")
+    func invertedVIPParity() throws {
+        let rule = "$.free@js:result?false:true"
+        let engine = ModernRuleEngine()
+        #expect(ModernParserBridge.invertedVIPPlan(engine.splitSourceRule(rule)) != nil)
+        #expect(ModernParserBridge.invertedVIPPlan(engine.splitSourceRule("$.free@js:result?true:false")) == nil)
+        let values = ["0", "false", "true", "\"0\"", "\"false\"", "\"\"", "null", "[]", "{}", ""]
+        let rows = values.enumerated().map { i, value in
+            let extra = value.isEmpty ? "" : ",\"free\":" + value
+            return "{\"title\":\"T\(i)\",\"item_id\":\(i)\(extra)}"
+        }
+        let json = "{\"data\":[" + rows.joined(separator: ",") + "]}"
+        func flags(_ vip: String) throws -> [Bool] {
+            var source = Self.source()
+            source.ruleToc.isVip = vip
+            source.ruleToc.chapterUrl = "$.item_id@js:'https://item.test/'+result"
+            let chapters = try ModernParserBridge(source: source).parseTOC(
+                html: json, baseURL: Self.baseURL, source: source)
+            return chapters.map { $0.isVip }
+        }
+        let fast = try flags(rule)
+        let slow = try flags(rule + " /* cache.get */")
+        #expect(fast.count == values.count)
+        #expect(fast == slow)
+    }
+
+    @Test("Detail ID reads preserve duplicate order, indexes and case")
+    func detailIDParity() {
+        let html = "<div data-id='info'>X</div><div ID='info'><h1>A</h1></div><div id='Info'>Y</div><div id='info'><h1>B</h1></div>"
+        let fast = ModernRuleEngine()
+        fast.detailIDWalk = true
+        let slow = ModernRuleEngine()
+        fast.setContent(html)
+        slow.setContent(html)
+        for rule in ["id.info@tag.h1.0@text", "id.info.1@text", "id.Info@text", "id.missing@text"] {
+            let expected = slow.getString(ruleStr: rule)
+            #expect(fast.getString(ruleStr: rule) == expected)
+        }
+        #expect(fast.getString(ruleStr: "id.info.1@text") == "B")
     }
 
     @Test("Projected URLs match forced per-row execution across batches, POST options and VIP")
