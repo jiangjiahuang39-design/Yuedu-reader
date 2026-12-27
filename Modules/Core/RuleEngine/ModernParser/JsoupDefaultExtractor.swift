@@ -355,6 +355,30 @@ struct JsoupDefaultExtractor: RuleExtractor {
         return Self.applyIndexFilter(parsed: step.parsed, to: try selectSingle(element, step: step))
     }
 
+    // Only a standalone quoted [property="..."] selector. Keep CSS matching semantics,
+    // including trim/case handling, root inclusion and duplicate nodes in document order.
+    private func detailPropertyMatches(_ root: Element, _ query: String) -> [Element]? {
+        let prefix = "[property=\""
+        guard query.hasPrefix(prefix), query.hasSuffix("\"]") else { return nil }
+        let value = query.dropFirst(prefix.count).dropLast(2)
+        guard !value.isEmpty, value.utf8.allSatisfy({ byte in
+            (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
+                || byte == 58 || byte == 95 || byte == 45
+        }), let evaluator = try? QueryParser.parse(query) else { return nil }
+        var stack = [root], matches: [Element] = []
+        do {
+            while let node = stack.popLast() {
+                if node.mayHaveDetailProperty(), try evaluator.matches(root, node) {
+                    matches.append(node)
+                }
+                for child in node.getChildNodes().reversed() {
+                    if let element = child as? Element { stack.append(element) }
+                }
+            }
+        } catch { return nil }
+        return matches
+    }
+
     private func selectSingle(_ element: Element, step: Step) throws -> [Element] {
         let parsed = step.parsed
 
@@ -403,6 +427,17 @@ struct JsoupDefaultExtractor: RuleExtractor {
             case "text":
                 elements = try element.getElementsContainingOwnText(name).array()
             default:
+                if detailIDWalk, parsed.beforeRule.hasPrefix("[property=") {
+                    let trace = JsoupDocumentCache.current.detailMetrics
+                    let start = trace == nil ? 0 : SourcePerfTrace.threadCPU
+                    if let found = detailPropertyMatches(element, parsed.beforeRule) {
+                        if let trace {
+                            trace.propertyCount += 1
+                            trace.propertyCPU += SourcePerfTrace.threadCPU - start
+                        }
+                        return found
+                    }
+                }
                 // Unrecognised prefix → treat whole string as CSS selector
                 elements = try element.select(parsed.beforeRule).array()
             }
