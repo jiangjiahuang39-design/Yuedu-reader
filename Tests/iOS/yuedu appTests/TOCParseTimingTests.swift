@@ -344,6 +344,29 @@ struct TOCParseTimingTests {
         }
     }
 
+    @Test("VIP accepts missing and null without relaxing URL projection")
+    func vipSparseInputs() throws {
+        var stats = ModernParserBridge.VIPInputStats()
+        let engine = ModernRuleEngine()
+        let rules = engine.splitSourceRule("$.free@js:result?false:true")
+        let plan = try #require(ModernParserBridge.invertedVIPPlan(rules))
+        let sparse: [NSDictionary] = [NSDictionary(), ["free": NSNull()]]
+        for row in sparse {
+            let input = stats.input(row, key: plan.key)
+            #expect(input == "")
+            #expect(plan.input(row) == nil)
+        }
+        let array = stats.input(["free": [1]], key: plan.key)
+        let invalid = stats.input("not a dictionary", key: plan.key)
+        #expect(array == nil)
+        #expect(invalid == nil)
+        #expect(stats.fastRows == 2)
+        #expect(stats.missing == 1)
+        #expect(stats.nulls == 1)
+        #expect(stats.complex == 1)
+        #expect(stats.fallback == 2)
+    }
+
     @Test("VIP string inversion matches JS for scalar, missing and complex values")
     func invertedVIPParity() throws {
         let rule = "$.free@js:result?false:true"
