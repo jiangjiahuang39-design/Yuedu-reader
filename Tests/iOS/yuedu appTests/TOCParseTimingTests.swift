@@ -394,6 +394,32 @@ struct TOCParseTimingTests {
         #expect(fast == slow)
     }
 
+    @Test("Detail property walks match CSS and leave compound selectors alone")
+    func detailPropertyParity() {
+        let scope = JsoupDocumentCache.beginParse()
+        defer { _ = scope.end() }
+        let cache = JsoupDocumentCache.current
+        let old = cache.detailMetrics
+        defer { cache.detailMetrics = old }
+        let stats = JsoupDocumentCache.DetailMetrics()
+        cache.detailMetrics = stats
+        let html = #"<meta property="og:title" content="A"><meta PROPERTY="OG:title" content="B"><meta data-property="og:title" content="X"><div property="og:title" content="C"></div>"#
+        let fast = ModernRuleEngine(), slow = ModernRuleEngine()
+        fast.detailIDWalk = true
+        fast.setContent(html)
+        slow.setContent(html)
+        let rule = #"[property="og:title"]@content"#
+        let result = fast.getString(ruleStr: rule)
+        #expect(result == slow.getString(ruleStr: rule))
+        #expect(result.contains("A"))
+        #expect(!result.contains("X"))
+        #expect(stats.propertyCount == 1)
+        let compound = "meta" + rule
+        let reference = slow.getString(ruleStr: compound)
+        #expect(fast.getString(ruleStr: compound) == reference)
+        #expect(stats.propertyCount == 1)
+    }
+
     @Test("Detail metrics separate builds, hits and bypasses and match TOC parser input")
     func detailDOMMetrics() throws {
         let scope = JsoupDocumentCache.beginParse()
