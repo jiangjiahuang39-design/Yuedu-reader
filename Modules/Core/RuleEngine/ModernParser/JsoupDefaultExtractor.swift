@@ -5,10 +5,14 @@ private let maxHtmlLengthForParsing = 4_194_304
 
 extension String {
     func truncatedForSwiftSoup() -> String {
-        if count > maxHtmlLengthForParsing {
-            return String(prefix(maxHtmlLengthForParsing))
-        }
-        return self
+        limitedHTML(maxCharacters: maxHtmlLengthForParsing)
+    }
+
+    func limitedHTML(maxCharacters limit: Int) -> String {
+        guard utf8.count > limit,
+              let cut = index(startIndex, offsetBy: limit, limitedBy: endIndex),
+              cut != endIndex else { return self }
+        return String(self[..<cut])
     }
 }
 
