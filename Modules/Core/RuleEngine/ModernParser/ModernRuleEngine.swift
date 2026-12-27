@@ -25,6 +25,7 @@ struct JsoupSelection {
 /// 7. Variable storage: @put/@get via RuleDataInterface chain
 final class ModernRuleEngine {
     private final class TOCListMetrics {
+        let steps = JsoupDefaultExtractor.TOCSteps()
         var prep = 0.0, dom = 0.0, select = 0.0, wrap = 0.0
         var nodes = 0
         var cache: String?
@@ -38,6 +39,7 @@ final class ModernRuleEngine {
             guard cache != nil || nodes > 0 || select > 0 else { return "" }
             func ms(_ seconds: Double) -> String { String(format: "%.2fms", seconds * 1000) }
             return " prepCpu=\(ms(prep)) domCpu=\(ms(dom)) selectCpu=\(ms(select))"
+                + steps.records.map { " [" + $0 + "]" }.joined()
                 + " wrapCpu=\(ms(wrap)) domCache=\(cache ?? "node") nodes=\(nodes)"
         }
     }
@@ -1190,7 +1192,7 @@ final class ModernRuleEngine {
                     return try css.extractList(from: root, rule: rule, baseURL: pageURL)
                 }
             } else if let jsoup = extractor as? JsoupDefaultExtractor {
-                selected = try jsoup.extractElements(from: root, rule: rule)
+                selected = try jsoup.extractElements(from: root, rule: rule, toc: metrics?.steps)
                 if selected == nil {
                     return try jsoup.extractList(from: root, rule: rule, baseURL: pageURL)
                 }
