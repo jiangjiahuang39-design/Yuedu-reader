@@ -120,6 +120,7 @@ final class ModernRuleEngine {
 
     /// Registered extractors for this engine instance
     private let extractors: [RuleExtractor]
+    var detailIDWalk = false
 
     /// JS evaluator: (jsCode, currentResult) -> evaluatedResult.
     /// Wire in Phase 3 with JavaScriptCore integration.
@@ -1049,7 +1050,7 @@ final class ModernRuleEngine {
             let readsJsoup = extractor is JsoupDefaultExtractor || extractor is CssExtractor
             if let node = content as? RuleHTMLElement {
                 if readsJsoup {
-                    return try JsoupDefaultExtractor()
+                    return try JsoupDefaultExtractor(detailIDWalk: detailIDWalk)
                         .extractValueList(from: node.element, rule: rule, baseURL: pageURL)
                 }
                 if let xpath = extractor as? XPathExtractor {
@@ -1063,7 +1064,7 @@ final class ModernRuleEngine {
             // A string list reads its last `@` step as a value, as Legado's does; the
             // extractor's `extractList` also serves `getElements` and cannot tell.
             if readsJsoup {
-                return try JsoupDefaultExtractor()
+                return try JsoupDefaultExtractor(detailIDWalk: detailIDWalk)
                     .extractValueList(from: contentStr, rule: rule, baseURL: pageURL)
             }
             return try extractor.extractList(from: contentStr, rule: rule, baseURL: pageURL)
