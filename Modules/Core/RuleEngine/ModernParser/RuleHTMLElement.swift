@@ -37,6 +37,18 @@ final class RuleHTMLElement: CustomStringConvertible {
         self.root = top
     }
 
+    private init(_ element: Element, retaining root: Node) {
+        self.element = element
+        self.root = root
+    }
+
+    // Only for selector results from a single search tree. Keep the full tree alive.
+    static func wrapSelection(_ elements: [Element], from searchRoot: Element) -> [RuleHTMLElement] {
+        guard !elements.isEmpty else { return [] }
+        var top: Node = searchRoot
+        while let parent = top.parent() { top = parent }
+        return elements.map { RuleHTMLElement($0, retaining: top) }
+    }
     /// The element's outer HTML — its string form in Legado (`Element.toString()`), and
     /// what every non-jsoup reader (XPath, JSONPath, regex) receives.
     var outerHTML: String {
