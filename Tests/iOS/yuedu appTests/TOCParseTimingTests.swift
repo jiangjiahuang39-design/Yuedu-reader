@@ -321,6 +321,57 @@ struct TOCParseTimingTests {
         #expect(ModernParserBridge.ruleModeSummary(engine.splitSourceRule("$.a@js:1")) == "js")
     }
 
+    @Test("Projected URL batches accept only scalar keys and preserve step strings")
+    func projectedURLGate() throws {
+        let engine = ModernRuleEngine()
+        engine.setContent(#"{"id":"001"}"#)
+        func plan(_ rule: String) -> ModernParserBridge.StepURLPlan? {
+            ModernParserBridge.stepURLPlan(engine.splitSourceRule(rule))
+        }
+        for key in ["id", "$.id"] {
+            let p = try #require(plan(key + "@js:'https://item.test/'+result"))
+            for value in ["001", "[123]", "章节", "", "{\"a\":1}"] {
+                #expect(p.input(["id": value]) == value)
+            }
+            #expect(p.input(["id": 123]) == "123")
+            #expect(p.input([:]) == nil)
+            #expect(p.input(["id": NSNull()]) == nil)
+            #expect(p.input(["id": [1]]) == nil)
+        }
+        for rule in ["$.id@js:java.put('x',result)", "$.id@js:cache.get(result)",
+                     "$.id@js:'{{$.title}}'+result", "$.a.id@js:result", "$.id##a##b@js:result"] {
+            #expect(plan(rule) == nil)
+        }
+    }
+
+    @Test("Projected URLs match forced per-row execution across batches, POST options and VIP")
+    func projectedURLParity() throws {
+        func urls(_ json: String, _ rule: String, vip: Bool = false) throws -> [String] {
+            var source = Self.source()
+            source.ruleToc.chapterUrl = rule
+            if vip { source.ruleToc.isVip = "$.free@js:result?false:true" }
+            let chapters = try ModernParserBridge(source: source).parseTOC(
+                html: json, baseURL: Self.baseURL, source: source
+            )
+            return chapters.map { "\($0.isVip)|\($0.url)" }
+        }
+        let post = #"item_id@js:let body=JSON.stringify([result]); '/read,'+JSON.stringify({method:'POST',body:body})"#
+        let link = "$.item_id@js:'https://item.test/'+typeof result+'/'+encodeURIComponent(String(result))"
+        let special = #"{"data":[{"title":"甲","item_id":"[123]","free":true},{"title":"乙","item_id":"001","free":false},{"title":"丙","item_id":"章节","free":true}]}"#
+        let throwing = "$.item_id@js:if (result === '001') { throw new Error('bad row'); } 'https://item.test/'+encodeURIComponent(result)"
+        let recovered = try urls(special, throwing)
+        let reference = try urls(special, throwing + " /* cache.get */")
+        #expect(recovered == reference)
+        let missing = #"{"data":[{"title":"甲","item_id":7},{"title":"乙"},{"title":"丙","item_id":null}]}"#
+        for (json, rule, count) in [(Self.catalog(chapters: 415), post, 415), (special, link, 3), (missing, link, 3)] {
+            let fast = try urls(json, rule, vip: rule == link)
+            // An inert comment triggers the existing batch exclusion without changing the script.
+            let slow = try urls(json, rule + " /* cache.get */", vip: rule == link)
+            #expect(fast.count == count)
+            #expect(fast == slow)
+        }
+    }
+
     @Test("a batched JS URL rule yields the same chapter URLs as the per-row path")
     func batchedURLMatchesPerRow() throws {
         let source = Self.source()
