@@ -435,6 +435,41 @@ struct TOCParseTimingTests {
         }
     }
 
+    @Test("Shared TOC selection preserves cleanup, multiple matches and empty rows")
+    func sharedTOCSelection() throws {
+        let engine = ModernRuleEngine()
+        engine.setContent("<ul><li><a target='1' href='/1'>卷甲</a><a href='/2'>乙</a></li><li>空</li></ul>", baseUrl: "https://item.test")
+        typealias Field = ModernParserBridge.SimpleDOMField
+        let title = try #require(Field.make(engine.splitSourceRule("a@text##卷")))
+        let url = try #require(Field.make(engine.splitSourceRule("a@href")))
+        let rules = engine.splitSourceRule("a@target")
+        let flag = try #require(ModernParserBridge.flagPlan(rules, json: false, dom: true, enabled: true).dom)
+        #expect(title.sharesSelection(with: url))
+        #expect(!title.sharesSelection(with: Field.make(engine.splitSourceRule("p@text"))))
+        let rows = engine.getElements(ruleStr: "li")
+        #expect(rows.count == 2)
+        for item in rows {
+            let node = try #require(item as? RuleHTMLElement)
+            engine.setElementContent(node)
+            let pair = title.evaluatePair(node, with: url)
+            #expect(pair.0 == title.evaluate(node))
+            #expect(pair.1 == url.evaluate(node))
+            #expect(flag.evaluate(node) == engine.getString(ruleList: rules))
+        }
+    }
+
+    @Test("TOC volume and pay accept JSON keys but not JS")
+    func tocFlagPlans() {
+        let engine = ModernRuleEngine()
+        let row: NSDictionary = ["volume": "1", "P": "0"]
+        for key in ["volume", "P"] {
+            let plan = ModernParserBridge.flagPlan(engine.splitSourceRule(key), json: true, dom: false, enabled: true)
+            #expect(plan.json?.evaluate(row) == (row[key] as? String))
+        }
+        let js = ModernParserBridge.flagPlan(engine.splitSourceRule("@js:result"), json: true, dom: false, enabled: true)
+        #expect(js.json == nil)
+    }
+
     @Test("SimpleField accepts bare JSON keys only when assumeJSONKeys is true")
     func simpleFieldBareJSONKeysAndCaseInsensitivePrefix() {
         let engine = ModernRuleEngine()
