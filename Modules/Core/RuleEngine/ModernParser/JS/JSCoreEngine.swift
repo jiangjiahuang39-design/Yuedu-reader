@@ -734,6 +734,7 @@ class JSCoreEngine {
         _ script: String,
         items: [BatchRow],
         templatePaths: [[JSTemplatePathStep]] = [],
+        plainStepStrings: Bool = false,
         bindings: [String: Any] = [:]
     ) -> [String?]? {
         guard !items.isEmpty else { return [] }
@@ -741,6 +742,7 @@ class JSCoreEngine {
         let rowsJS: [[Any]] = items.map { row -> [Any] in
             var pair: [Any] = [row.raw]
             if let javaText = row.javaText { pair.append(javaText) } else { pair.append(NSNull()) }
+            if plainStepStrings { pair.append(true) }
             return pair
         }
         let pathsJS: [[Any]] = templatePaths.map { path in
@@ -804,7 +806,8 @@ class JSCoreEngine {
             var javaText = items[i][1];
             var isMap = javaText !== null && javaText !== undefined;
             var next = raw;
-            if (raw.charAt(0) === '{' || raw.charAt(0) === '[') {
+            // A previous extraction step returns a string, even for JSON-shaped text.
+            if (!items[i][2] && (raw.charAt(0) === '{' || raw.charAt(0) === '[')) {
                 try {
                     var wrapped = !wrap ? JSON.parse(raw) : (isMap ? wrap(raw, javaText, true) : wrap(raw));
                     if (wrapped !== undefined && wrapped !== null) { next = wrapped; }
