@@ -506,6 +506,14 @@ open class Element: Node {
         return ""
     }
 
+    private static let detailPropertyKey = Array("property".utf8)
+
+    /// Conservative prefilter only; the CSS evaluator still decides every possible match.
+    public func mayHaveDetailProperty() -> Bool {
+        guard let attributes else { return false }
+        return !attributes.pendingKeysExclude(Element.detailPropertyKey)
+    }
+
     /// Directory walk only. Never decode unrelated pending values on a proven miss.
     public func tocIDLookup() -> (value: String?, lazyMiss: Bool) {
         guard let attributes else { return (nil, false) }
