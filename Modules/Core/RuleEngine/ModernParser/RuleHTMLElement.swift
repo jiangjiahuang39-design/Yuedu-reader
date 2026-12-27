@@ -87,6 +87,15 @@ extension RuleHTMLElement {
     /// Walk `steps` directly on the underlying `SwiftSoup.Element` and read `attr`
     /// (`text`, `ownText`, `textNodes`, or an HTML attribute such as `href`, `title`, `value`).
     func evaluateFastDOM(steps: [FastDOMStep], attr: String) -> String {
+        Self.readFastDOM(selectFastDOM(steps), attr: attr)
+    }
+
+    func evaluateFastDOMPair(steps: [FastDOMStep], first: String, second: String) -> (String, String) {
+        let nodes = selectFastDOM(steps)
+        return (Self.readFastDOM(nodes, attr: first), Self.readFastDOM(nodes, attr: second))
+    }
+
+    private func selectFastDOM(_ steps: [FastDOMStep]) -> [Element] {
         var current: [Element] = [element]
         do {
             for step in steps {
@@ -121,10 +130,18 @@ extension RuleHTMLElement {
                         next.append(contentsOf: matched)
                     }
                 }
-                if next.isEmpty { return "" }
+                if next.isEmpty { return [] }
                 current = next
             }
 
+            return current
+        } catch {
+            return []
+        }
+    }
+
+    private static func readFastDOM(_ current: [Element], attr: String) -> String {
+        do {
             switch attr {
             case "text":
                 return try current.map { try $0.text() }
