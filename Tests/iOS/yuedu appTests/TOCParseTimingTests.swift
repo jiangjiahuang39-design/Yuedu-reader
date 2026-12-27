@@ -454,6 +454,48 @@ struct TOCParseTimingTests {
         #expect(first.document === second.document)
     }
 
+    @Test("Dedicated ID walk preserves Unicode, duplicates and case")
+    func dedicatedIDParity() {
+        let engine = ModernRuleEngine()
+        engine.setContent("<div id='目录A'>甲</div><div id='目录a'>乙</div><div id='目录A'>丙</div><div id=''></div><div></div>")
+        let (rows, log) = engine.measuredTOCElements(ruleStr: "id.目录A")
+        let reference = engine.getElements(ruleStr: "id.目录A")
+        let fast = rows.compactMap { ($0 as? RuleHTMLElement)?.outerHTML }
+        let slow = reference.compactMap { ($0 as? RuleHTMLElement)?.outerHTML }
+        #expect(fast.count == 2)
+        #expect(fast == slow)
+        #expect(log.contains("idRead=dedicated"))
+    }
+
+    @Test("Prepared title cleanup preserves paired reads and caps CPU sampling")
+    func preparedTitleCleanup() throws {
+        let engine = ModernRuleEngine()
+        engine.setContent("<ul><li><a href='/1'>正文卷.第一章【求票】</a></li><li><a>第二章</a></li></ul>")
+        let items = engine.getElements(ruleStr: "li").compactMap { $0 as? RuleHTMLElement }
+        let first = try #require(items.first)
+        let last = try #require(items.last)
+        typealias Field = ModernParserBridge.SimpleDOMField
+        let pattern = #"正文卷.|正文.|VIP卷.|默认卷.|卷_|VIP章节.|免费章节.|章节目录.|最新章节.|[\(（【].*?[求更票谢乐发订合补加架字修Kk].*?[】）\)]"#
+        let field = try #require(Field.make(engine.splitSourceRule("a@text##" + pattern)))
+        let url = try #require(Field.make(engine.splitSourceRule("a@href")))
+        let stats = try #require(field.makeTitleStats())
+        let pair = field.evaluatePair(first, with: url, stats: stats)
+        #expect(pair.0 == "第一章")
+        #expect(pair.1 == "/1")
+        for _ in 0..<256 { _ = field.evaluate(last, stats: stats) }
+        #expect(stats.rows == 257)
+        #expect(stats.changed == 1)
+        #expect(stats.samples == 256)
+        #expect(field.evaluate(last) == "第二章")
+        let only = try #require(Field.make(engine.splitSourceRule("a@text##第一章##甲###")))
+        #expect(only.evaluate(first) == "甲")
+        #expect(only.evaluate(last).isEmpty)
+        for firstOnly in [true, false] {
+            let fallback = RegexReplacer.applyPrepared(nil, result: "a[b", pattern: "[", replacement: "X", replaceFirst: firstOnly)
+            #expect(fallback == (firstOnly ? "X" : "aXb"))
+        }
+    }
+
     @Test("TOC walks preserve duplicate IDs, class tokens, order and per-parent filters")
     func tocWalkParity() {
         let html = """
