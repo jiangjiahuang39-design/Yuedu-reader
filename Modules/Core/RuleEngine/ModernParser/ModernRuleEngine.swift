@@ -29,6 +29,7 @@ final class ModernRuleEngine {
         var prep = 0.0, dom = 0.0, select = 0.0, wrap = 0.0
         var nodes = 0
         var cache: String?
+        var firstPage = ""
 
         func recordLookup(_ status: String) {
             if cache == nil { cache = status }
@@ -40,7 +41,7 @@ final class ModernRuleEngine {
             func ms(_ seconds: Double) -> String { String(format: "%.2fms", seconds * 1000) }
             return " prepCpu=\(ms(prep)) domCpu=\(ms(dom)) selectCpu=\(ms(select))"
                 + steps.records.map { " [" + $0 + "]" }.joined()
-                + " wrapCpu=\(ms(wrap)) domCache=\(cache ?? "node") nodes=\(nodes)"
+                + " wrapCpu=\(ms(wrap)) domCache=\(cache ?? "node") nodes=\(nodes)" + firstPage
         }
     }
     private var tocMetrics: TOCListMetrics?
@@ -1175,6 +1176,9 @@ final class ModernRuleEngine {
                     metrics.prep += prepared - start
                     metrics.dom += SourcePerfTrace.threadCPU - prepared
                     metrics.recordLookup(lookup.status)
+                    if metrics.firstPage.isEmpty {
+                        metrics.firstPage = JsoupDocumentCache.DetailMetrics.page(html, base: base)
+                    }
                 }
             }
             let selectionStart = metrics == nil ? 0 : SourcePerfTrace.threadCPU
