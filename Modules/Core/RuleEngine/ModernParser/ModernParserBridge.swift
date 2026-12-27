@@ -1515,6 +1515,10 @@ class ModernParserBridge {
         // 7205 rows ran `perRowCtx=yes` for a whole loop with no JS left in it.
         let vipStep = elements.first is NSDictionary ? Self.invertedVIPPlan(isVipRules) : nil
         let contextVIP = vipStep == nil ? isVipRules : []
+        var vipStats = VIPInputStats()
+        defer {
+            if vipStep != nil { tocShape += vipStats.summary }
+        }
         let contextRules = batchURLScript != nil
             ? chapterNameRules + isVolumeRules + contextVIP + isPayRules + updateTimeRules
             : chapterNameRules + chapterUrlRules + isVolumeRules + contextVIP + isPayRules
@@ -1739,8 +1743,8 @@ class ModernParserBridge {
                     let stepLegacy = stepPlan != nil && (index < urlStart || batchedURLs == nil)
                     let observeRow = savedObserver != nil && index < debugSampleLimit
                     let vipInput: String?
-                    if !observeRow, let vipStep, let row = elements[index] as? NSDictionary {
-                        vipInput = vipStep.input(row)
+                    if !observeRow, let vipStep {
+                        vipInput = vipStats.input(elements[index], key: vipStep.key)
                     } else { vipInput = nil }
                     let vipLegacy = vipStep != nil && vipInput == nil
                     let useRowContext = needsPerRowContext || stepLegacy || vipLegacy
@@ -2038,6 +2042,30 @@ class ModernParserBridge {
         func input(_ row: NSDictionary) -> String? {
             guard let value = row[key], value is String || value is NSNumber else { return nil }
             return field.evaluate(row)
+        }
+    }
+
+    // Only for $.key followed by result?false:true. URL projection stays strict.
+    struct VIPInputStats {
+        private(set) var fastRows = 0, fallback = 0, missing = 0, nulls = 0, complex = 0
+
+        mutating func input(_ element: Any, key: String) -> String? {
+            guard let row = element as? NSDictionary else { fallback += 1; return nil }
+            // JsonExtractor returns a plain empty string for no matches or NSNull.
+            guard let value = row[key] else { missing += 1; fastRows += 1; return "" }
+            if value is NSNull { nulls += 1; fastRows += 1; return "" }
+            guard value is String || value is NSNumber else {
+                complex += 1
+                fallback += 1
+                return nil
+            }
+            fastRows += 1
+            return JSONPathEvaluator.stringify(value)
+        }
+
+        var summary: String {
+            " vipFastRows=\(fastRows) vipFallback=\(fallback) vipMissing=\(missing)"
+                + " vipNull=\(nulls) vipComplex=\(complex)"
         }
     }
 
