@@ -113,7 +113,15 @@ enum RegexReplacer {
         timeout: TimeInterval = 2.0
     ) -> String {
         guard !pattern.isEmpty else { return result }
-        guard let regex = RegexCache.shared.regex(for: pattern) else {
+        return applyPrepared(RegexCache.shared.regex(for: pattern), result: result, pattern: pattern,
+                             replacement: replacement, replaceFirst: replaceFirst, timeout: timeout)
+    }
+
+    // A nil regex is a known compile failure, not a request to retry per row.
+    static func applyPrepared(_ compiled: NSRegularExpression?, result: String, pattern: String,
+                              replacement: String, replaceFirst: Bool, timeout: TimeInterval = 2.0) -> String {
+        guard !pattern.isEmpty else { return result }
+        guard let regex = compiled else {
             return replaceFirst
                 ? replacement
                 : result.replacingOccurrences(of: pattern, with: replacement)
