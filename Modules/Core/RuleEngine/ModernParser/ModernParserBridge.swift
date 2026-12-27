@@ -1285,7 +1285,14 @@ class ModernParserBridge {
         let documents = JsoupDocumentCache.beginParse()
         defer { endParse(documents) }
         let cpuSpan = SourcePerfTrace.cpuStart()
-        defer { SourcePerfTrace.record("detail.rules", "bytes=\(html.utf8.count) \(source.bookSourceName)", since: cpuSpan) }
+        let cache = JsoupDocumentCache.current
+        let previousMetrics = cache.detailMetrics
+        let detailMetrics = JsoupDocumentCache.DetailMetrics()
+        cache.detailMetrics = detailMetrics
+        defer {
+            cache.detailMetrics = previousMetrics
+            SourcePerfTrace.record("detail.rules", "bytes=\(html.utf8.count)\(detailMetrics.summary) \(source.bookSourceName)", since: cpuSpan)
+        }
         loadRuntimeVariables(runtimeVariables)
         setBookContext(runtimeVariables: runtimeVariables)
         if !bookUrl.isEmpty {
