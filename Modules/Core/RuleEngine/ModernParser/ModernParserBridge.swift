@@ -1606,6 +1606,16 @@ class ModernParserBridge {
         let updateTimeDOMField = updateTimeDOMBuild.field
         let isVipDOMField = isVipDOMBuild.field
         let urlDOMField = urlDOMBuild.field
+        let shareDOM = titleDOMField?.sharesSelection(with: urlDOMField) == true
+        let volumePlan = Self.flagPlan(isVolumeRules, json: isJSONRows, dom: isDOMRows, enabled: simpleFieldsEnabled)
+        let payPlan = Self.flagPlan(isPayRules, json: isJSONRows, dom: isDOMRows, enabled: simpleFieldsEnabled)
+        let hasSimpleJSONField = titleField != nil || urlField != nil || isVipField != nil
+            || updateTimeField != nil || volumePlan.json != nil || payPlan.json != nil
+        var sharedRows = 0, volumeHits = 0, payHits = 0
+        defer {
+            tocShape += " sharedDOM=\(sharedRows) volField=\(volumePlan.reason) volHits=\(volumeHits)"
+                + " payField=\(payPlan.reason) payHits=\(payHits)"
+        }
         // Diagnostic tags pinpoint which field missed SimpleField/SimpleDOMField and why, plus
         // which field(s) forced `perRowCtx=yes`, without re-reading the rule pipeline.
         if savedObserver != nil {
@@ -1728,7 +1738,6 @@ class ModernParserBridge {
 
                     // Reuse a single decoded dictionary across all SimpleField reads for this row.
                     // `@js:` chapterList rules (e.g. 顶点小说) return JSON strings rather than NSDictionary.
-                    let hasSimpleJSONField = titleField != nil || urlField != nil || isVipField != nil || updateTimeField != nil
                     let rowDict: NSDictionary?
                     if !observeRow, hasSimpleJSONField {
                         if let dict = element as? NSDictionary {
@@ -1746,6 +1755,7 @@ class ModernParserBridge {
                     }
 
                     let titleClock = SourcePerfTrace.threadCPU
+                    var sharedURL: String?
                     var title: String
                     if chapterNameRules.isEmpty {
                         title = ""
@@ -1753,8 +1763,16 @@ class ModernParserBridge {
                         title = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: titleField.evaluate(row))
                     } else if !observeRow, let titleDOMField, let node = element as? RuleHTMLElement {
-                        title = ReaderHTMLUtilities.displayText(
-                            fromHTMLFragment: titleDOMField.evaluate(node))
+                        let rawTitle: String
+                        if shareDOM, let urlDOMField {
+                            let pair = titleDOMField.evaluatePair(node, with: urlDOMField)
+                            rawTitle = pair.0
+                            sharedURL = pair.1
+                            sharedRows += 1
+                        } else {
+                            rawTitle = titleDOMField.evaluate(node)
+                        }
+                        title = ReaderHTMLUtilities.displayText(fromHTMLFragment: rawTitle)
                     } else {
                         title = ReaderHTMLUtilities.displayText(
                             fromHTMLFragment: engine.getString(ruleList: chapterNameRules)
@@ -1776,7 +1794,7 @@ class ModernParserBridge {
                         urlCPU += SourcePerfTrace.threadCPU - urlClock
                     } else if !observeRow, let urlDOMField, let node = element as? RuleHTMLElement {
                         let urlClock = SourcePerfTrace.threadCPU
-                        url = engine.resolveChapterURL(urlDOMField.evaluate(node))
+                        url = engine.resolveChapterURL(sharedURL ?? urlDOMField.evaluate(node))
                         urlCPU += SourcePerfTrace.threadCPU - urlClock
                     } else {
                         let urlClock = SourcePerfTrace.threadCPU
@@ -1801,7 +1819,16 @@ class ModernParserBridge {
                     jsEvals += rowJSSteps
 
                     let metaClock = SourcePerfTrace.threadCPU
-                    let isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
+                    let isVolumeStr: String
+                    if !observeRow, let field = volumePlan.json, let row = rowDict {
+                        isVolumeStr = field.evaluate(row)
+                        volumeHits += 1
+                    } else if !observeRow, let field = volumePlan.dom, let node = element as? RuleHTMLElement {
+                        isVolumeStr = field.evaluate(node)
+                        volumeHits += 1
+                    } else {
+                        isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
+                    }
                     let isVipStr: String
                     if !observeRow, let isVipField, let row = rowDict {
                         isVipStr = isVipField.evaluate(row)
@@ -1810,7 +1837,16 @@ class ModernParserBridge {
                     } else {
                         isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
                     }
-                    let isPayStr = isPayRules.isEmpty ? "" : engine.getString(ruleList: isPayRules)
+                    let isPayStr: String
+                    if !observeRow, let field = payPlan.json, let row = rowDict {
+                        isPayStr = field.evaluate(row)
+                        payHits += 1
+                    } else if !observeRow, let field = payPlan.dom, let node = element as? RuleHTMLElement {
+                        isPayStr = field.evaluate(node)
+                        payHits += 1
+                    } else {
+                        isPayStr = isPayRules.isEmpty ? "" : engine.getString(ruleList: isPayRules)
+                    }
                     let isVolume = !isVolumeStr.isEmpty && LegadoTruth.isTrue(isVolumeStr)
                     let isVip = !isVipStr.isEmpty && LegadoTruth.isTrue(isVipStr)
                     let isPay = !isPayStr.isEmpty && LegadoTruth.isTrue(isPayStr)
@@ -2399,7 +2435,19 @@ class ModernParserBridge {
         }
 
         func evaluate(_ node: RuleHTMLElement) -> String {
-            let value = node.evaluateFastDOM(steps: steps, attr: attr)
+            clean(node.evaluateFastDOM(steps: steps, attr: attr))
+        }
+
+        func sharesSelection(with other: SimpleDOMField?) -> Bool {
+            !steps.isEmpty && steps == other?.steps
+        }
+
+        func evaluatePair(_ node: RuleHTMLElement, with other: SimpleDOMField) -> (String, String) {
+            let pair = node.evaluateFastDOMPair(steps: steps, first: attr, second: other.attr)
+            return (clean(pair.0), other.clean(pair.1))
+        }
+
+        private func clean(_ value: String) -> String {
             guard let tail, !value.isEmpty else { return value }
             return RegexReplacer.replaceRegex(
                 result: value,
@@ -2408,6 +2456,19 @@ class ModernParserBridge {
                 replaceFirst: tail.replaceFirst
             )
         }
+    }
+    static func flagPlan(_ rules: [SourceRule], json: Bool, dom: Bool, enabled: Bool)
+        -> (json: SimpleField?, dom: SimpleDOMField?, reason: String) {
+        guard enabled else { return (nil, nil, "dbg") }
+        guard !rules.isEmpty else { return (nil, nil, "empty") }
+        if dom {
+            let plan = SimpleDOMField.makeWithReason(rules)
+            return (nil, plan.field, plan.reason)
+        }
+        guard json else { return (nil, nil, "rowType") }
+        guard rules.first?.paramSize == 0 else { return (nil, nil, "tpl") }
+        let plan = SimpleField.makeWithReason(rules, assumeJSONKeys: true)
+        return (plan.field, nil, plan.reason)
     }
 
     /// A rule list a whole batch of rows can run in one JS entry: exactly one `.js` step, no
