@@ -1301,6 +1301,7 @@ class ModernParserBridge {
         defer { runtimeBookScope = nil }
         let engine = makeEngine()
         engine.book = bookScope
+        engine.detailIDWalk = true
         setPage(html, on: engine, ruleURL: bookUrl, pageURL: baseURL)
 
         // Legado `BookInfo.analyzeBookInfo`: `analyzeRule.setContent(analyzeRule.getElement(init))`
@@ -1512,9 +1513,11 @@ class ModernParserBridge {
         // that can read or write it. A batched URL step, a plain JSONPath (`$.title`) or a
         // `{{$.words}}` template filled from the row's JSON never reaches the scope: 七猫's
         // 7205 rows ran `perRowCtx=yes` for a whole loop with no JS left in it.
+        let vipStep = elements.first is NSDictionary ? Self.invertedVIPPlan(isVipRules) : nil
+        let contextVIP = vipStep == nil ? isVipRules : []
         let contextRules = batchURLScript != nil
-            ? chapterNameRules + isVolumeRules + isVipRules + isPayRules + updateTimeRules
-            : chapterNameRules + chapterUrlRules + isVolumeRules + isVipRules + isPayRules
+            ? chapterNameRules + isVolumeRules + contextVIP + isPayRules + updateTimeRules
+            : chapterNameRules + chapterUrlRules + isVolumeRules + contextVIP + isPayRules
                 + updateTimeRules
         let needsPerRowContext = !formatJs.isEmpty
             || contextRules.contains { Self.ruleNeedsRowContext($0) }
@@ -1532,7 +1535,7 @@ class ModernParserBridge {
         // 七猫 log `js=7205` with no script running on any row.
         let urlJSSteps = batchURLScript == nil ? jsSteps(chapterUrlRules) : 0
         var rowJSSteps = nameJSSteps + urlJSSteps + jsSteps(isVolumeRules)
-            + jsSteps(isVipRules) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
+            + jsSteps(contextVIP) + jsSteps(isPayRules) + jsSteps(updateTimeRules)
             + (formatJs.isEmpty ? 0 : 1)
         // Fields a single JSONPath or a pure `{{$.x}}` template can read straight off the row
         // (七猫's `$.title` and `{{$.words}} 字`). A `{{…}}` JS expression that reads nothing
@@ -1633,7 +1636,7 @@ class ModernParserBridge {
         let reportDOM = simpleFieldsEnabled && isDOMRows
         let urlTag = stepPlan != nil ? "batch-step" : (reportDOM && batchURLScript == nil ? urlDOMBuild.reason : urlBuild.reason)
         let titleTag = reportDOM ? titleDOMBuild.reason : titleBuild.reason
-        let vipTag = reportDOM ? isVipDOMBuild.reason : isVipBuild.reason
+        let vipTag = vipStep != nil ? "invert-string" : (reportDOM ? isVipDOMBuild.reason : isVipBuild.reason)
         let timeTag = reportDOM ? updateTimeDOMBuild.reason : updateTimeBuild.reason
         tocShape += " urlField=\(urlTag)"
             + " titleField=\(titleTag)"
@@ -1645,7 +1648,7 @@ class ModernParserBridge {
             if chapterNameRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("name") }
             if batchURLScript == nil, chapterUrlRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("url") }
             if isVolumeRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("vol") }
-            if isVipRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("vip") }
+            if contextVIP.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("vip") }
             if isPayRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("pay") }
             if updateTimeRules.contains(where: { Self.ruleNeedsRowContext($0) }) { reasons.append("time") }
             tocShape += " ctxWhy=\(reasons.joined(separator: ","))"
@@ -1734,7 +1737,13 @@ class ModernParserBridge {
                     for index in batchStart..<batchEnd {
                     rowCount += 1
                     let stepLegacy = stepPlan != nil && (index < urlStart || batchedURLs == nil)
-                    let useRowContext = needsPerRowContext || stepLegacy
+                    let observeRow = savedObserver != nil && index < debugSampleLimit
+                    let vipInput: String?
+                    if !observeRow, let vipStep, let row = elements[index] as? NSDictionary {
+                        vipInput = vipStep.input(row)
+                    } else { vipInput = nil }
+                    let vipLegacy = vipStep != nil && vipInput == nil
+                    let useRowContext = needsPerRowContext || stepLegacy || vipLegacy
                     if stepLegacy { jsEvals += 1 }
                     var activeChapterScope: RuleData?
                     if useRowContext {
@@ -1754,7 +1763,6 @@ class ModernParserBridge {
                         }
                     }
 
-                    let observeRow = savedObserver != nil && index < debugSampleLimit
                     if savedObserver != nil {
                         engine.debugObserver = observeRow ? savedObserver : nil
                     }
@@ -1859,11 +1867,15 @@ class ModernParserBridge {
                         isVolumeStr = isVolumeRules.isEmpty ? "" : engine.getString(ruleList: isVolumeRules)
                     }
                     let isVipStr: String
-                    if !observeRow, let isVipField, let row = rowDict {
+                    if let vipInput {
+                        // A JSONPath step passes a ScriptString, even for 0 and false.
+                        isVipStr = vipInput.isEmpty ? "true" : "false"
+                    } else if !observeRow, let isVipField, let row = rowDict {
                         isVipStr = isVipField.evaluate(row)
                     } else if !observeRow, let isVipDOMField, let node = element as? RuleHTMLElement {
                         isVipStr = isVipDOMField.evaluate(node)
                     } else {
+                        if vipLegacy { jsEvals += 1 }
                         isVipStr = isVipRules.isEmpty ? "" : engine.getString(ruleList: isVipRules)
                     }
                     let isPayStr: String
@@ -2027,6 +2039,12 @@ class ModernParserBridge {
             guard let value = row[key], value is String || value is NSNumber else { return nil }
             return field.evaluate(row)
         }
+    }
+
+    static func invertedVIPPlan(_ rules: [SourceRule]) -> StepURLPlan? {
+        guard let plan = stepURLPlan(rules), rules[0].rule.hasPrefix("$."),
+              rules[0].putMap.isEmpty, plan.script.script == "result?false:true" else { return nil }
+        return plan
     }
 
     static func stepURLPlan(_ rules: [SourceRule]) -> StepURLPlan? {
