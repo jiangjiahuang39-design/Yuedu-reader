@@ -506,6 +506,13 @@ open class Element: Node {
         return ""
     }
 
+    /// Directory walk only. Never decode unrelated pending values on a proven miss.
+    public func tocIDLookup() -> (value: String?, lazyMiss: Bool) {
+        guard let attributes else { return (nil, false) }
+        if attributes.pendingKeysExclude(Element.idString) { return (nil, true) }
+        return (id(), false)
+    }
+
     @inline(__always)
     open func idUTF8() -> [UInt8] {
         guard let attributes else { return [] }
