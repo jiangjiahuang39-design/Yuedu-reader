@@ -103,6 +103,47 @@ final class JsoupDocumentCache {
         let document: Document
     }
 
+    // Scope-local diagnostics only. Hash exact parser bytes, not normalized String equality.
+    // Hasher is process-seeded: compare only within one launch, never use as a cache key.
+    final class DetailMetrics {
+        var builds = 0, hits = 0, misses = 0, bypasses = 0
+        var dom = 0.0, build = 0.0, select = 0.0, idCPU = 0.0
+        var idCount = 0
+        private var firstPage = ""
+
+        static func page(_ html: String, base: String) -> String {
+            func fingerprint(_ text: String) -> String {
+                var hash = Hasher()
+                var bytes = text
+                bytes.withUTF8 { hash.combine(bytes: UnsafeRawBufferPointer($0)) }
+                return String(UInt(bitPattern: hash.finalize()), radix: 16)
+            }
+            return " pageFingerprint=\(fingerprint(html)) baseFingerprint=\(fingerprint(base)) domBytes=\(html.utf8.count)"
+        }
+
+        func record(_ status: String, html: String, base: String, start: Double, parseStart: Double) {
+            let end = SourcePerfTrace.threadCPU
+            dom += end - start
+            if status == "hit" { hits += 1 }
+            else {
+                builds += 1
+                build += end - parseStart
+                if status == "miss" { misses += 1 } else { bypasses += 1 }
+            }
+            if firstPage.isEmpty { firstPage = Self.page(html, base: base) }
+        }
+
+        var summary: String {
+            guard builds + hits + idCount > 0 || select > 0 else { return "" }
+            func ms(_ seconds: Double) -> String { String(format: "%.2fms", seconds * 1000) }
+            return " domCpu=\(ms(dom)) domBuildCpu=\(ms(build)) domBuilds=\(builds)"
+                + " domCacheHits=\(hits) domCacheMisses=\(misses) domBypass=\(bypasses)"
+                + " defaultSelectCpu=\(ms(select)) idLookupCpu=\(ms(idCPU)) idLookupCount=\(idCount)"
+                + firstPage
+        }
+    }
+
+    var detailMetrics: DetailMetrics?
     private var entry: Entry?
     private let minimumCacheableLength = 4096
 
@@ -116,16 +157,24 @@ final class JsoupDocumentCache {
     }
 
     func lookup(for content: String, baseURL: String) throws -> (document: Document, status: String) {
+        let trace = detailMetrics
+        let start = trace == nil ? 0 : SourcePerfTrace.threadCPU
         guard content.index(content.startIndex, offsetBy: minimumCacheableLength,
                             limitedBy: content.endIndex) != nil else {
-            return (try SwiftSoup.parse(content, baseURL), "bypass")
+            let before = trace == nil ? 0 : SourcePerfTrace.threadCPU
+            let document = try SwiftSoup.parse(content, baseURL)
+            trace?.record("bypass", html: content, base: baseURL, start: start, parseStart: before)
+            return (document, "bypass")
         }
 
         if let entry, entry.baseURL == baseURL, entry.content == content {
+            trace?.record("hit", html: content, base: baseURL, start: start, parseStart: 0)
             return (entry.document, "hit")
         }
 
+        let before = trace == nil ? 0 : SourcePerfTrace.threadCPU
         let document = try SwiftSoup.parse(content, baseURL)
+        trace?.record("miss", html: content, base: baseURL, start: start, parseStart: before)
         entry = Entry(content: content, baseURL: baseURL, document: document)
         return (document, "miss")
     }
