@@ -955,6 +955,21 @@ open class Attributes: NSCopying {
         return nil
     }
 
+    // A negative proof only: mixed storage or unknown names require normal lookup.
+    internal func pendingKeysExclude(_ key: [UInt8]) -> Bool {
+        guard attributes.isEmpty, let pending = pendingAttributes, !pending.isEmpty else { return false }
+        for attr in pending {
+            if let bytes = attr.nameBytes {
+                if equalsIgnoreCase(bytes, key) { return false }
+            } else if let slice = attr.nameSlice {
+                if equalsIgnoreCase(slice, key) { return false }
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
     @inline(__always)
     @usableFromInline
     internal func pendingValueIgnoreCaseSlice<T: Collection>(_ key: T) -> ByteSlice? where T.Element == UInt8 {
