@@ -468,14 +468,8 @@ final class JsoupDocumentCache {
             return rangeResult
         }
 
-        static func page(_ html: String, base: String) -> String {
-            func fingerprint(_ text: String) -> String {
-                var hash = Hasher()
-                var bytes = text
-                bytes.withUTF8 { hash.combine(bytes: UnsafeRawBufferPointer($0)) }
-                return String(UInt(bitPattern: hash.finalize()), radix: 16)
-            }
-            return " pageFingerprint=\(fingerprint(html)) baseFingerprint=\(fingerprint(base)) domBytes=\(html.utf8.count)"
+        static func page(_ html: String, base _: String) -> String {
+            return " domBytes=\(html.utf8.count)"
         }
 
         func record(_ status: String, html: String, base: String, start: Double, parseStart: Double) {
