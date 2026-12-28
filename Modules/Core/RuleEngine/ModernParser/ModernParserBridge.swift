@@ -590,7 +590,9 @@ class ModernParserBridge {
                     return try self.applyResponseBodyScript(
                         bodyJs,
                         to: response.body,
-                        java: analyzeUrl.scriptView
+                        java: analyzeUrl.scriptView,
+                        key: analyzeUrl.key,
+                        page: analyzeUrl.page
                     ) ?? response.body
                 } catch {
                     AppLogger.parse("bodyJs response transform failed", context: [
@@ -4697,7 +4699,13 @@ class ModernParserBridge {
             let finalURL = analyzeUrl.evaluatedRuleUrl
             let decoded = Self.bodyForDataURI(analyzeUrl)
             let body = try withPutScope(pageScope) {
-                try applyResponseBodyScript(analyzeUrl.bodyJs, to: decoded, java: analyzeUrl.scriptView)
+                try applyResponseBodyScript(
+                    analyzeUrl.bodyJs,
+                    to: decoded,
+                    java: analyzeUrl.scriptView,
+                    key: analyzeUrl.key,
+                    page: analyzeUrl.page
+                )
             } ?? decoded
             return .dataURI(body: body, finalURL: finalURL)
         }
@@ -4753,7 +4761,11 @@ class ModernParserBridge {
         // that answer (WebBook.kt:73). The check ran on the body before its `bodyJs` until
         // 11-08.
         if let transformed = try applyResponseBodyScript(
-            analyzeUrl.bodyJs, to: capturedResult.body, java: analyzeUrl.scriptView
+            analyzeUrl.bodyJs,
+            to: capturedResult.body,
+            java: analyzeUrl.scriptView,
+            key: analyzeUrl.key,
+            page: analyzeUrl.page
         ) {
             capturedResult = capturedResult.replacingBody(transformed)
         }
@@ -4820,15 +4832,24 @@ class ModernParserBridge {
     private func applyResponseBodyScript(
         _ script: String?,
         to body: String,
-        java view: LegadoAnalyzeUrlScriptView
+        java view: LegadoAnalyzeUrlScriptView,
+        key: String? = nil,
+        page: Int? = nil
     ) throws -> String? {
         guard let script,
               !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
 
+        let bindings: [String: Any] = [
+            "result": body,
+            "baseUrl": view.baseUrl,
+            "java": view,
+            "key": key ?? "",
+            "page": page ?? 1,
+        ]
         guard let transformed = jsEngine.evaluateIsolated(
             script,
-            bindings: ["result": body, "baseUrl": view.baseUrl, "java": view]
+            bindings: bindings
         ) else {
             throw ModernParserBridgeError.parseError(
                 "bodyJs failed: \(jsEngine.lastError ?? "script returned no value")"
