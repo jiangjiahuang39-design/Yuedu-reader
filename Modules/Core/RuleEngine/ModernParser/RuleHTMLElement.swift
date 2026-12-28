@@ -99,7 +99,8 @@ extension RuleHTMLElement {
     /// Walk `steps` directly on the underlying `SwiftSoup.Element` and read `attr`
     /// (`text`, `ownText`, `textNodes`, or an HTML attribute such as `href`, `title`, `value`).
     func evaluateFastDOM(steps: [FastDOMStep], attr: String) -> String {
-        Self.readFastDOM(selectFastDOM(steps), attr: attr)
+        if steps.isEmpty, let value = Self.singleValue(element, attr) { return value }
+        return Self.readFastDOM(selectFastDOM(steps), attr: attr)
     }
 
     func evaluateFastDOMPair(steps: [FastDOMStep], first: String, second: String) -> (String, String) {
@@ -152,7 +153,18 @@ extension RuleHTMLElement {
         }
     }
 
+    // Singleton reads need neither map/filter/join nor an intermediate array.
+    private static func singleValue(_ node: Element, _ attr: String) -> String? {
+        switch attr {
+        case "text": return (try? node.text()) ?? ""
+        case "ownText": return node.ownText()
+        case "textNodes": return nil
+        default: return (try? node.attr(attr)) ?? ""
+        }
+    }
+
     private static func readFastDOM(_ current: [Element], attr: String) -> String {
+        if current.count == 1, let value = singleValue(current[0], attr) { return value }
         do {
             switch attr {
             case "text":
