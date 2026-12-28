@@ -203,7 +203,16 @@ final class JsoupDocumentCache {
                         guard i < limit, b[i] == 34 || b[i] == 39 else { return false }
                         let quote = b[i]; i += 1
                         while i < limit && b[i] != quote {
-                            if b[i] == 0 || b[i] == 60 { return false }
+                            if b[i] == 0 { return false }
+                            if b[i] == 60 {
+                                // Only literal breaks inside quoted values. Advance the
+                                // probe without rewriting the input passed to SwiftSoup.
+                                if ascii(b, i, "<br>") { i += 4 }
+                                else if ascii(b, i, "<br/>") { i += 5 }
+                                else if ascii(b, i, "<br />") { i += 6 }
+                                else { return false }
+                                continue
+                            }
                             i += 1
                         }
                         guard i < limit else { return false }
