@@ -437,6 +437,45 @@ struct TOCParseTimingTests {
         #expect(first[1] != other[1])
     }
 
+    @Test("Detail byte candidates preserve selection and report duplicates without values")
+    func detailRangeCandidates() throws {
+        let scope = JsoupDocumentCache.beginParse()
+        defer { _ = scope.end() }
+        let cache = JsoupDocumentCache.current
+        let old = cache.detailMetrics
+        defer { cache.detailMetrics = old }
+        let metrics = JsoupDocumentCache.DetailMetrics()
+        cache.detailMetrics = metrics
+        let head = "<head><meta PROPERTY='og:title' content='书'></HEAD>"
+        let html = head + "<body><p id = 'privateID'>ABC</p><!-- ID=privateID property='other' -->"
+            + String(repeating: " ", count: 262144) + "</body>"
+        let engine = ModernRuleEngine()
+        engine.detailIDWalk = true
+        engine.setContent(html)
+        #expect(engine.getString(ruleStr: "id.privateID@text") == "ABC")
+        let summary = metrics.summary
+        #expect(summary.contains("headEndByte=\(head.utf8.count) bodyStartByte=\(head.utf8.count)"))
+        #expect(summary.contains("propertyCandidates=2 propertyTailCandidates=1"))
+        #expect(summary.contains("idTargets=1 idSeen=1 idCandidates=2"))
+        #expect(summary.contains("idDuplicates=1"))
+        #expect(!summary.contains("privateID"))
+        #expect(metrics.summary == summary)
+    }
+
+    @Test("Detail range scan skips small pages and multiple builds")
+    func detailRangeLimits() {
+        for size in [100, 262144] {
+            let metrics = JsoupDocumentCache.DetailMetrics()
+            let html = String(repeating: " ", count: size)
+            metrics.record("miss", html: html, base: "", start: 0, parseStart: 0)
+            metrics.propertyCount = 1
+            if size == 262144 {
+                metrics.record("miss", html: html, base: "other", start: 0, parseStart: 0)
+            }
+            #expect(!metrics.summary.contains("rangeScanCpu="))
+        }
+    }
+
     @Test("Detail metrics separate builds, hits and bypasses and match TOC parser input")
     func detailDOMMetrics() throws {
         let scope = JsoupDocumentCache.beginParse()
