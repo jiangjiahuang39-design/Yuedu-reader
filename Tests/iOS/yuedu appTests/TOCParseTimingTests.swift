@@ -993,6 +993,70 @@ struct TOCParseTimingTests {
         #expect(ModernParserBridge.SimpleDOMField.make(nested) == nil)
     }
 
+    private static func datedSource() -> BookSource {
+        var source = Self.source()
+        source.ruleToc.chapterList = ".rows@li"
+        source.ruleToc.chapterName = "a@text"
+        source.ruleToc.chapterUrl = "a@href"
+        source.ruleToc.updateTime = "createdate"
+        return source
+    }
+
+    private static func datedRow(_ title: String, minute: String = "01") -> String {
+        "<li class=\"\" id=\"chapter7\" createdate=\"2026-01-02 13:\(minute)\">\n"
+            + "<a href=\"https://host.test/book/1.html\" class=\"name\">\(title)</a></li>\n"
+    }
+
+    private static func datedPage(_ last: String) -> String {
+        "<ul class=\"rows full\">" + String(repeating: datedRow("序章 "), count: 600) + last + "</ul>"
+    }
+
+    private static func compareDated(_ source: BookSource, last: String, expected: String) throws {
+        let page = datedPage(last)
+        let base = "https://host.test/"
+        var reason = "off"
+        let plan = ModernParserBridge.plainTOCElements(page, source: source, base: base, reason: &reason)
+        #expect(reason == "liLinks")
+        #expect(plan?.count == 601)
+        #expect(plan?.last is ModernParserBridge.PlainTOCLink)
+        var control = source
+        control.ruleToc.nextTocUrl = "tag.next@href"
+        let actual = try ModernParserBridge(source: source).parseTOC(html: page, baseURL: base, source: source)
+        let original = try ModernParserBridge(source: control).parseTOC(html: page, baseURL: base, source: control)
+        #expect(actual.count == 601)
+        #expect(actual.map(\.title) == original.map(\.title))
+        #expect(actual.map(\.url) == original.map(\.url))
+        #expect(actual.map(\.updateTime) == original.map(\.updateTime))
+        #expect(actual.last?.title == expected)
+        #expect(actual.last?.updateTime == "2026-01-02 13:59")
+    }
+
+    @Test("Dated li links preserve duplicate URLs, order and row timestamps")
+    func plainLILinkParity() throws {
+        try Self.compareDated(Self.datedSource(), last: Self.datedRow("番外", minute: "59"), expected: "番外")
+    }
+
+    @Test("Dated li titles trim before regex cleanup and preserve chapter gaps")
+    func plainLITitleParity() throws {
+        var source = Self.datedSource()
+        source.ruleToc.chapterName = "a@text##（完结）$"
+        try Self.compareDated(source, last: Self.datedRow("第7206章 婚礼（完结） ", minute: "59"), expected: "第7206章 婚礼")
+    }
+
+    @Test("Dated li rejects late unsafe markup, mixed rows and extra rules")
+    func plainLILinkFallback() {
+        var source = Self.datedSource()
+        for tail in [Self.datedRow("<b>后记</b>"), Self.datedRow("A&amp;B"), "<li>广告</li>", "<div>下一卷</div>"] {
+            var reason = "off"
+            let plan = ModernParserBridge.plainTOCElements(Self.datedPage(tail), source: source, base: "", reason: &reason)
+            #expect(plan == nil)
+        }
+        source.ruleToc.updateTime = "a@createdate"
+        var reason = "off"
+        let plan = ModernParserBridge.plainTOCElements(Self.datedPage(Self.datedRow("后记")), source: source, base: "", reason: &reason)
+        #expect(plan == nil)
+    }
+
     private static func plainSource(_ css: Bool) -> BookSource {
         var source = Self.source()
         source.ruleToc.chapterList = css ? "@css:#books dd a" : "id.books@tag.dd"
