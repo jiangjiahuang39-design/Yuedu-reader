@@ -993,6 +993,72 @@ struct TOCParseTimingTests {
         #expect(ModernParserBridge.SimpleDOMField.make(nested) == nil)
     }
 
+    private static func plainSource(_ css: Bool) -> BookSource {
+        var source = Self.source()
+        source.ruleToc.chapterList = css ? "@css:#books dd a" : "id.books@tag.dd"
+        source.ruleToc.chapterName = css ? "text" : "tag.a@text"
+        source.ruleToc.chapterUrl = css ? "href" : "tag.a@href"
+        return source
+    }
+
+    @Test("Plain dd links match full DOM in order including prefaces, duplicate URLs and grouped lists")
+    func plainLinkParity() throws {
+        let base = "https://host.test/book/"
+        for css in [false, true] {
+            let source = Self.plainSource(css)
+            let group = css ? "<dt>最新</dt><dd><a href='/1'>最新</a></dd>" : ""
+            let row = css ? "<dd> <a style=\"\" href=\"/1\">番外 完结</a></dd>" : "<dd><a href='1.html'>序章 </a></dd>"
+            let html = "<div id='books'><dl>" + group + "<dt>正文</dt>" + String(repeating: row, count: 2000)
+                + "<dd><a href='../last'>后记</a></dd></dl></div>"
+            var reason = "off"
+            let plan = ModernParserBridge.plainTOCElements(html, source: source, base: base, reason: &reason)
+            #expect(reason == "ddLinks")
+            #expect(plan?.count == (css ? 2002 : 2001))
+            #expect(plan?.last is ModernParserBridge.PlainTOCLink)
+            let actual = try ModernParserBridge(source: source).parseTOC(html: html, baseURL: base, source: source)
+            var control = source
+            // parseTOC doesn't follow links. A next-page rule forces the full DOM plan.
+            control.ruleToc.nextTocUrl = "tag.next@href"
+            let original = try ModernParserBridge(source: control).parseTOC(html: html, baseURL: base, source: control)
+            #expect(actual.map(\.title) == original.map(\.title))
+            #expect(actual.map(\.url) == original.map(\.url))
+            #expect(actual.last?.title == "后记")
+        }
+    }
+
+    @Test("Unsafe late rows and extra rules disable the whole dd link plan")
+    func plainLinkFallback() {
+        let prefix = "<div id='books'><dl><dt>正文</dt>" + String(repeating: "<dd><a href='/1'>序章</a></dd>", count: 2300)
+        let suffix = "</dl></div>"
+        var source = Self.plainSource(false)
+        var reason = "off"
+        for bad in ["<dd><a href='/2'>A &amp; B</a></dd>", "<dd><a href='/2'><b>后记</b></a></dd>",
+                    "<dd>无链接</dd>", "<script>x</script>", "<dd><a href='/2'>a  b</a></dd>"] {
+            let page = prefix + bad + suffix
+            let result = ModernParserBridge.plainTOCElements(page, source: source, base: "", reason: &reason)
+            #expect(result == nil)
+        }
+        source.ruleToc.isVip = "class.vip@text"
+        let result = ModernParserBridge.plainTOCElements(prefix + suffix, source: source, base: "", reason: &reason)
+        #expect(result == nil)
+        #expect(reason == "rules")
+    }
+
+    @Test("Singleton DOM reads preserve whitespace, attributes and nested text")
+    func singleDOMParity() throws {
+        let engine = ModernRuleEngine()
+        engine.setContent("<div><a href='/a'> 甲 &amp; <span>乙</span> </a></div>")
+        let node = try #require(engine.getElements(ruleStr: "tag.a").first as? RuleHTMLElement)
+        for attr in ["text", "ownText", "href", "missing"] {
+            let direct = node.evaluateFastDOM(steps: [], attr: attr)
+            let expected: String
+            if attr == "text" { expected = try node.element.text() }
+            else if attr == "ownText" { expected = node.element.ownText() }
+            else { expected = try node.element.attr(attr) }
+            #expect(direct == expected)
+        }
+    }
+
     @Test("Shared TOC selection preserves cleanup, multiple matches and empty rows")
     func sharedTOCSelection() throws {
         let engine = ModernRuleEngine()
