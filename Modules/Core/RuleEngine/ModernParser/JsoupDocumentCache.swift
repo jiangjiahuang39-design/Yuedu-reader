@@ -111,6 +111,139 @@ final class JsoupDocumentCache {
         var idCount = 0, propertyCount = 0
         var propertyCPU = 0.0
         private var firstPage = ""
+        private var propertyPlan = ""
+        fileprivate var acceptedHead: String?
+
+        // Only pure attribute reads. No script, scope change, dynamic substitution,
+        // link rule or postprocessing may see a partial page.
+        func propertyInput(_ html: String, source: BookSource) -> String {
+            let r = source.ruleBookInfo
+            guard r.initScript.isEmpty, r.tocUrl.isEmpty, r.name.hasPrefix("[property=\""),
+                  (262144...4194304).contains(html.utf8.count) else { return html }
+            let start = SourcePerfTrace.threadCPU
+            var reason = "rules"
+            defer {
+                let ms = (SourcePerfTrace.threadCPU - start) * 1000
+                propertyPlan = " propertyPlan=\(reason)" + String(format: " planCpu=%.2fms", ms)
+            }
+            for rule in [r.name, r.author, r.kind, r.wordCount, r.lastChapter, r.intro, r.coverUrl] where !rule.isEmpty {
+                guard rule.utf8.count <= 2048 else { return html }
+                for part in rule.components(separatedBy: "&&") {
+                    let left = "[property=\"", right = "\"]@content"
+                    guard part.hasPrefix(left), part.hasSuffix(right) else { return html }
+                    let value = part.dropFirst(left.count).dropLast(right.count)
+                    guard !value.isEmpty, value.utf8.allSatisfy({
+                        (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0)
+                            || $0 == 58 || $0 == 95 || $0 == 45
+                    }) else { return html }
+                }
+            }
+            reason = "structure"
+            let prefix = html.utf8.withContiguousStorageIfAvailable { b -> String? in
+                guard let end = Self.simpleHeadEnd(b) else { return nil }
+                // Scan even scripts/comments conservatively. Never infer safety from
+                // the diagnostic offsets or from finding the first requested value.
+                for i in end..<b.count {
+                    switch b[i] {
+                    case 80, 112:
+                        if Self.ascii(b, i, "property") { reason = "tailProperty"; return nil }
+                    case 60:
+                        if Self.ascii(b, i, "<base") { reason = "base"; return nil }
+                    case 0: reason = "nul"; return nil
+                    default: break
+                    }
+                }
+                reason = "head"
+                return String(decoding: b[..<end], as: UTF8.self)
+            }
+            acceptedHead = prefix ?? nil
+            return acceptedHead ?? html
+        }
+
+        private static func ascii(_ b: UnsafeBufferPointer<UInt8>, _ i: Int, _ word: StaticString) -> Bool {
+            guard i + word.utf8CodeUnitCount <= b.count else { return false }
+            for j in 0..<word.utf8CodeUnitCount {
+                let c = b[i + j]
+                if (65...90).contains(c) ? c + 32 != word.utf8Start[j] : c != word.utf8Start[j] { return false }
+            }
+            return true
+        }
+
+        // Accept a deliberately small grammar, not arbitrary HTML. Between tags
+        // allow whitespace only. Raw text must have an unambiguous closing tag.
+        private static func simpleHeadEnd(_ b: UnsafeBufferPointer<UInt8>) -> Int? {
+            let limit = min(32768, b.count)
+            var i = 0
+            func space(_ c: UInt8) -> Bool { c == 32 || c == 9 || c == 10 || c == 12 || c == 13 }
+            func skip() { while i < limit && space(b[i]) { i += 1 } }
+            func tag(_ name: StaticString) -> Bool {
+                guard ascii(b, i, name) else { return false }
+                let next = i + name.utf8CodeUnitCount
+                return next < limit && (space(b[next]) || b[next] == 62 || b[next] == 47)
+            }
+            func open(_ name: StaticString) -> Bool {
+                guard tag(name) else { return false }
+                i += name.utf8CodeUnitCount
+                while i < limit {
+                    skip()
+                    guard i < limit else { return false }
+                    if b[i] == 62 { i += 1; return true }
+                    if ascii(b, i, "/>") { i += 2; return true }
+                    let begin = i
+                    while i < limit {
+                        let c = b[i]
+                        guard (65...90).contains(c) || (97...122).contains(c) || (48...57).contains(c)
+                                || c == 45 || c == 58 || c == 95 else { break }
+                        i += 1
+                    }
+                    guard i > begin else { return false }
+                    skip()
+                    if i < limit && b[i] == 61 {
+                        i += 1; skip()
+                        guard i < limit, b[i] == 34 || b[i] == 39 else { return false }
+                        let quote = b[i]; i += 1
+                        while i < limit && b[i] != quote {
+                            if b[i] == 0 || b[i] == 60 { return false }
+                            i += 1
+                        }
+                        guard i < limit else { return false }
+                        i += 1
+                    }
+                }
+                return false
+            }
+            skip()
+            if ascii(b, i, "<!doctype html>") { i += 15; skip() }
+            if tag("<html") {
+                let begin = i
+                guard open("<html") else { return nil }
+                // Later html tags can merge missing attributes onto the root.
+                for j in begin..<i where ascii(b, j, "property") { return nil }
+                skip()
+            }
+            guard ascii(b, i, "<head>") else { return nil }
+            i += 6
+            var meta = false
+            while i < limit {
+                skip()
+                if ascii(b, i, "</head>") {
+                    let end = i + 7; i = end; skip()
+                    return meta && tag("<body") ? end : nil
+                }
+                if tag("<meta") { guard open("<meta") else { return nil }; meta = true; continue }
+                if tag("<link") { guard open("<link") else { return nil }; continue }
+                let close: StaticString
+                if tag("<title") { guard open("<title") else { return nil }; close = "</title>" }
+                else if tag("<script") { guard open("<script") else { return nil }; close = "</script>" }
+                else if tag("<style") { guard open("<style") else { return nil }; close = "</style>" }
+                else { return nil }
+                while i < limit && b[i] != 60 && b[i] != 0 { i += 1 }
+                guard i < limit, ascii(b, i, close) else { return nil }
+                i += close.utf8CodeUnitCount
+            }
+            return nil
+        }
+
         private var rangeInput: String?
         private var rangeResult = ""
         private var ids = Set<String>()
@@ -229,7 +362,7 @@ final class JsoupDocumentCache {
                 + " domCacheHits=\(hits) domCacheMisses=\(misses) domBypass=\(bypasses)"
                 + " defaultSelectCpu=\(ms(select)) idLookupCpu=\(ms(idCPU)) idLookupCount=\(idCount)"
                 + " propertyWalks=\(propertyCount) propertyCpu=\(ms(propertyCPU))"
-                + firstPage + rangeSummary()
+                + firstPage + propertyPlan + rangeSummary()
         }
     }
 
@@ -249,7 +382,7 @@ final class JsoupDocumentCache {
     func lookup(for content: String, baseURL: String) throws -> (document: Document, status: String) {
         let trace = detailMetrics
         let start = trace == nil ? 0 : SourcePerfTrace.threadCPU
-        guard content.index(content.startIndex, offsetBy: minimumCacheableLength,
+        guard trace?.acceptedHead == content || content.index(content.startIndex, offsetBy: minimumCacheableLength,
                             limitedBy: content.endIndex) != nil else {
             let before = trace == nil ? 0 : SourcePerfTrace.threadCPU
             let document = try SwiftSoup.parse(content, baseURL)
