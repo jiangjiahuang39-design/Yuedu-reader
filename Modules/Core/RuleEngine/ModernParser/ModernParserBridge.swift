@@ -1324,7 +1324,7 @@ class ModernParserBridge {
         let engine = makeEngine()
         engine.book = bookScope
         engine.detailIDWalk = true
-        let detailInput = detailMetrics.propertyInput(html, source: source)
+        let detailInput = detailMetrics.detailInput(html, source: source)
         setPage(detailInput, on: engine, ruleURL: bookUrl, pageURL: baseURL)
 
         // Legado `BookInfo.analyzeBookInfo`: `analyzeRule.setContent(analyzeRule.getElement(init))`
