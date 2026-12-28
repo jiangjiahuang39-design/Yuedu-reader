@@ -15,6 +15,14 @@ on:
         description: "仅构建单元测试目标（取消勾选使用原 Scheme）"
         type: boolean
         default: true
+      focused_tests:
+        description: "默认 TOC 套件只编译对应测试文件；缺少共享辅助代码时取消"
+        type: boolean
+        default: true
+      build_cache:
+        description: "复用增量构建；取消勾选执行干净构建（保留包下载缓存）"
+        type: boolean
+        default: true
       test_filter:
         description: "指定测试范围（默认只跑 TOCParseTimingTests）"
         required: false
@@ -58,6 +66,28 @@ jobs:
           PY
           echo 'SCHEME=TOC-CI' >> "$GITHUB_ENV"
 
+      - name: Isolate TOC test sources in disposable checkout
+        if: ${{ inputs.focused_tests && inputs.unit_only && (inputs.test_filter == 'yuedu appTests/TOCParseTimingTests' || inputs.test_filter == '') }}
+        run: |
+          set -euo pipefail
+          test "$SCHEME" = TOC-CI
+          test -s 'Tests/iOS/yuedu appTests/TOCParseTimingTests.swift'
+          python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          keep = Path('Tests/iOS/yuedu appTests/TOCParseTimingTests.swift')
+          count = 0
+          for path in Path('Tests/iOS').rglob('*.swift'):
+              if path == keep:
+                  continue
+              dest = Path(os.environ['RUNNER_TEMP']) / 'unused-tests' / path
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              shutil.move(str(path), str(dest))
+              count += 1
+          print(f'Excluded {count} unrelated Swift test files')
+          PY
+          echo 'TOC_FOCUSED=1' >> "$GITHUB_ENV"
+
       - name: Cache Swift Packages
         uses: actions/cache@v4
         with:
@@ -90,6 +120,54 @@ jobs:
           # Request boot without waiting for full readiness; compile in parallel.
           xcrun simctl boot "$SIM_ID" || echo '::warning::Simulator boot deferred to xcodebuild'
 
+      - name: Identify compatible Xcode cache
+        if: inputs.build_cache
+        id: toolchain
+        env:
+          CONFIG_HASH: ${{ hashFiles('Yuedu-Reader.xcodeproj/project.pbxproj', 'Yuedu-Reader.xcodeproj/xcshareddata/xcschemes/Yuedu-Reader.xcscheme', 'Yuedu-Reader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', '.github/workflows/toc-parse-tests.yml') }}
+        run: |
+          set -euo pipefail
+          key=$({ xcodebuild -version; xcrun swiftc --version; xcrun --sdk iphonesimulator --show-sdk-build-version; echo "$CONFIG_HASH:$SCHEME:${TOC_FOCUSED:-0}:$GITHUB_WORKSPACE"; } | shasum -a 256 | cut -d' ' -f1)
+          echo "prefix=toc-v2-$(uname -m)-$key-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore incremental build
+        if: inputs.build_cache
+        id: derived
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .ci/YueduTestDerivedData/Build
+            .ci/YueduTestDerivedData/ModuleCache.noindex
+            .ci/toc-times.json
+          key: ${{ steps.toolchain.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.toolchain.outputs.prefix }}
+
+      - name: Restore timestamps only for identical build inputs
+        if: inputs.build_cache
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          manifest = Path('.ci/toc-times.json')
+          old = json.loads(manifest.read_text()) if manifest.exists() else {}
+          new = {}
+          restored = 0
+          for raw in subprocess.check_output(['git', 'ls-files', '-z']).split(b'\0'):
+              p = Path(os.fsdecode(raw))
+              if p.suffix not in {'.swift', '.h', '.m', '.mm', '.c', '.cpp', '.modulemap', '.xcconfig', '.pbxproj'}:
+                  continue
+              if p.is_symlink() or not p.is_file():
+                  continue
+              digest = hashlib.sha256(p.read_bytes()).hexdigest()
+              previous = old.get(str(p))
+              if previous and previous[0] == digest:
+                  os.utime(p, ns=(p.stat().st_atime_ns, previous[1]))
+                  restored += 1
+              new[str(p)] = [digest, p.stat().st_mtime_ns]
+          manifest.write_text(json.dumps(new))
+          print(f'Matched build inputs: {restored}/{len(new)} (not compiler hits)')
+          PY
+
       - name: Run Unit Tests
         env:
           TEST_FILTER: ${{ inputs.test_filter }}
@@ -120,12 +198,45 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO \
-            2>&1 | tee "$GITHUB_WORKSPACE/output/test.log"; then
+            2>&1 | perl -ne '
+              BEGIN { $|=1; $start=time; open T, ">output/timing.txt" or die $!; }
+              print;
+              if (/^Resolved source packages:|^Build description signature:|^Test Suite .*Selected tests.*started|TEST SUCCEEDED/) {
+                printf T "+%ds %s", time-$start, $_;
+              }
+              if (/^SwiftCompile .*in target \x27([^\x27]+)\x27/) {
+                $first{$1} //= time-$start; $last{$1}=time-$start; $count{$1}++;
+              }
+              END { for $k (sort keys %count) { print T "$k SwiftCompile=$count{$k} first=+$first{$k}s last=+$last{$k}s\n"; } }
+            ' | tee "$GITHUB_WORKSPACE/output/test.log"; then
 
               echo "=== FILTERED ERRORS ==="
               grep -E "error:|Testing failed|TEST FAILED|Build failed" "$GITHUB_WORKSPACE/output/test.log" | tail -n 60 || true
               exit 1
           fi
+
+          if [[ "${TOC_FOCUSED:-0}" == 1 ]]; then
+            grep -Eq 'Test run with [1-9][0-9]* tests? in .*passed' output/test.log || { echo '::error::No passing TOC suite summary'; exit 1; }
+          fi
+
+      - name: Measure incremental cache size
+        if: inputs.build_cache && steps.derived.outputs.cache-hit != 'true'
+        id: size
+        run: |
+          kb=$(du -sk "$DERIVED_DATA/Build" "$DERIVED_DATA/ModuleCache.noindex" 2>/dev/null | awk '{n+=$1} END{print n+0}' || true)
+          echo "Build cache: ${kb} KiB" | tee -a output/timing.txt
+          if [[ $kb -gt 0 && $kb -le 4194304 ]]; then echo 'save=yes' >> "$GITHUB_OUTPUT"; else echo '::warning::Skipping empty or oversized (>4 GiB) build cache'; fi
+
+      - name: Save successful incremental build
+        if: steps.size.outputs.save == 'yes'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .ci/YueduTestDerivedData/Build
+            .ci/YueduTestDerivedData/ModuleCache.noindex
+            .ci/toc-times.json
+          key: ${{ steps.toolchain.outputs.prefix }}${{ github.sha }}
 
       - name: Extract test summary
         if: always()
@@ -144,6 +255,7 @@ jobs:
           name: Yuedu-Reader-test-log-${{ github.run_number }}
           path: |
             output/summary.txt
+            output/timing.txt
             output/test.log
           if-no-files-found: ignore
           retention-days: 7
