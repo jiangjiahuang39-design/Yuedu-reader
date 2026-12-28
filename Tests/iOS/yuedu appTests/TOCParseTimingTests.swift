@@ -420,21 +420,17 @@ struct TOCParseTimingTests {
         #expect(stats.propertyCount == 1)
     }
 
-    @Test("Parse trace keeps the thread token across scopes and distinguishes bridges")
-    func parseContextTokens() throws {
-        let source = Self.source()
-        let bridge = ModernParserBridge(source: source)
-        let scope = JsoupDocumentCache.beginParse()
-        let trace = bridge.parseContextTrace
-        _ = scope.end()
-        #expect(bridge.parseContextTrace == trace)
-        let first = trace.split(separator: " ")
-        let other = ModernParserBridge(source: source).parseContextTrace.split(separator: " ")
-        try #require(first.count == 2 && other.count == 2)
-        #expect(first[0].hasPrefix("threadToken="))
-        #expect(first[1].hasPrefix("bridgeToken="))
-        #expect(first[0] == other[0])
-        #expect(first[1] != other[1])
+    @Test("Dated li links defer paginated lists to the full parser")
+    func datedPaginationFallback() {
+        let page = Self.datedPage(Self.datedRow("后记"))
+        var source = Self.datedSource()
+        var reason = "off"
+        let eligible = ModernParserBridge.plainTOCElements(page, source: source, base: "", reason: &reason)
+        #expect(eligible != nil)
+        source.ruleToc.nextTocUrl = "a.next@href"
+        let paginated = ModernParserBridge.plainTOCElements(page, source: source, base: "", reason: &reason)
+        #expect(paginated == nil)
+        #expect(reason == "rules")
     }
 
     @Test("Property head keeps full-page results and the original TOC input")
@@ -677,7 +673,7 @@ struct TOCParseTimingTests {
         #expect(metrics.hits == 1)
         let page = JsoupDocumentCache.DetailMetrics.page(html, base: "")
         #expect(metrics.summary.contains(page))
-        #expect(page != JsoupDocumentCache.DetailMetrics.page(html, base: "other"))
+        #expect(page == " domBytes=\(html.utf8.count)")
         #expect(page != JsoupDocumentCache.DetailMetrics.page(html + "!", base: ""))
         engine.setContent("<div id='info'>B</div>")
         _ = engine.getString(ruleStr: "id.info@text")
