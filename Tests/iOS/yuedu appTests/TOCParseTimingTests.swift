@@ -469,6 +469,71 @@ struct TOCParseTimingTests {
         #expect(full.getStringList(ruleStr: source.ruleBookInfo.kind).joined(separator: ",") == result.kind)
     }
 
+    @Test("Quoted description breaks preserve full-page fields and reuse one head DOM")
+    func propertyHeadBreakParity() throws {
+        var source = Self.source()
+        source.ruleBookInfo.name = #"[property="og:title"]@content"#
+        source.ruleBookInfo.author = #"[property="og:author"]@content"#
+        source.ruleBookInfo.kind = #"[property="og:category"]@content"#
+        source.ruleBookInfo.coverUrl = #"[property="og:image"]@content"#
+        source.ruleBookInfo.intro = #"[property="og:description"]@content"#
+        let intro = "甲<br/><br/>乙<BR>丙<Br />丁<br>戊"
+        let head = """
+        <!DOCTYPE html><html><head>
+        <meta charset="utf-8"><title>书名</title>
+        <meta property="og:title" content="书名" />
+        <meta property="og:description" content="\(intro)" />
+        <meta property="og:author" content="作者" />
+        <meta property="og:category" content="玄幻" />
+        <meta property="og:image" content="/cover.jpg" />
+        <link rel="stylesheet" href="/main.css" />
+        <script src="/main.js"></script>
+        <script>if(isMobileBrowser()){document.location.href='/m/';}</script>
+        </head>
+        """
+        let html = head + "\r\n<body>" + String(repeating: "<a>章</a>", count: 30000) + "</body></html>"
+        let url = "https://toc-timing.test/book"
+        let result = try ModernParserBridge(source: source).parseBookInfo(html: html, bookUrl: url, baseURL: url, source: source)
+        #expect(result.tocHtml == html)
+        let scope = JsoupDocumentCache.beginParse()
+        defer { _ = scope.end() }
+        let cache = JsoupDocumentCache.current
+        let previous = cache.detailMetrics
+        defer { cache.detailMetrics = previous }
+        let full = ModernRuleEngine()
+        full.setContent(html, baseUrl: url)
+        #expect(result.name == full.getString(ruleStr: source.ruleBookInfo.name))
+        #expect(result.author == full.getString(ruleStr: source.ruleBookInfo.author))
+        #expect(result.kind == full.getStringList(ruleStr: source.ruleBookInfo.kind).joined(separator: ","))
+        #expect(result.coverUrl == full.getOptionalURL(ruleStr: source.ruleBookInfo.coverUrl))
+        #expect(result.intro == full.getString(ruleStr: source.ruleBookInfo.intro))
+        let metrics = JsoupDocumentCache.DetailMetrics()
+        cache.detailMetrics = metrics
+        let input = metrics.propertyInput(html, source: source)
+        #expect(input == head)
+        let fast = ModernRuleEngine()
+        fast.detailIDWalk = true
+        fast.setContent(input, baseUrl: url)
+        #expect(fast.getString(ruleStr: source.ruleBookInfo.intro) == result.intro)
+        #expect(fast.getString(ruleStr: source.ruleBookInfo.name) == result.name)
+        #expect(metrics.builds == 1)
+        #expect(metrics.hits >= 1)
+        #expect(metrics.summary.contains("propertyPlan=head"))
+    }
+
+    @Test("Quoted break allowance rejects malformed breaks and other markup")
+    func propertyHeadBreakGuards() {
+        var source = Self.source()
+        source.ruleBookInfo.name = #"[property="og:title"]@content"#
+        let tail = "</head><body>" + String(repeating: "x", count: 262144)
+        let start = "<head><meta property='og:title' content='A<br/>"
+        for suffix in ["<br'>", "<br  />'>", "<br id=x>'>", "</head><body>'>",
+                       "<script>x</script>'>", "<div>'>", "\u{0}'>", "unclosed>"] {
+            let html = start + suffix + tail
+            #expect(JsoupDocumentCache.DetailMetrics().propertyInput(html, source: source) == html)
+        }
+    }
+
     @Test("Property head rejects ambiguous markup, tail matches and dynamic rules")
     func propertyHeadGuards() {
         var source = Self.source()
