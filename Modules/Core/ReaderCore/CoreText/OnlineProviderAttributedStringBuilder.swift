@@ -612,7 +612,7 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
             firstLineIndent: settings.fontSize * settings.firstLineIndentEm,
             textColor: themeTextColor,
             backgroundColor: themeBackgroundColor,
-            fontFamilyName: UserReaderFontResolver.selectedPostScriptName,
+            fontFamilyName: settings.fontPostScriptName ?? UserReaderFontResolver.selectedPostScriptName,
             renderWidth: contentRenderWidth,
             writingMode: settings.writingMode
         )
@@ -710,7 +710,7 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
             config: NodeAttributedStringRenderer.Config(
                 from: settings,
                 textColor: themeTextColor,
-                fontFamily: UserReaderFontResolver.selectedPostScriptName,
+                fontFamily: settings.fontPostScriptName ?? UserReaderFontResolver.selectedPostScriptName,
                 renderWidth: cfg.renderWidth,
                 // The page's text area, as `EPUBAttributedStringBuilder` passes it and as
                 // `CoreTextPaginator.uiContentRect` lays it out: what a picture has to fit.
@@ -843,7 +843,15 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
         themeTextColor: UIColor,
         themeBackgroundColor: UIColor
     ) async -> (result: AttributedChapterBuildResult, titleBlockLength: Int) {
-        let baseFont = UserReaderFontResolver.bodyFont(size: settings.fontSize, isBold: settings.isBold)
+        let selectedPostScript = settings.fontPostScriptName ?? UserReaderFontResolver.selectedPostScriptName
+        let baseFont: UIFont
+        if let selectedPostScript, let named = UIFont(name: selectedPostScript, size: settings.fontSize) {
+            baseFont = UserReaderFontResolver.bodyBoldRequested(isBold: settings.isBold)
+                ? UserReaderFontResolver.boldVersion(of: named, size: settings.fontSize)
+                : named
+        } else {
+            baseFont = UserReaderFontResolver.bodyFont(size: settings.fontSize, isBold: settings.isBold)
+        }
         let bodyFont = UserReaderFontResolver.lighterBodyFont(
             baseFont, adjustment: settings.isBold ? 0 : settings.bodyFontStrokeWidth
         )
