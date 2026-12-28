@@ -105,10 +105,10 @@ class AnalyzeUrl {
     private var baseUrl: String?
 
     /// The page number (1-based) for template replacement.
-    private let page: Int?
+    let page: Int?
 
     /// Search keyword for template replacement.
-    private let key: String?
+    let key: String?
 
     /// Speak text for TTS rules.
     private let speakText: String?
@@ -369,10 +369,27 @@ class AnalyzeUrl {
         // Only a paged request has page rules (Legado's `page?.let`). A detail, TOC or content
         // URL read as page 1 cut its `<…>` up: an XML POST body, a `webJs` with `a > b` in it.
         guard let page, input.contains("<") else { return input }
-        let nsRange = NSRange(input.startIndex..., in: input)
-        var result = input
 
-        let matches = Self.pagePattern.matches(in: input, range: nsRange)
+        // Keep page-rule replacement within the URL portion before `,{` JSON options so
+        // `<` / `>` inside `bodyJs`, `webJs`, `js`, or `body` are never rewritten as page rules.
+        let urlPart: String
+        let optionsPart: String
+        let fullRange = NSRange(input.startIndex..., in: input)
+        if let optionMatch = Self.paramPattern.firstMatch(in: input, range: fullRange),
+           let splitRange = Range(optionMatch.range, in: input) {
+            urlPart = String(input[..<splitRange.lowerBound])
+            optionsPart = String(input[splitRange.lowerBound...])
+        } else {
+            urlPart = input
+            optionsPart = ""
+        }
+
+        guard urlPart.contains("<") else { return input }
+
+        let nsRange = NSRange(urlPart.startIndex..., in: urlPart)
+        var result = urlPart
+
+        let matches = Self.pagePattern.matches(in: urlPart, range: nsRange)
         for match in matches.reversed() {
             guard let fullRange = Range(match.range, in: result),
                   let innerRange = Range(match.range(at: 1), in: result) else { continue }
@@ -386,7 +403,7 @@ class AnalyzeUrl {
             )
         }
 
-        return result
+        return result + optionsPart
     }
 
     /// Replace `{{key}}`, `{{page}}`, `{{pageIndex}}`, and generic `{{varName}}`.
