@@ -4,6 +4,17 @@ name: iOS TOC Parse Unit Tests
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: "运行器（默认优先排队可靠性）"
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
+      unit_only:
+        description: "仅构建单元测试目标（取消勾选使用原 Scheme）"
+        type: boolean
+        default: true
       test_filter:
         description: "指定测试范围（默认只跑 TOCParseTimingTests）"
         required: false
@@ -15,7 +26,7 @@ permissions:
 jobs:
   test:
     name: Run TOCParseTimingTests
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.runner }}
 
     env:
       PROJECT_PATH: Yuedu-Reader.xcodeproj
@@ -27,6 +38,25 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
+
+      - name: Prepare unit-only scheme in CI checkout
+        if: ${{ inputs.unit_only && !startsWith(inputs.test_filter, 'yuedu appUITests') }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          folder = Path(os.environ['PROJECT_PATH']) / 'xcshareddata/xcschemes'
+          tree = ET.parse(folder / 'Yuedu-Reader.xcscheme')
+          tests = tree.find('./TestAction/Testables')
+          for item in tests.findall('TestableReference'):
+              if item.find('BuildableReference').get('BlueprintName') == 'yuedu appUITests':
+                  tests.remove(item)
+          if tests.find("./TestableReference/BuildableReference[@BlueprintName='yuedu appTests']") is None:
+              raise SystemExit('Missing unit test target')
+          tree.write(folder / 'TOC-CI.xcscheme', encoding='utf-8', xml_declaration=True)
+          PY
+          echo 'SCHEME=TOC-CI' >> "$GITHUB_ENV"
 
       - name: Cache Swift Packages
         uses: actions/cache@v4
@@ -57,19 +87,17 @@ jobs:
           echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
           echo "Using Simulator UDID: $SIM_ID"
 
-      - name: Resolve packages
-        run: |
-          xcodebuild \
-            -resolvePackageDependencies \
-            -project "$PROJECT_PATH" \
-            -scheme "$SCHEME" \
-            -clonedSourcePackagesDirPath "$PACKAGE_CACHE"
+          # Request boot without waiting for full readiness; compile in parallel.
+          xcrun simctl boot "$SIM_ID" || echo '::warning::Simulator boot deferred to xcodebuild'
 
       - name: Run Unit Tests
+        env:
+          TEST_FILTER: ${{ inputs.test_filter }}
         run: |
           set -euo pipefail
-
-          TEST_FILTER="${{ inputs.test_filter }}"
+          echo "Scheme: $SCHEME; architecture: $(uname -m)"
+          xcodebuild -version
+          # Let xcodebuild test resolve packages once using the restored checkouts.
           if [ -z "$TEST_FILTER" ]; then
             TEST_FILTER="yuedu appTests/TOCParseTimingTests"
           fi
@@ -77,6 +105,10 @@ jobs:
           echo "Running test filter: $TEST_FILTER"
 
           if ! xcodebuild test \
+            -showBuildTimingSummary \
+            -parallel-testing-enabled NO \
+            ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
             -configuration "$CONFIGURATION" \
