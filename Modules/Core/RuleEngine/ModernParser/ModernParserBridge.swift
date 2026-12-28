@@ -1411,6 +1411,7 @@ class ModernParserBridge {
     struct PlainTOCLink {
         let title: String
         let href: String
+        var updateTime: String? = nil
     }
 
     // Only replace a complete final run of simple dd/a siblings. Keep every
@@ -1418,6 +1419,9 @@ class ModernParserBridge {
     static func plainTOCElements(_ html: String, source: BookSource, base: String,
                                  reason: inout String) -> [Any]? {
         let r = source.ruleToc
+        if r.chapterList.hasPrefix("."), r.chapterList.hasSuffix("@li") {
+            return datedLinks(html, source: source, base: base, reason: &reason)
+        }
         let css = r.chapterList.hasPrefix("@css:#") && r.chapterList.hasSuffix(" dd a")
         let legacy = r.chapterList.hasPrefix("id.") && r.chapterList.hasSuffix("@tag.dd")
         guard css || legacy else { return nil }
@@ -1521,6 +1525,109 @@ class ModernParserBridge {
             return items
         }
         return result ?? nil
+    }
+
+    // Only a single, complete UL of simple dated links. Keep real nodes for debug reads.
+    private static func datedLinks(_ html: String, source: BookSource, base: String,
+                                   reason: inout String) -> [Any]? {
+        let r = source.ruleToc
+        reason = "rules"
+        let key = String(r.chapterList.dropFirst().dropLast(3))
+        guard !key.isEmpty, key.utf8.allSatisfy({ asciiName($0) }),
+              r.chapterName == "a@text" || r.chapterName.hasPrefix("a@text##"),
+              r.chapterUrl == "a@href", r.updateTime == "createdate",
+              r.formatJs.isEmpty, r.isVolume.isEmpty, r.isVip.isEmpty, r.isPay.isEmpty,
+              r.nextTocUrl.isEmpty, (65536...4194304).contains(html.utf8.count) else { return nil }
+        let probeEngine = ModernRuleEngine()
+        guard SimpleDOMField.make(probeEngine.preparedRuleList(for: r.chapterName)) != nil else { return nil }
+        reason = "layout"
+        let result = html.utf8.withContiguousStorageIfAvailable { b -> [Any]? in
+            var i = 0
+            let n = b.count
+            func take(_ token: StaticString) -> Bool {
+                let size = token.utf8CodeUnitCount
+                guard i + size <= n else { return false }
+                for k in 0..<size where b[i+k] != token.utf8Start[k] { return false }
+                i += size
+                return true
+            }
+            func space() {
+                while i < n && (b[i] == 32 || b[i] == 9 || b[i] == 10 || b[i] == 13) { i += 1 }
+            }
+            while i < 65536 && !take("<ul class=\"") { i += 1 }
+            let classes = i
+            while i < n && (asciiName(b[i]) || b[i] == 32) { i += 1 }
+            guard i < 65536, String(decoding: b[classes..<i], as: UTF8.self).split(separator: " ").contains(Substring(key)),
+                  take("\">") else { return nil }
+            space()
+            reason = "row"
+            var links = [PlainTOCLink]()
+            var begin = 0
+            while i < n {
+                if i + 5 <= n && b[i] == 60 && b[i+1] == 47 { break }
+                if links.count == 10 { begin = i }
+                guard take("<li class=\"\" id=\"") else { return nil }
+                let id = i
+                while i < n && asciiName(b[i]) { i += 1 }
+                guard i > id, take("\" createdate=\"") else { return nil }
+                let date = i
+                while i < n && ((48...57).contains(b[i]) || b[i] == 45 || b[i] == 58 || b[i] == 32) { i += 1 }
+                guard i > date, b[date] != 32, b[i-1] != 32 else { return nil }
+                let time = String(decoding: b[date..<i], as: UTF8.self)
+                guard take("\">") else { return nil }
+                space()
+                guard take("<a href=\"") else { return nil }
+                let url = i
+                guard take("http://") || take("https://") else { return nil }
+                while i < n && (asciiName(b[i]) || b[i] == 46 || b[i] == 47) { i += 1 }
+                let href = String(decoding: b[url..<i], as: UTF8.self)
+                guard take("\" class=\"name\">") else { return nil }
+                let start = i
+                while i < n && b[i] != 60 {
+                    guard b[i] >= 32, b[i] != 38, b[i] != 62,
+                          b[i] != 32 || (i > start && b[i-1] != 32) else { return nil }
+                    i += 1
+                }
+                guard i > start else { return nil }
+                let end = b[i-1] == 32 ? i-1 : i
+                let title = String(decoding: b[start..<end], as: UTF8.self)
+                guard !title.unicodeScalars.contains(where: { $0.value > 127 && ($0.properties.isWhitespace || $0.value == 8203 || $0.value == 173) }),
+                      take("</a>") else { return nil }
+                space()
+                guard take("</li>") else { return nil }
+                space()
+                links.append(PlainTOCLink(title: title, href: href, updateTime: time))
+            }
+            reason = "mixed"
+            let finish = i
+            guard links.count >= 256, finish - begin >= n / 2, n - finish <= 65536, take("</ul>") else { return nil }
+            reason = "selector"
+            let marker = UUID().uuidString
+            let probe = String(decoding: b[..<begin], as: UTF8.self) + "<li>\(marker)</li>"
+                + String(decoding: b[finish...], as: UTF8.self)
+            probeEngine.setContent(probe, baseUrl: base)
+            var items = probeEngine.getElements(ruleStr: r.chapterList)
+            guard items.count == 11, let last = items.last as? RuleHTMLElement,
+                  (try? last.element.text()) == marker, let list = last.element.parent(),
+                  list.tagNameNormal() == "ul",
+                  list.parents().array().allSatisfy({ ["div", "section", "main", "article", "body", "html", "#root"].contains($0.tagNameNormal()) }) else { return nil }
+            for j in 0..<10 {
+                guard let row = items[j] as? RuleHTMLElement, row.element.parent() === list,
+                      let anchor = row.element.children().first(), anchor.tagNameNormal() == "a",
+                      (try? anchor.text()) == links[j].title, (try? anchor.attr("href")) == links[j].href,
+                      (try? row.element.attr("createdate")) == links[j].updateTime else { return nil }
+            }
+            items.removeLast()
+            items.reserveCapacity(links.count)
+            for link in links.dropFirst(10) { items.append(link) }
+            reason = "liLinks"
+            return items
+        }
+        return result ?? nil
+    }
+
+    private static func asciiName(_ c: UInt8) -> Bool {
+        (65...90).contains(c) || (97...122).contains(c) || (48...57).contains(c) || c == 45 || c == 95
     }
 
     func parseTOC(
@@ -1951,7 +2058,9 @@ class ModernParserBridge {
                     var title: String
                     if let plain {
                         plainRows += 1
-                        title = ReaderHTMLUtilities.displayText(fromHTMLFragment: plain.title)
+                        let raw = plain.updateTime == nil ? plain.title
+                            : (titleDOMField?.clean(plain.title, stats: titleStats) ?? plain.title)
+                        title = ReaderHTMLUtilities.displayText(fromHTMLFragment: raw)
                     } else if chapterNameRules.isEmpty {
                         title = ""
                     } else if !observeRow, let titleField, let row = rowDict {
@@ -2055,7 +2164,9 @@ class ModernParserBridge {
                     let isPay = !isPayStr.isEmpty && LegadoTruth.isTrue(isPayStr)
                     // legado: `bookChapter.tag = analyzeRule.getString(upTimeRule)`.
                     let updateTime: String
-                    if updateTimeRules.isEmpty {
+                    if let time = plain?.updateTime {
+                        updateTime = ReaderHTMLUtilities.displayText(fromHTMLFragment: time)
+                    } else if updateTimeRules.isEmpty {
                         updateTime = ""
                     } else if !observeRow, let updateTimeField, let row = rowDict {
                         updateTime = ReaderHTMLUtilities.displayText(
@@ -2736,7 +2847,7 @@ class ModernParserBridge {
             return (clean(pair.0, stats: stats), other.clean(pair.1))
         }
 
-        private func clean(_ value: String, stats: TitleStats? = nil) -> String {
+        fileprivate func clean(_ value: String, stats: TitleStats? = nil) -> String {
             if attr == "createdate" { return value.trimmingCharacters(in: .whitespacesAndNewlines) }
             guard let tail, !value.isEmpty else { return value }
             let sample = (stats?.samples ?? 256) < 256
