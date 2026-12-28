@@ -112,6 +112,139 @@ final class JsoupDocumentCache {
         var propertyCPU = 0.0
         private var firstPage = ""
         private var propertyPlan = ""
+        private var idPlan = ""
+
+        // Only descendant reads rooted at a literal ID. Never pass a reduced
+        // response to scripts, dynamic rules, page-wide selectors or TOC parsing.
+        func detailInput(_ html: String, source: BookSource) -> String {
+            let r = source.ruleBookInfo
+            guard r.name.hasPrefix("id."), (262144...4194304).contains(html.utf8.count) else {
+                return propertyInput(html, source: source)
+            }
+            let start = SourcePerfTrace.threadCPU
+            var reason = "rules", rows = 0, removed = 0
+            defer {
+                let ms = (SourcePerfTrace.threadCPU - start) * 1000
+                idPlan = " idPlan=\(reason) prunedRows=\(removed == 0 ? 0 : rows) prunedBytes=\(removed)"
+                    + String(format: " idPlanCpu=%.2fms", ms)
+            }
+            guard r.initScript.isEmpty, r.tocUrl.isEmpty else { return html }
+            var targets = Set<String>()
+            let fields = [r.name, r.author, r.kind, r.wordCount, r.lastChapter, r.intro, r.coverUrl]
+            for rule in fields where !rule.isEmpty {
+                guard rule.utf8.count <= 1024 else { return html }
+                let parts = rule.components(separatedBy: "##")
+                guard parts.count <= 2 else { return html }
+                if parts.count == 2 {
+                    let cleanup = parts[1]
+                    guard !cleanup.isEmpty, !cleanup.contains("{{"), !cleanup.contains("@"),
+                          !cleanup.contains("<"), !cleanup.contains("$"), !cleanup.contains("&&"),
+                          !cleanup.contains("||"), !cleanup.contains("%%") else { return html }
+                }
+                let steps = parts[0].components(separatedBy: "@")
+                guard (2...5).contains(steps.count), steps[0].hasPrefix("id."),
+                      steps.last == "text" || steps.last == "src" else { return html }
+                let id = String(steps[0].dropFirst(3))
+                guard !id.isEmpty, id.utf8.count <= 64, id.utf8.allSatisfy({
+                    (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+                }) else { return html }
+                for step in steps.dropFirst().dropLast() {
+                    let bits = step.components(separatedBy: ".")
+                    if step == "a" { continue }
+                    guard (2...3).contains(bits.count), bits[0] == "tag",
+                          ["h1", "h2", "p", "a", "img", "span", "div"].contains(bits[1]) else { return html }
+                    if bits.count == 3 && (bits[2].isEmpty || !bits[2].utf8.allSatisfy({ (48...57).contains($0) })) { return html }
+                }
+                targets.insert(id.lowercased())
+            }
+            reason = "layout"
+            let compact = html.utf8.withContiguousStorageIfAvailable { b -> String? in
+                let n = b.count
+                var i = 0
+                while i < 65536 && i < n && !(b[i] == 60 && Self.ascii(b, i, "<dd>")) { i += 1 }
+                guard i < 65536, i < n else { return nil }
+                let begin = i
+                func skip() {
+                    while i < n && (b[i] == 32 || (9...13).contains(b[i])) { i += 1 }
+                }
+                func take(_ word: StaticString) -> Bool {
+                    guard Self.ascii(b, i, word) else { return false }
+                    i += word.utf8CodeUnitCount
+                    return true
+                }
+                func number() -> Bool {
+                    let from = i
+                    while i < n && i - from < 48 {
+                        if (48...57).contains(b[i]) { i += 1; continue }
+                        guard i + 2 < n, b[i] >= 224 else { break }
+                        let code = Int(b[i]) << 16 | Int(b[i+1]) << 8 | Int(b[i+2])
+                        guard Self.chapterDigits.contains(code) else { break }
+                        i += 3
+                    }
+                    return i > from
+                }
+                reason = "row"
+                while take("<dd>") {
+                    skip()
+                    guard take("<a href="), i < n, b[i] == 34 || b[i] == 39 else { return nil }
+                    let quote = b[i]; i += 1
+                    let url = i
+                    while i < n && b[i] != quote {
+                        guard i - url < 1024, b[i] > 32, b[i] != 60, b[i] != 62 else { return nil }
+                        i += 1
+                    }
+                    guard i > url, i < n else { return nil }
+                    i += 1
+                    guard take(">") else { return nil }
+                    skip()
+                    guard take("第"), number() else { reason = "title"; return nil }
+                    if take("卷") {
+                        skip()
+                        guard take("第"), number() else { reason = "volume"; return nil }
+                    }
+                    guard take("章") else { reason = "title"; return nil }
+                    while i < n && b[i] != 60 && b[i] != 0 { i += 1 }
+                    guard take("</a>") else { return nil }
+                    skip()
+                    guard take("</dd>") else { return nil }
+                    rows += 1
+                    skip()
+                }
+                guard rows >= 256, i - begin >= n / 2, n - i <= 65536, Self.ascii(b, i, "</dl>") else {
+                    reason = "mixedOrSmall"; return nil
+                }
+                // Probe the real HTML parser, not a regex. A marker inside a comment,
+                // attribute or raw text cannot satisfy this direct-child check.
+                reason = "context"
+                let prefix = String(decoding: b[..<begin], as: UTF8.self)
+                let marker = "probe-" + UUID().uuidString
+                let probe = prefix + "<dd id='\(marker)'><a href='/'>x</a></dd></dl>"
+                guard let doc = try? SwiftSoup.parse(probe, ""),
+                      let markerNode = try? doc.select("dl > dd#" + marker).first(),
+                      let list = markerNode.parent(), list.tagNameNormal() == "dl" else { return nil }
+                let chain = [list] + list.parents().array()
+                guard chain.allSatisfy({ ["dl", "div", "main", "section", "article", "body", "html", "#root"].contains($0.tagNameNormal()) }),
+                      chain.allSatisfy({ !targets.contains($0.id().lowercased()) }) else { return nil }
+                reason = "targets"
+                guard let nodes = try? doc.select("[id]").array() else { return nil }
+                let found = nodes.map { $0.id().lowercased() }.filter { targets.contains($0) }
+                guard found.count == targets.count, Set(found) == targets else { return nil }
+                // Do not let an injected dd implicitly close an open target or
+                // repair a malformed list. Require an already closed dt before it.
+                let boundary = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard boundary.suffix(5).lowercased() == "</dt>",
+                      let previous = try? list.select("dt").array(), previous.count == 1,
+                      previous[0].parent() === list else { reason = "boundary"; return nil }
+                removed = i - begin
+                reason = "chapterRows"
+                return prefix + String(decoding: b[i...], as: UTF8.self)
+            }
+            return (compact ?? nil) ?? html
+        }
+
+        private static let chapterDigits: Set<Int> = Set("零〇一二三四五六七八九十百千万两".map { digit in
+            String(digit).utf8.reduce(0) { ($0 << 8) | Int($1) }
+        })
         fileprivate var acceptedHead: String?
 
         // Only pure attribute reads. No script, scope change, dynamic substitution,
@@ -371,7 +504,7 @@ final class JsoupDocumentCache {
                 + " domCacheHits=\(hits) domCacheMisses=\(misses) domBypass=\(bypasses)"
                 + " defaultSelectCpu=\(ms(select)) idLookupCpu=\(ms(idCPU)) idLookupCount=\(idCount)"
                 + " propertyWalks=\(propertyCount) propertyCpu=\(ms(propertyCPU))"
-                + firstPage + propertyPlan + rangeSummary()
+                + firstPage + propertyPlan + idPlan + rangeSummary()
         }
     }
 
