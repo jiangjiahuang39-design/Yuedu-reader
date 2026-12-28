@@ -534,6 +534,68 @@ struct TOCParseTimingTests {
         }
     }
 
+    private static func numberedRows() -> String {
+        let row = "<dd><a href='/book/12.html'>第十二章 风起</a></dd>\n"
+        return String(repeating: row, count: 5400) + "<dd><a href=\"13.html\">第3卷 第5105章 归来</a></dd>"
+    }
+
+    @Test("Numbered chapter pruning preserves six ID reads, footer and original TOC")
+    func detailIDRowParity() throws {
+        var source = Self.source()
+        source.ruleBookInfo.name = "id.details@tag.h1.0@text##免费阅读"
+        source.ruleBookInfo.author = "id.details@tag.p.0@text##作者："
+        source.ruleBookInfo.kind = "id.details@tag.p.2@text"
+        source.ruleBookInfo.lastChapter = "id.details@tag.p.3@a@text"
+        source.ruleBookInfo.intro = "id.desc@text"
+        source.ruleBookInfo.coverUrl = "id.pic@tag.img@src"
+        let prefix = """
+        <html><body><div id='pic'><img src='/cover.jpg'></div>
+        <div id='details'><h1>书名免费阅读</h1><p>作者：甲</p><p>收藏</p>
+        <p>更新时间<p>最新：<a href='/13'>末章</a></p><div id='desc'>一<br>二</div></div>
+        <div id='chapters'><dl><dt>正文</dt>
+        """
+        let suffix = "</dl></div><div>页尾</div></body></html>"
+        let html = prefix + Self.numberedRows() + suffix
+        let stats = JsoupDocumentCache.DetailMetrics()
+        #expect(stats.detailInput(html, source: source) == prefix + suffix)
+        let url = "https://toc-timing.test/book"
+        let result = try ModernParserBridge(source: source).parseBookInfo(html: html, bookUrl: url, baseURL: url, source: source)
+        #expect(result.tocHtml == html)
+        let scope = JsoupDocumentCache.beginParse()
+        defer { _ = scope.end() }
+        let full = ModernRuleEngine()
+        full.setContent(html, baseUrl: url)
+        let r = source.ruleBookInfo
+        #expect(result.name == full.getString(ruleStr: r.name))
+        #expect(result.author == full.getString(ruleStr: r.author))
+        #expect(result.kind == full.getStringList(ruleStr: r.kind).joined(separator: ","))
+        #expect(result.lastChapter == full.getString(ruleStr: r.lastChapter))
+        #expect(result.intro == full.getString(ruleStr: r.intro))
+        #expect(result.coverUrl == full.getOptionalURL(ruleStr: r.coverUrl))
+    }
+
+    @Test("Mixed chapters, unsafe ancestors, duplicate IDs and scripts keep full detail input")
+    func detailIDRowGuards() {
+        var source = Self.source()
+        source.ruleBookInfo.name = "id.data@text"
+        let rows = Self.numberedRows()
+        let target = "<div id='data'>书名</div>"
+        let list = "<dl><dt>正文</dt>" + rows
+        for html in [target + list + "<dd><a href='x'>推荐</a></dd></dl>",
+                     target + list + "<dd><a href='x'>第1章<b>其他</b></a></dd></dl>",
+                     target + list + "<script>x</script></dl>",
+                     target + target + list + "</dl>",
+                     "<div id='data'>" + list + "</dl></div>",
+                     target + "<!--" + list + "</dl>-->",
+                     target + "<script>" + list + "</dl></script>"] {
+            let actual = JsoupDocumentCache.DetailMetrics().detailInput(html, source: source)
+            #expect(actual == html)
+        }
+        let page = target + list + "</dl>"
+        source.ruleBookInfo.intro = "@js:result"
+        #expect(JsoupDocumentCache.DetailMetrics().detailInput(page, source: source) == page)
+    }
+
     @Test("Property head rejects ambiguous markup, tail matches and dynamic rules")
     func propertyHeadGuards() {
         var source = Self.source()
