@@ -1394,25 +1394,23 @@ struct NodeAttributedStringRenderer: Sendable {
     }
 
     private func applyTraits(to font: UIFont, bold: Bool, italic: Bool, size: CGFloat) -> UIFont {
-        var traits = font.fontDescriptor.symbolicTraits
-        if bold { traits.insert(.traitBold) }
-        if italic { traits.insert(.traitItalic) }
-        if let descriptor = font.fontDescriptor.withSymbolicTraits(traits) {
-            return UIFont(descriptor: descriptor, size: size)
+        // Keep the requested family when a custom font lacks a native bold/italic face.
+        // Without this guard, `UIFontDescriptor` can silently jump to the system bold font.
+        var resolved = bold ? FontTraits.boldVersion(of: font, size: size) : font
+        if italic && !resolved.fontDescriptor.symbolicTraits.contains(.traitItalic) {
+            var traits = resolved.fontDescriptor.symbolicTraits
+            traits.insert(.traitItalic)
+            if let descriptor = resolved.fontDescriptor.withSymbolicTraits(traits) {
+                let candidate = UIFont(descriptor: descriptor, size: size)
+                if candidate.familyName == resolved.familyName {
+                    resolved = candidate
+                }
+            }
+            if !resolved.fontDescriptor.symbolicTraits.contains(.traitItalic) {
+                resolved = HTMLAttributedStringBuilder.synthesizedObliqueFont(from: resolved)
+            }
         }
-        // Font doesn't support requested traits natively — use synthetic bold/italic
-        var desc = font.fontDescriptor
-        if bold {
-            let attrs: [UIFontDescriptor.AttributeName: Any] = [
-                .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.bold]
-            ]
-            desc = desc.addingAttributes(attrs)
-        }
-        if italic {
-            let obliqued = HTMLAttributedStringBuilder.synthesizedObliqueFont(from: UIFont(descriptor: desc, size: size))
-            desc = obliqued.fontDescriptor
-        }
-        return UIFont(descriptor: desc.addingAttributes(NodeAttributedStringRenderer.cascadeAttributes(size: size)), size: size)
+        return addFontFallbacks(to: resolved, size: size)
     }
 
     private static func cascadeAttributes(size: CGFloat) -> [UIFontDescriptor.AttributeName: Any] {
@@ -3518,7 +3516,21 @@ struct NodeAttributedStringRenderer: Sendable {
         }
 
         static func makeBody(config: Config, cjkTypographyStyle: CJKTypographyStyle) -> RenderContext {
-            let font = UIFont.systemFont(ofSize: config.baseFontSize)
+            let baseFont: UIFont
+            if let family = config.fontFamily?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !family.isEmpty,
+               let named = UIFont(name: family, size: config.baseFontSize) {
+                baseFont = config.isBold
+                    ? FontTraits.boldVersion(of: named, size: config.baseFontSize)
+                    : named
+            } else {
+                baseFont = UIFont.systemFont(ofSize: config.baseFontSize)
+            }
+            let font = ReaderFontCascade.preservingPrimary(
+                baseFont,
+                size: config.baseFontSize,
+                isBoldRequested: config.isBold
+            )
             let targetLineHeight = ReaderTypographyCorrection.targetLineHeight(
                 font: font,
                 fontSize: config.baseFontSize,
