@@ -437,6 +437,57 @@ struct TOCParseTimingTests {
         #expect(first[1] != other[1])
     }
 
+    @Test("Property head keeps full-page results and the original TOC input")
+    func propertyHeadParity() throws {
+        var source = Self.source()
+        let title = #"[property="og:title"]@content"#
+        source.ruleBookInfo.name = title
+        source.ruleBookInfo.kind = #"[property="og:a"]@content&&[property="og:b"]@content"#
+        let head = #"<!DOCTYPE html><html><head><title>书</title><meta PROPERTY='og:title' content='A &amp; B'><meta property='og:a' content='甲'><meta property='og:b' content='乙'></head>"#
+        let html = head + "<body>" + String(repeating: "x", count: 262144) + "</body></html>"
+        let metrics = JsoupDocumentCache.DetailMetrics()
+        let input = metrics.propertyInput(html, source: source)
+        #expect(input == head)
+        let url = "https://toc-timing.test/book"
+        let result = try ModernParserBridge(source: source).parseBookInfo(html: html, bookUrl: url, baseURL: url, source: source)
+        #expect(result.name == "A & B")
+        #expect(result.kind == "甲,乙")
+        #expect(result.tocHtml == html)
+        let scope = JsoupDocumentCache.beginParse()
+        defer { _ = scope.end() }
+        let cache = JsoupDocumentCache.current
+        let old = cache.detailMetrics
+        defer { cache.detailMetrics = old }
+        cache.detailMetrics = metrics
+        let first = try cache.document(for: input, baseURL: url)
+        let second = try cache.document(for: input, baseURL: url)
+        #expect(first === second)
+        #expect(metrics.summary.contains("propertyPlan=head"))
+        let full = ModernRuleEngine()
+        full.setContent(html, baseUrl: url)
+        #expect(full.getString(ruleStr: title) == result.name)
+        #expect(full.getStringList(ruleStr: source.ruleBookInfo.kind).joined(separator: ",") == result.kind)
+    }
+
+    @Test("Property head rejects ambiguous markup, tail matches and dynamic rules")
+    func propertyHeadGuards() {
+        var source = Self.source()
+        source.ruleBookInfo.name = #"[property="og:title"]@content"#
+        let head = "<head><meta property='og:title' content='A'></head><body>"
+        let pad = String(repeating: "x", count: 262144)
+        for page in [head + pad + "<div ProPerty='og:title'>", head + pad + "<BASE href='/'>",
+                     "<!--" + head + pad, "<head><script>" + head + pad,
+                     "<head><meta content='</head><body>'></head><body>" + pad, head] {
+            #expect(JsoupDocumentCache.DetailMetrics().propertyInput(page, source: source) == page)
+        }
+        let page = head + pad
+        source.ruleBookInfo.author = "id.author@text"
+        #expect(JsoupDocumentCache.DetailMetrics().propertyInput(page, source: source) == page)
+        source.ruleBookInfo.author = ""
+        source.ruleBookInfo.initScript = "@js:result"
+        #expect(JsoupDocumentCache.DetailMetrics().propertyInput(page, source: source) == page)
+    }
+
     @Test("Detail byte candidates preserve selection and report duplicates without values")
     func detailRangeCandidates() throws {
         let scope = JsoupDocumentCache.beginParse()
