@@ -1324,7 +1324,8 @@ class ModernParserBridge {
         let engine = makeEngine()
         engine.book = bookScope
         engine.detailIDWalk = true
-        setPage(html, on: engine, ruleURL: bookUrl, pageURL: baseURL)
+        let detailInput = detailMetrics.propertyInput(html, source: source)
+        setPage(detailInput, on: engine, ruleURL: bookUrl, pageURL: baseURL)
 
         // Legado `BookInfo.analyzeBookInfo`: `analyzeRule.setContent(analyzeRule.getElement(init))`
         // (legado-E, MD3 and upstream agree). The detail fields read what `init` selects — a jsoup
