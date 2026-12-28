@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import SwiftSoup
 import os
 
 // MARK: - Error
@@ -1407,6 +1408,121 @@ class ModernParserBridge {
         )
     }
 
+    struct PlainTOCLink {
+        let title: String
+        let href: String
+    }
+
+    // Only replace a complete final run of simple dd/a siblings. Keep every
+    // preceding group and the first ten rows for normal selector/debug reads.
+    static func plainTOCElements(_ html: String, source: BookSource, base: String,
+                                 reason: inout String) -> [Any]? {
+        let r = source.ruleToc
+        let css = r.chapterList.hasPrefix("@css:#") && r.chapterList.hasSuffix(" dd a")
+        let legacy = r.chapterList.hasPrefix("id.") && r.chapterList.hasSuffix("@tag.dd")
+        guard css || legacy else { return nil }
+        reason = "rules"
+        let id = String(r.chapterList.dropFirst(css ? 6 : 3).dropLast(css ? 5 : 7))
+        guard !id.isEmpty, id.utf8.count <= 64, id.utf8.allSatisfy({
+            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+        }), r.chapterName == (css ? "text" : "tag.a@text"), r.chapterUrl == (css ? "href" : "tag.a@href"),
+           r.formatJs.isEmpty, r.isVolume.isEmpty, r.isVip.isEmpty, r.isPay.isEmpty,
+           r.updateTime.isEmpty, r.nextTocUrl.isEmpty, (65536...4194304).contains(html.utf8.count) else { return nil }
+        reason = "layout"
+        let result = html.utf8.withContiguousStorageIfAvailable { b -> [Any]? in
+            let n = b.count
+            var i = 0
+            func matches(_ token: StaticString) -> Bool {
+                guard i + token.utf8CodeUnitCount <= n else { return false }
+                for j in 0..<token.utf8CodeUnitCount where b[i+j] != token.utf8Start[j] { return false }
+                return true
+            }
+            func take(_ token: StaticString) -> Bool {
+                guard matches(token) else { return false }
+                i += token.utf8CodeUnitCount
+                return true
+            }
+            func spaces() {
+                while i < n && (b[i] == 32 || b[i] == 9 || b[i] == 10 || b[i] == 13) { i += 1 }
+            }
+            // Pick the last section heading in the bounded prefix. No chapter
+            // numbering heuristic: prologues, notes and repeated links are valid.
+            var heading = 0
+            while i < min(65536, n) {
+                if b[i] == 60 && take("</dt>") { heading = i } else { i += 1 }
+            }
+            guard heading > 0 else { return nil }
+            i = heading; spaces()
+            var links = [PlainTOCLink]()
+            var begin = 0
+            reason = "row"
+            while matches("<dd>") {
+                if links.count == 10 { begin = i }
+                i += 4; spaces()
+                guard take("<a ") else { return nil }
+                _ = take("style=\"\" ")
+                guard take("href="), i < n, b[i] == 34 || b[i] == 39 else { return nil }
+                let quote = b[i]; i += 1
+                let start = i
+                while i < n && b[i] != quote {
+                    let c = b[i]
+                    guard (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c)
+                            || c == 47 || c == 46 || c == 45 || c == 95 || c == 58 else { return nil }
+                    i += 1
+                }
+                guard i > start, i < n, i - start < 1024 else { return nil }
+                let href = String(decoding: b[start..<i], as: UTF8.self)
+                i += 1
+                guard take(">") else { return nil }
+                let text = i
+                while i < n && b[i] != 60 {
+                    let c = b[i]
+                    guard c >= 32, c != 38, c != 127, i - text < 2048 else { return nil }
+                    if c == 32 && (i == text || b[i-1] == 32) { return nil }
+                    i += 1
+                }
+                var end = i
+                if end > text && b[end-1] == 32 { end -= 1 }
+                guard end > text, take("</a>") else { return nil }
+                let title = String(decoding: b[text..<end], as: UTF8.self)
+                if title.unicodeScalars.contains(where: { $0.value > 127 && ($0.properties.isWhitespace || $0.value == 0x200B || $0.value == 0xAD || $0.value == 0xFEFF) }) { return nil }
+                spaces()
+                guard take("</dd>") else { return nil }
+                spaces()
+                links.append(PlainTOCLink(title: title, href: href))
+            }
+            reason = "mixed"
+            guard begin > 0, links.count >= 256, i - begin >= n / 2, n - i <= 65536, matches("</dl>") else { return nil }
+            reason = "selector"
+            let marker = UUID().uuidString
+            let probe = String(decoding: b[..<begin], as: UTF8.self)
+                + "<dd><a href='/'>\(marker)</a></dd>" + String(decoding: b[i...], as: UTF8.self)
+            let engine = ModernRuleEngine()
+            engine.setContent(probe, baseUrl: base)
+            var items = engine.getElements(ruleStr: r.chapterList)
+            guard items.count >= 11, let last = items.last as? RuleHTMLElement,
+                  (try? last.element.text()) == marker else { return nil }
+            let dd = css ? last.element.parent() : last.element
+            guard let dd, dd.tagNameNormal() == "dd", let list = dd.parent(), list.tagNameNormal() == "dl",
+                  list.parents().array().contains(where: { $0.id() == id }),
+                  list.parents().array().allSatisfy({ ["div", "section", "main", "article", "body", "html", "#root"].contains($0.tagNameNormal()) }) else { return nil }
+            // Verify retained rows via the original field semantics and actual parents.
+            for j in 0..<10 {
+                guard let node = items[items.count - 11 + j] as? RuleHTMLElement else { return nil }
+                let row = css ? node.element.parent() : node.element
+                guard row?.parent() === list, (try? node.element.text()) == links[j].title else { return nil }
+                let anchor = css ? node.element : node.element.children().first()
+                guard let anchor, anchor.tagNameNormal() == "a", (try? anchor.attr("href")) == links[j].href else { return nil }
+            }
+            items.removeLast()
+            items.reserveCapacity(items.count + links.count - 10)
+            for link in links.dropFirst(10) { items.append(link) }
+            reason = "ddLinks"
+            return items
+        }
+        return result ?? nil
+    }
+
     func parseTOC(
         html: String,
         baseURL: String,
@@ -1475,7 +1591,17 @@ class ModernParserBridge {
         // Each page in its own order: the `-` reverses the whole TOC once every page is read
         // (`BookSourceFetcher.assembledTOC`).
         let listSpan = SourcePerfTrace.cpuStart()
-        let (elements, listMetrics) = engine.measuredTOCElements(ruleStr: Self.tocListRule(listRule).rule)
+        var htmlPlan = "off"
+        let scanStart = SourcePerfTrace.threadCPU
+        let compactRows = Self.plainTOCElements(html, source: source, base: engine.baseUrl, reason: &htmlPlan)
+        let scanMs = (SourcePerfTrace.threadCPU - scanStart) * 1000
+        let (elements, originalMetrics): ([Any], String)
+        if let compactRows {
+            (elements, originalMetrics) = (compactRows, "")
+        } else {
+            (elements, originalMetrics) = engine.measuredTOCElements(ruleStr: Self.tocListRule(listRule).rule)
+        }
+        let listMetrics = originalMetrics + (htmlPlan == "off" ? "" : " htmlListPlan=\(htmlPlan) htmlScanCpu=\(String(format: "%.2f", scanMs))ms")
         SourcePerfTrace.record(
             "toc.list",
             "rows=\(elements.count) bytes=\(html.utf8.count)\(listMetrics) \(self.parseContextTrace) \(source.bookSourceName)",
@@ -1649,8 +1775,9 @@ class ModernParserBridge {
         let payPlan = Self.flagPlan(isPayRules, json: isJSONRows, dom: isDOMRows, enabled: simpleFieldsEnabled)
         let hasSimpleJSONField = titleField != nil || urlField != nil || isVipField != nil
             || updateTimeField != nil || volumePlan.json != nil || payPlan.json != nil
-        var sharedRows = 0, volumeHits = 0, payHits = 0
+        var sharedRows = 0, volumeHits = 0, payHits = 0, plainRows = 0
         defer {
+            if htmlPlan != "off" { tocShape += " htmlListPlan=\(htmlPlan) htmlFastRows=\(plainRows)" }
             if let titleStats { tocShape += titleStats.summary }
             tocShape += " sharedDOM=\(sharedRows) volField=\(volumePlan.reason) volHits=\(volumeHits)"
                 + " payField=\(payPlan.reason) payHits=\(payHits)"
@@ -1794,9 +1921,10 @@ class ModernParserBridge {
                         engine.debugObserver = observeRow ? savedObserver : nil
                     }
                     let element = elements[index]
+                    let plain = compactRows == nil ? nil : element as? PlainTOCLink
                     if observeRow {
                         self.setPage(element, on: engine, ruleURL: ruleURL, pageURL: baseURL)
-                    } else {
+                    } else if plain == nil {
                         engine.setElementContent(element)
                     }
 
@@ -1821,7 +1949,10 @@ class ModernParserBridge {
                     let titleClock = SourcePerfTrace.threadCPU
                     var sharedURL: String?
                     var title: String
-                    if chapterNameRules.isEmpty {
+                    if let plain {
+                        plainRows += 1
+                        title = ReaderHTMLUtilities.displayText(fromHTMLFragment: plain.title)
+                    } else if chapterNameRules.isEmpty {
                         title = ""
                     } else if !observeRow, let titleField, let row = rowDict {
                         title = ReaderHTMLUtilities.displayText(
@@ -1844,7 +1975,11 @@ class ModernParserBridge {
                     }
                     titleCPU += SourcePerfTrace.threadCPU - titleClock
                     let url: String
-                    if let batchedURLs, index >= urlStart {
+                    if let plain {
+                        let urlClock = SourcePerfTrace.threadCPU
+                        url = engine.resolveChapterURL(plain.href)
+                        urlCPU += SourcePerfTrace.threadCPU - urlClock
+                    } else if let batchedURLs, index >= urlStart {
                         // The batch produced the URL text; resolving it (the page-relative link
                         // and the `,{options}` split) is still per row and belongs in urlCpu.
                         let resolveClock = SourcePerfTrace.threadCPU
