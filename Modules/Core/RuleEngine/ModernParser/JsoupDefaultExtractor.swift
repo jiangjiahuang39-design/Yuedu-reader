@@ -349,6 +349,7 @@ struct JsoupDefaultExtractor: RuleExtractor {
                 if step.type == "id" {
                     trace.idCount += 1
                     trace.idCPU += elapsed
+                    trace.noteDetailID(step.name)
                 }
             }
         }
