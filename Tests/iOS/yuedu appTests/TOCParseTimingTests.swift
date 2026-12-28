@@ -420,6 +420,23 @@ struct TOCParseTimingTests {
         #expect(stats.propertyCount == 1)
     }
 
+    @Test("Parse trace keeps the thread token across scopes and distinguishes bridges")
+    func parseContextTokens() throws {
+        let source = Self.source()
+        let bridge = ModernParserBridge(source: source)
+        let scope = JsoupDocumentCache.beginParse()
+        let trace = bridge.parseContextTrace
+        _ = scope.end()
+        #expect(bridge.parseContextTrace == trace)
+        let first = trace.split(separator: " ")
+        let other = ModernParserBridge(source: source).parseContextTrace.split(separator: " ")
+        try #require(first.count == 2 && other.count == 2)
+        #expect(first[0].hasPrefix("threadToken="))
+        #expect(first[1].hasPrefix("bridgeToken="))
+        #expect(first[0] == other[0])
+        #expect(first[1] != other[1])
+    }
+
     @Test("Detail metrics separate builds, hits and bypasses and match TOC parser input")
     func detailDOMMetrics() throws {
         let scope = JsoupDocumentCache.beginParse()
