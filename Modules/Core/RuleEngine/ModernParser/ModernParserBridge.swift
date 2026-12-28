@@ -30,6 +30,21 @@ enum ModernParserBridgeError: LocalizedError {
 /// Each instance is bound to a single BookSource.  Create a new bridge
 /// when switching sources.
 class ModernParserBridge {
+    // Diagnostics only: neither token identifies a page or authorizes DOM reuse.
+    private let bridgeTraceToken = UUID().uuidString
+
+    var parseContextTrace: String {
+        let storage = Thread.current.threadDictionary
+        let key = "com.yuedu.modernParser.threadTraceToken"
+        let threadToken: String
+        if let existing = storage[key] as? String {
+            threadToken = existing
+        } else {
+            threadToken = UUID().uuidString
+            storage[key] = threadToken
+        }
+        return "threadToken=\(threadToken) bridgeToken=\(bridgeTraceToken)"
+    }
 
     /// Diagnostic representation of a source variable that never includes its
     /// values. Plain tokens/JWTs and JSON secrets must not reach exported logs.
@@ -1291,7 +1306,7 @@ class ModernParserBridge {
         cache.detailMetrics = detailMetrics
         defer {
             cache.detailMetrics = previousMetrics
-            SourcePerfTrace.record("detail.rules", "bytes=\(html.utf8.count)\(detailMetrics.summary) \(source.bookSourceName)", since: cpuSpan)
+            SourcePerfTrace.record("detail.rules", "bytes=\(html.utf8.count)\(detailMetrics.summary) \(self.parseContextTrace) \(source.bookSourceName)", since: cpuSpan)
         }
         loadRuntimeVariables(runtimeVariables)
         setBookContext(runtimeVariables: runtimeVariables)
@@ -1462,7 +1477,7 @@ class ModernParserBridge {
         let (elements, listMetrics) = engine.measuredTOCElements(ruleStr: Self.tocListRule(listRule).rule)
         SourcePerfTrace.record(
             "toc.list",
-            "rows=\(elements.count) bytes=\(html.utf8.count)\(listMetrics) \(source.bookSourceName)",
+            "rows=\(elements.count) bytes=\(html.utf8.count)\(listMetrics) \(self.parseContextTrace) \(source.bookSourceName)",
             since: listSpan
         )
         guard !elements.isEmpty else {
