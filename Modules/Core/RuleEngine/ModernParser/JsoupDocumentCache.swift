@@ -111,6 +111,87 @@ final class JsoupDocumentCache {
         var idCount = 0, propertyCount = 0
         var propertyCPU = 0.0
         private var firstPage = ""
+        private var rangeInput: String?
+        private var rangeResult = ""
+        private var ids = Set<String>()
+        private var idsLimited = false
+
+        func noteDetailID(_ name: String) {
+            guard rangeInput != nil, !name.isEmpty else { return }
+            guard name.utf8.count <= 128, ids.count < 32 || ids.contains(name) else {
+                idsLimited = true
+                return
+            }
+            ids.insert(name)
+        }
+
+        // Diagnostic byte candidates only. Comments, scripts and malformed markup
+        // can mimic attributes; these offsets must never control HTML parsing.
+        private func rangeSummary() -> String {
+            guard let input = rangeInput, builds == 1, misses == 1,
+                  propertyCount > 0 || !ids.isEmpty else { return rangeResult }
+            rangeInput = nil
+            let start = SourcePerfTrace.threadCPU
+            let result = input.utf8.withContiguousStorageIfAvailable { bytes -> String in
+                let n = bytes.count
+                var head = -1, body = -1, props = 0, tail = 0, last = -1
+                var hits = 0, lastID = -1, seen = Set<String>()
+                func space(_ b: UInt8) -> Bool { b == 32 || (9...13).contains(b) }
+                func literal(_ i: Int, _ word: StaticString) -> Bool {
+                    guard i + word.utf8CodeUnitCount <= n else { return false }
+                    for j in 0..<word.utf8CodeUnitCount {
+                        let b = bytes[i + j]
+                        if (b >= 65 && b <= 90 ? b + 32 : b) != word.utf8Start[j] { return false }
+                    }
+                    return true
+                }
+                for i in 0..<n {
+                    switch bytes[i] {
+                    case 60:
+                        if head < 0 && literal(i, "</head>") { head = i + 7 }
+                        if body < 0 && literal(i, "<body"), i + 5 < n,
+                           space(bytes[i + 5]) || bytes[i + 5] == 62 { body = i }
+                    case 80, 112:
+                        if literal(i, "property") {
+                            props += 1
+                            last = i
+                            if head >= 0 || body >= 0 { tail += 1 }
+                        }
+                    case 73, 105:
+                        guard !ids.isEmpty, i > 0, space(bytes[i - 1]), literal(i, "id") else { continue }
+                        var j = i + 2
+                        while j < n && space(bytes[j]) { j += 1 }
+                        guard j < n, bytes[j] == 61 else { continue }
+                        j += 1
+                        while j < n && space(bytes[j]) { j += 1 }
+                        guard j < n else { continue }
+                        let quote: UInt8 = bytes[j] == 34 || bytes[j] == 39 ? bytes[j] : 0
+                        if quote != 0 { j += 1 }
+                        let begin = j
+                        while j < n && j - begin <= 128 {
+                            let b = bytes[j]
+                            if quote == 0 ? (space(b) || b == 62) : b == quote { break }
+                            j += 1
+                        }
+                        guard j > begin, j - begin <= 128, j < n else { continue }
+                        let value = String(decoding: bytes[begin..<j], as: UTF8.self)
+                        if ids.contains(value) {
+                            hits += 1
+                            seen.insert(value)
+                            lastID = begin
+                        }
+                    default: break
+                    }
+                }
+                return " headEndByte=\(head) bodyStartByte=\(body) propertyLastByte=\(last)"
+                    + " propertyCandidates=\(props) propertyTailCandidates=\(tail)"
+                    + " idTargets=\(ids.count) idSeen=\(seen.count) idCandidates=\(hits)"
+                    + " idLastByte=\(lastID) idDuplicates=\(hits - seen.count) idLimited=\(idsLimited)"
+            }
+            let elapsed = (SourcePerfTrace.threadCPU - start) * 1000
+            rangeResult = (result ?? " rangeScan=noncontiguous") + String(format: " rangeScanCpu=%.2fms", elapsed)
+            return rangeResult
+        }
 
         static func page(_ html: String, base: String) -> String {
             func fingerprint(_ text: String) -> String {
@@ -131,7 +212,14 @@ final class JsoupDocumentCache {
                 build += end - parseStart
                 if status == "miss" { misses += 1 } else { bypasses += 1 }
             }
-            if firstPage.isEmpty { firstPage = Self.page(html, base: base) }
+            if firstPage.isEmpty {
+                firstPage = Self.page(html, base: base)
+                if status == "miss", (262144...4194304).contains(html.utf8.count) {
+                    rangeInput = html
+                }
+            } else if status != "hit" {
+                rangeInput = nil
+            }
         }
 
         var summary: String {
@@ -141,7 +229,7 @@ final class JsoupDocumentCache {
                 + " domCacheHits=\(hits) domCacheMisses=\(misses) domBypass=\(bypasses)"
                 + " defaultSelectCpu=\(ms(select)) idLookupCpu=\(ms(idCPU)) idLookupCount=\(idCount)"
                 + " propertyWalks=\(propertyCount) propertyCpu=\(ms(propertyCPU))"
-                + firstPage
+                + firstPage + rangeSummary()
         }
     }
 
