@@ -34,7 +34,7 @@ extension GlobalSettings {
             } else if let data = try? JSONEncoder().encode(newValue) {
                 UserDefaults.standard.set(data, forKey: Self.builtInStyleOverridesKey)
             }
-            objectWillChange.send()
+            NotificationCenter.default.post(name: .builtInReadingStyleOverridesDidChange, object: nil)
         }
     }
 
@@ -263,4 +263,8 @@ extension GlobalSettings {
         persistBookReadingOverride?(bookReadingOverride)
         if !isOwn { synchronizeReadingSettings() }
     }
+}
+
+extension Notification.Name {
+    static let builtInReadingStyleOverridesDidChange = Notification.Name("yd_builtin_reading_style_overrides_did_change")
 }
