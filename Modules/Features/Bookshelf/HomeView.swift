@@ -1212,8 +1212,8 @@ struct HomeView: View {
             return
         }
         let page = activePage
-        let settleDelayMs = 500
-        let maxWaitAfterSettleMs = 1000
+        let settleDelayMs = 350
+        let maxWaitAfterSettleMs = 1150
         let autoResumeToken = BookshelfLiveCoverRegistry.shared.beginAutoResume()
         var didOpen = false
         let openWithBox: (BookshelfCoverFrameBox?, String) -> Void = { box, reason in
