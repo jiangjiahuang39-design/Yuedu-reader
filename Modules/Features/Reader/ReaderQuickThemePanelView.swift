@@ -238,6 +238,7 @@ struct ReaderQuickThemePanelView: View {
     @State private var selectedTab: ReaderPanelTab = .theme
     @State private var backgroundEditor: ReaderBackgroundEditorRoute?
     @State private var isDraggingBrightness = false
+    @State private var builtInOverrideVersion: Int = 0
     @Namespace private var tabNamespace
 
     /// Slimmer fixed height now that header title and morning auto-disable moved out.
@@ -750,6 +751,7 @@ struct ReaderQuickThemePanelView: View {
 
                         ForEach(ReadingStyleActions.builtInGroups, id: \.language) { group in
                             ForEach(group.styles) { style in
+                                let _ = builtInOverrideVersion
                                 let isOverridden = settings.hasBuiltInReadingStyleOverride(id: style.id)
                                 styleChip(
                                     title: style.name,
@@ -781,6 +783,9 @@ struct ReaderQuickThemePanelView: View {
                         }
                     }
                     .padding(.vertical, 1)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .builtInReadingStyleOverridesDidChange)) { _ in
+                    builtInOverrideVersion += 1
                 }
             }
 
