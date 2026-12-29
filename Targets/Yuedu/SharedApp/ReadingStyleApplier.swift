@@ -19,11 +19,75 @@ extension GlobalSettings {
         return customReadingStyles.first { $0.id == id }?.name
     }
 
-    /// A built-in style: its typesetting rows go on 自動, where the style is laid over the
-    /// book's 排版基準 — so the rows it does not name follow the book — and the rest of what
-    /// it names (排版方向, the reading background) is set outright.
+    // MARK: - Built-in style overrides
+
+    nonisolated static let builtInStyleOverridesKey = "yd_builtin_reading_style_overrides"
+
+    var builtInReadingStyleOverrides: [String: AppearanceThemeReadingSettings] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: Self.builtInStyleOverridesKey) else { return [:] }
+            return (try? JSONDecoder().decode([String: AppearanceThemeReadingSettings].self, from: data)) ?? [:]
+        }
+        set {
+            if newValue.isEmpty {
+                UserDefaults.standard.removeObject(forKey: Self.builtInStyleOverridesKey)
+            } else if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: Self.builtInStyleOverridesKey)
+            }
+            objectWillChange.send()
+        }
+    }
+
+    func hasBuiltInReadingStyleOverride(id: String) -> Bool {
+        builtInReadingStyleOverrides[id] != nil
+    }
+
+    /// Saves the current on-screen reading setup as an explicit override for a built-in
+    /// style (e.g. 网文 / 出版). All `automaticItems` are cleared so switching books never
+    /// resets the typography back to each book's baseline defaults.
+    func saveCurrentReadingSetupAsBuiltInOverride(id: String) {
+        var values = currentReadingSettingsSnapshot()
+        values.customBackground = nil
+        values.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, false) })
+        values.readingStyleID = id
+
+        var overrides = builtInReadingStyleOverrides
+        overrides[id] = values
+        builtInReadingStyleOverrides = overrides
+
+        readerAutomaticItems = []
+        readerReadingStyleID = id
+        recordReadingSettingEdit { $0 = values }
+    }
+
+    /// Removes the user's override for a built-in style, restoring shipped defaults.
+    /// If that style is currently applied, re-applies the default version immediately.
+    func resetBuiltInReadingStyleOverride(id: String) {
+        var overrides = builtInReadingStyleOverrides
+        guard overrides.removeValue(forKey: id) != nil else { return }
+        builtInReadingStyleOverrides = overrides
+        if readerReadingStyleID == id, let builtIn = ReadingStyleLibrary.builtIn(id: id) {
+            try? applyReadingStyle(builtIn)
+        }
+    }
+
+    /// A built-in style: uses the user's saved override verbatim when present (explicit
+    /// values, no baseline reset on book switch); otherwise applies the shipped style.
     func applyReadingStyle(_ style: BuiltInReadingStyle) throws {
         rememberSetupBeforeStyle()
+        if let override = builtInReadingStyleOverrides[style.id] {
+            var reading = override
+            let background = (readerFollowSystemTheme || appearanceBindReaderTheme) ? nil : reading.readerTheme
+            reading.readerTheme = background
+            reading.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, false) })
+            reading.readingStyleID = style.id
+            if let background {
+                recordReadingSettingEdit { $0.readerTheme = background }
+            }
+            readerAutomaticItems = []
+            try writeReadingSettings(reading, origin: .userImport)
+            return
+        }
         if let family = style.downloadableFamily {
             // A system face iOS fetches on demand. Until it arrives the text is drawn in
             // the default one; the reader lays out again when `CJKFontInstaller` posts.
@@ -90,7 +154,7 @@ extension GlobalSettings {
     func removeReadingStyle() throws {
         guard let id = readerReadingStyleID else { return }
         var rows: Set<ReadingSettingsScopeItem>
-        if let builtIn = ReadingStyleLibrary.builtIn(id: id) {
+        if let builtIn = ReadingStyleLibrary.builtIn(id: id), builtInReadingStyleOverrides[id] == nil {
             rows = ReadingBaseline.items.union(builtIn.values(for: readingBaseline).items)
         } else {
             rows = Set(ReadingSettingsScopeItem.allCases)
@@ -115,7 +179,9 @@ extension GlobalSettings {
         guard let id = readerReadingStyleID else { return false }
         var shown = currentReadingSettingsSnapshot()
         var expected: AppearanceThemeReadingSettings
-        if let builtIn = ReadingStyleLibrary.builtIn(id: id) {
+        if let override = builtInReadingStyleOverrides[id] {
+            expected = override
+        } else if let builtIn = ReadingStyleLibrary.builtIn(id: id) {
             guard ReadingBaseline.items.isSubset(of: readerAutomaticItems) else { return true }
             expected = builtIn.values(for: readingBaseline)
             for item in ReadingBaseline.items { expected.clear(item) }
