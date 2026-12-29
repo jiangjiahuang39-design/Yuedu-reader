@@ -123,6 +123,7 @@ enum BookshelfCoverStyle {
             }
             return generatedSnapshot(for: book, colorScheme: colorScheme, sourceSize: sourceSize)
         case .generated:
+            if let catalogImage { return catalogImage }
             return generatedSnapshot(for: book, colorScheme: colorScheme, sourceSize: sourceSize)
         }
     }
