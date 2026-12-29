@@ -1106,7 +1106,46 @@ struct HomeView: View {
             return
         }
         AppLogger.info("⟐ autoResume: opening book \(req.bookID) via bookshelf coordinator")
-        openBook(book, from: activePage, tapped: nil)
+        let page = activePage
+        let scheme = colorScheme
+        Task { @MainActor in
+            let cachedFrame = readerGeometryStore.frame(for: book.id, onPage: page)
+            let size = cachedFrame?.size ?? CGSize(width: 52, height: 72)
+            let scale = UIScreen.main.scale
+            let cover = await BookshelfCoverStyle.bitmap(
+                for: book,
+                colorScheme: scheme,
+                filledCover: nil,
+                size: size,
+                scale: scale
+            )
+            let finalFrame = readerGeometryStore.frame(for: book.id, onPage: page) ?? cachedFrame
+            let plan = BookshelfCoverPlan.shelf(for: book, colorScheme: scheme, filledCover: nil)
+            let drawnCover: BookshelfDrawnCover?
+            if let cover, let own = plan.ownCover {
+                drawnCover = .bitmap(cover, source: own)
+            } else if let fallback = plan.catalogFallback {
+                drawnCover = .catalog(fallback)
+            } else if cover != nil {
+                drawnCover = .generated
+            } else {
+                drawnCover = nil
+            }
+            let tapped: BookshelfTappedCover?
+            if finalFrame != nil || drawnCover != nil {
+                tapped = BookshelfTappedCover(
+                    geometry: finalFrame.map {
+                        ReaderCardGeometry(frame: $0, cornerRadius: BookshelfCoverStyle.cornerRadius)
+                    },
+                    drawnCover: drawnCover,
+                    catalogImage: cover,
+                    liveBox: nil
+                )
+            } else {
+                tapped = nil
+            }
+            openBook(book, from: page, tapped: tapped)
+        }
     }
 
     private func presentLegacyImportAfterChooserDismissal() {
