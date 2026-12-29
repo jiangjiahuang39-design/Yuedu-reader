@@ -266,15 +266,28 @@ enum ReaderHTMLUtilities {
     static func promoteBreakSeparatedParagraphs(inHTML html: String) -> (html: String, promoted: Int) {
         guard html.range(of: "<br", options: .caseInsensitive) != nil else { return (html, 0) }
         let (slimmedHTML, payloadRestore) = extractDataURIPayloads(html)
-        guard let document = try? SwiftSoup.parseBodyFragment(slimmedHTML),
-              let body = document.body() else {
+        let isFullDocument = slimmedHTML.range(of: "<html", options: .caseInsensitive) != nil
+            || slimmedHTML.range(of: "<body", options: .caseInsensitive) != nil
+        let document: Document?
+        if isFullDocument {
+            document = try? SwiftSoup.parse(slimmedHTML)
+        } else {
+            document = try? SwiftSoup.parseBodyFragment(slimmedHTML)
+        }
+        guard let document, let body = document.body() else {
             return (html, 0)
         }
         var promoted = promoteBreakSeparatedParagraphs(in: body)
         if promoted == 0 {
             promoted = promoteDoubleBreakParagraphs(in: body)
         }
-        guard promoted > 0, let serialized = try? body.html() else {
+        guard promoted > 0 else {
+            return (html, 0)
+        }
+        let serialized: String? = isFullDocument
+            ? (try? document.outerHtml())
+            : (try? body.html())
+        guard let serialized else {
             return (html, 0)
         }
         return (restoreDataURIPayloads(serialized, restore: payloadRestore), promoted)
@@ -340,11 +353,61 @@ enum ReaderHTMLUtilities {
         return totalPromoted
     }
 
+    /// Inline formatting wrappers that HTML5 adoption agency can reopen across an entire chapter
+    /// when a source leaves a stray unclosed tag (e.g. `<div id="content_tip"><b></div>` before
+    /// `<br>`-separated prose). Only unwrapped directly inside container blocks when the container
+    /// holds multiple `<br>` breaks so genuine inline emphasis inside `<p>` is untouched.
+    private static let inlineBreakWrapperTags: Set<String> = [
+        "b", "strong", "i", "em", "span", "font", "u", "s", "small", "big"
+    ]
+
+    private static func unwrapInlineBreakWrappers(in container: Element, maxPasses: Int = 8) {
+        for _ in 0..<maxPasses {
+            let children = container.getChildNodes()
+            var wrapperBrCounts: [ObjectIdentifier: Int] = [:]
+            var totalBrCount = 0
+            for node in children {
+                guard let element = node as? Element else { continue }
+                let tag = element.tagName().lowercased()
+                if tag == "br" {
+                    totalBrCount += 1
+                } else if inlineBreakWrapperTags.contains(tag),
+                          let count = try? element.select("br").size(),
+                          count > 0 {
+                    wrapperBrCounts[ObjectIdentifier(element)] = count
+                    totalBrCount += count
+                }
+            }
+            guard totalBrCount >= 2, !wrapperBrCounts.isEmpty else { break }
+            do {
+                let detached = try detachChildren(of: container)
+                var unwrappedAny = false
+                for node in detached {
+                    if let element = node as? Element,
+                       wrapperBrCounts[ObjectIdentifier(element)] != nil {
+                        let innerChildren = try detachChildren(of: element)
+                        for inner in innerChildren {
+                            try container.appendChild(inner)
+                        }
+                        unwrappedAny = true
+                    } else {
+                        try container.appendChild(node)
+                    }
+                }
+                if !unwrappedAny { break }
+            } catch {
+                AppLogger.parse("⟐ brPromotion.unwrapFailed", context: ["error": String(describing: error)])
+                break
+            }
+        }
+    }
+
     @discardableResult
     static func promoteBreakSeparatedParagraphs(in body: Element) -> Int {
         var promoted = 0
         for container in [body] + ((try? body.select("div, article, section, main, center, blockquote, td")
             .array()) ?? []) {
+            unwrapInlineBreakWrappers(in: container)
             promoted += promoteBreakSeparatedParagraphs(inContainer: container)
         }
         return promoted
