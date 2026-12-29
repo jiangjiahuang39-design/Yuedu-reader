@@ -628,9 +628,16 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
             themeBackgroundColor: themeBackgroundColor
         )
 
-        let renderHTML = html.range(of: "<br", options: .caseInsensitive) != nil
+        let hasBrTag = html.range(of: "<br", options: .caseInsensitive) != nil
+        let brPromotionResult = hasBrTag
             ? ReaderHTMLUtilities.promoteBreakSeparatedParagraphs(inHTML: html)
-            : html
+            : (html: html, promoted: 0)
+        let renderHTML = brPromotionResult.html
+        if payload.index == 0 || hasBrTag || brPromotionResult.promoted > 0 {
+            let head = String(html.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+                .replacingOccurrences(of: "\n", with: "\\n")
+            AppLogger.parse("⟐ brPromotion.render ch=\(payload.index) hasBr=\(hasBrTag) promoted=\(brPromotionResult.promoted) indentEm=\(settings.firstLineIndentEm) htmlLen=\(html.count) head=\(head)")
+        }
         guard let ast = await builder.buildStyledAST(
             html: renderHTML,
             config: cfg,
