@@ -628,8 +628,9 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
             themeBackgroundColor: themeBackgroundColor
         )
 
+        let sanitizedHTML = Self.sanitizingBrokenBoldTags(in: html)
         guard let ast = await builder.buildStyledAST(
-            html: html,
+            html: sanitizedHTML,
             config: cfg,
             stylesheetCache: stylesheetCache
         ) else {
@@ -834,6 +835,82 @@ final class OnlineProviderAttributedStringBuilder: @preconcurrency AttributedStr
             at: insertionIndex
         )
         title.insert(accessory, at: insertionIndex + 1)
+    }
+
+    /// Strips unclosed `<b>`/`<strong>` tags (often left behind when a source's `replaceRegex`
+    /// deletes an ad line containing `</b>`) and tags that wrap at least half of the chapter's
+    /// visible text, while preserving short intentional bold emphasis in online HTML chapters.
+    /// Does not affect EPUB rendering.
+    static func sanitizingBrokenBoldTags(in html: String) -> String {
+        guard html.range(of: "<(?:b|strong)(?=[\\s>/])|</(?:b|strong)\\s*>",
+                         options: [.regularExpression, .caseInsensitive]) != nil
+        else { return html }
+
+        let nsHTML = html as NSString
+        let fullRange = NSRange(location: 0, length: nsHTML.length)
+        guard let tagRegex = try? NSRegularExpression(
+            pattern: "<(/?)(b|strong)(?=[\\s>/])[^>]*>",
+            options: [.caseInsensitive]
+        ) else { return html }
+
+        func visibleLength(of range: NSRange) -> Int {
+            guard range.length > 0 else { return 0 }
+            let slice = nsHTML.substring(with: range)
+            var count = 0
+            var inTag = false
+            for scalar in slice.unicodeScalars {
+                if scalar == "<" {
+                    inTag = true
+                } else if scalar == ">" {
+                    inTag = false
+                } else if !inTag, !CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                    count += 1
+                }
+            }
+            return count
+        }
+
+        let totalVisible = visibleLength(of: fullRange)
+        var openStacks: [String: [NSRange]] = ["b": [], "strong": []]
+        var rangesToRemove: [NSRange] = []
+
+        for match in tagRegex.matches(in: html, options: [], range: fullRange) {
+            let isClosing = nsHTML.substring(with: match.range(at: 1)) == "/"
+            let name = nsHTML.substring(with: match.range(at: 2)).lowercased()
+            if !isClosing {
+                openStacks[name, default: []].append(match.range)
+            } else if var stack = openStacks[name], let openRange = stack.popLast() {
+                openStacks[name] = stack
+                if totalVisible >= 40 {
+                    let innerStart = openRange.location + openRange.length
+                    let innerLength = max(0, match.range.location - innerStart)
+                    let innerVisible = visibleLength(of: NSRange(location: innerStart, length: innerLength))
+                    if innerVisible * 2 >= totalVisible {
+                        rangesToRemove.append(openRange)
+                        rangesToRemove.append(match.range)
+                    }
+                }
+            } else {
+                // Stray closing tag with no opener.
+                rangesToRemove.append(match.range)
+            }
+        }
+
+        // Any remaining unclosed opening tags would bold the rest of the chapter.
+        for stack in openStacks.values {
+            rangesToRemove.append(contentsOf: stack)
+        }
+
+        guard !rangesToRemove.isEmpty else { return html }
+
+        let mutable = NSMutableString(string: html)
+        var seen = Set<Int>()
+        for range in rangesToRemove.sorted(by: { $0.location > $1.location }) {
+            if seen.insert(range.location).inserted {
+                mutable.deleteCharacters(in: range)
+            }
+        }
+        return mutable as String
     }
 
     private func buildPlainTextChapter(
