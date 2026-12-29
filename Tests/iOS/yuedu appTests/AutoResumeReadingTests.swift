@@ -36,11 +36,12 @@ struct AutoResumeReadingTests {
         #expect(launch(isEnabled: true, defaults: defaults).request?.bookID == book)
     }
 
-    @Test("closing the reader before leaving opens nothing")
-    func staysOnTheLaunchScreenAfterClosingTheReader() {
+    @Test("closing the reader to the bookshelf before leaving still reopens the last read book")
+    func reopensLastBookAfterReturningToBookshelf() {
         let defaults = makeDefaults()
-        leaveApp(reading: UUID(), closingFirst: true, defaults: defaults)
-        #expect(launch(isEnabled: true, defaults: defaults).request == nil)
+        let book = UUID()
+        leaveApp(reading: book, closingFirst: true, defaults: defaults)
+        #expect(launch(isEnabled: true, defaults: defaults).request?.bookID == book)
     }
 
     @Test("the setting off opens nothing")
@@ -58,14 +59,14 @@ struct AutoResumeReadingTests {
     }
 
     /// A book whose reader takes the app down as it opens must not hold every launch.
-    @Test("a launch that never reaches the background is not resumed again")
+    @Test("a launch that never reaches the background or closes safely is not resumed again")
     func aLaunchThatDiesIsNotRepeated() {
         let defaults = makeDefaults()
         let book = UUID()
         leaveApp(reading: book, defaults: defaults)
         let crashed = launch(isEnabled: true, defaults: defaults)
         crashed.readerAppeared(bookID: book)
-        // It never left the foreground: the process died with the reader up.
+        // It never left the foreground or closed cleanly: the process died with the reader up.
         #expect(launch(isEnabled: true, defaults: defaults).request == nil)
     }
 
