@@ -591,30 +591,46 @@ final class LoginManager: Sendable {
 
     /// Remove all login data for a source (Legado `removeLoginHeader`).
     func clearLogin(sourceUrl: String) {
-        state.withLock { state in
-            state.headerCache.removeValue(forKey: sourceUrl)
-            defaults.removeObject(
-                forKey: LoginManager.loginHeaderPrefix + sourceUrl
-            )
+        let headerKey = LoginManager.loginHeaderPrefix + sourceUrl
+        let infoKey = LoginManager.loginInfoPrefix + sourceUrl
+        let changed = state.withLock { state -> Bool in
+            let hadCachedHeader = state.headerCache.removeValue(forKey: sourceUrl) != nil
+            let hadStoredHeader = defaults.object(forKey: headerKey) != nil
+            if hadStoredHeader {
+                defaults.removeObject(forKey: headerKey)
+            }
             // loginInfo is stored in Keychain; also clear any legacy UserDefaults entry
-            KeychainHelper.delete(account: LoginManager.loginInfoPrefix + sourceUrl)
-            defaults.removeObject(
-                forKey: LoginManager.loginInfoPrefix + sourceUrl
-            )
+            let hadKeychainInfo = KeychainHelper.load(
+                account: infoKey,
+                accessibility: kSecAttrAccessibleAfterFirstUnlock
+            ) != nil
+            KeychainHelper.delete(account: infoKey)
+            let hadLegacyInfo = defaults.object(forKey: infoKey) != nil
+            if hadLegacyInfo {
+                defaults.removeObject(forKey: infoKey)
+            }
+            return hadCachedHeader || hadStoredHeader || hadKeychainInfo || hadLegacyInfo
         }
-        markLoginInfoChanged(sourceUrl: sourceUrl)
+        if changed {
+            markLoginInfoChanged(sourceUrl: sourceUrl)
+        }
     }
 
     /// Removes only the stored login header payload for a source, keeping the
     /// credentials (Legado `source.removeLoginHeader()` — the 删除登录头 menu item).
     func removeLoginHeader(sourceUrl: String) {
-        state.withLock { state in
-            state.headerCache.removeValue(forKey: sourceUrl)
-            defaults.removeObject(
-                forKey: LoginManager.loginHeaderPrefix + sourceUrl
-            )
+        let headerKey = LoginManager.loginHeaderPrefix + sourceUrl
+        let changed = state.withLock { state -> Bool in
+            let hadCachedHeader = state.headerCache.removeValue(forKey: sourceUrl) != nil
+            let hadStoredHeader = defaults.object(forKey: headerKey) != nil
+            if hadStoredHeader {
+                defaults.removeObject(forKey: headerKey)
+            }
+            return hadCachedHeader || hadStoredHeader
         }
-        markLoginInfoChanged(sourceUrl: sourceUrl)
+        if changed {
+            markLoginInfoChanged(sourceUrl: sourceUrl)
+        }
     }
 
     /// Apply stored login headers to a URLRequest.
