@@ -259,6 +259,24 @@ enum ReaderHTMLUtilities {
     /// `<p>站点公告</p><div>…<br>…</div>` (笔趣阁 biquluo), and bare `段落一<br>段落二` (书旗) where the
     /// container is `<body>` itself. Earlier this was gated on the *whole fragment* carrying no
     /// block tag, so any one of those stray elements silently cancelled promotion for the chapter.
+    /// Render-time entry point for online HTML chapters: promotes `<br>`-separated prose inside
+    /// container blocks (`<body>`, `<div>`, etc.) into real `<p>` paragraphs so cached or
+    /// pre-existing HTML bodies that bypassed fetch-time normalization still receive first-line
+    /// indent and paragraph spacing. Returns the original string untouched when no promotion occurs.
+    static func promoteBreakSeparatedParagraphs(inHTML html: String) -> String {
+        guard html.range(of: "<br", options: .caseInsensitive) != nil else { return html }
+        let (slimmedHTML, payloadRestore) = extractDataURIPayloads(html)
+        guard let document = try? SwiftSoup.parseBodyFragment(slimmedHTML),
+              let body = document.body() else {
+            return html
+        }
+        let promoted = promoteBreakSeparatedParagraphs(in: body)
+        guard promoted > 0, let serialized = try? body.html() else {
+            return html
+        }
+        return restoreDataURIPayloads(serialized, restore: payloadRestore)
+    }
+
     @discardableResult
     static func promoteBreakSeparatedParagraphs(in body: Element) -> Int {
         var promoted = 0
