@@ -1072,7 +1072,17 @@ struct HomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             invalidateShelfReplay("inactive")
         }
-        .onDisappear { invalidateShelfReplay("shelfHidden") }
+        .onAppear {
+            AutoResumeReading.shared.setShelfHandlerActive(true)
+            handleAutoResumeRequest(AutoResumeReading.shared.request)
+        }
+        .onReceive(AutoResumeReading.shared.$request) { req in
+            handleAutoResumeRequest(req)
+        }
+        .onDisappear {
+            invalidateShelfReplay("shelfHidden")
+            AutoResumeReading.shared.setShelfHandlerActive(false)
+        }
         // The iPad shell and videos retain their original modal presentation, and so does an
         // audiobook tapped while something covers the tabs (`NowPlayingHub.openIfAudiobook`).
         .fullScreenCover(
@@ -1086,6 +1096,17 @@ struct HomeView: View {
                     .environmentObject(store)
             }
         }
+    }
+
+    private func handleAutoResumeRequest(_ req: SharedImportQueueDrainer.ReaderRequest?) {
+        guard let req else { return }
+        AutoResumeReading.shared.didPresent(requestID: req.id)
+        guard let book = store.readingBook(id: req.bookID) else {
+            AppLogger.info("⟐ autoResume: shelf could not find book \(req.bookID)")
+            return
+        }
+        AppLogger.info("⟐ autoResume: opening book \(req.bookID) via bookshelf coordinator")
+        openBook(book, from: activePage, tapped: nil)
     }
 
     private func presentLegacyImportAfterChooserDismissal() {
