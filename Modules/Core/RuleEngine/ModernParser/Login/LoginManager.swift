@@ -436,7 +436,7 @@ final class LoginManager: Sendable {
             }
             return String(trimmed.dropFirst(4))
         }
-        if trimmed.hasPrefix("//"), trimmed.contains("\n") {
+        if (trimmed.hasPrefix("//") || trimmed.hasPrefix("/*")), trimmed.contains("\n") {
             return trimmed
         }
         // If it looks like JS code (contains function definitions / statements)
