@@ -263,18 +263,81 @@ enum ReaderHTMLUtilities {
     /// container blocks (`<body>`, `<div>`, etc.) into real `<p>` paragraphs so cached or
     /// pre-existing HTML bodies that bypassed fetch-time normalization still receive first-line
     /// indent and paragraph spacing. Returns the original string untouched when no promotion occurs.
-    static func promoteBreakSeparatedParagraphs(inHTML html: String) -> String {
-        guard html.range(of: "<br", options: .caseInsensitive) != nil else { return html }
+    static func promoteBreakSeparatedParagraphs(inHTML html: String) -> (html: String, promoted: Int) {
+        guard html.range(of: "<br", options: .caseInsensitive) != nil else { return (html, 0) }
         let (slimmedHTML, payloadRestore) = extractDataURIPayloads(html)
         guard let document = try? SwiftSoup.parseBodyFragment(slimmedHTML),
               let body = document.body() else {
-            return html
+            return (html, 0)
         }
-        let promoted = promoteBreakSeparatedParagraphs(in: body)
+        var promoted = promoteBreakSeparatedParagraphs(in: body)
+        if promoted == 0 {
+            promoted = promoteDoubleBreakParagraphs(in: body)
+        }
         guard promoted > 0, let serialized = try? body.html() else {
-            return html
+            return (html, 0)
         }
-        return restoreDataURIPayloads(serialized, restore: payloadRestore)
+        return (restoreDataURIPayloads(serialized, restore: payloadRestore), promoted)
+    }
+
+    /// Fallback for chapters wrapped inside a single `<p>` that uses consecutive `<br><br>`
+    /// (allowing intervening whitespace/NBSP) as paragraph separators.
+    private static func promoteDoubleBreakParagraphs(in body: Element) -> Int {
+        guard let paragraphs = try? body.select("p").array() else { return 0 }
+        var totalPromoted = 0
+        for paragraph in paragraphs {
+            let children = paragraph.getChildNodes()
+            var runs: [[Node]] = [[]]
+            var pendingBreaks = 0
+            var splitCount = 0
+            for node in children {
+                if let el = node as? Element, el.tagName().lowercased() == "br" {
+                    pendingBreaks += 1
+                    continue
+                }
+                if pendingBreaks >= 2 {
+                    runs.append([])
+                    splitCount += 1
+                } else if pendingBreaks == 1, let br = try? Element(Tag.valueOf("br"), "") {
+                    let isBlankText = (node as? TextNode)?
+                        .getWholeText()
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .isEmpty == true
+                    if isBlankText {
+                        continue
+                    }
+                    runs[runs.count - 1].append(br)
+                }
+                pendingBreaks = 0
+                runs[runs.count - 1].append(node)
+            }
+            guard splitCount > 0 else { continue }
+            let nonEmptyRuns = runs.filter { run in run.contains(where: { hasVisibleContent($0) }) }
+            guard nonEmptyRuns.count > 1, let parent = paragraph.parent() else { continue }
+            do {
+                var insertIndex = paragraph.siblingIndex
+                for node in children.reversed() { try node.remove() }
+                for run in nonEmptyRuns {
+                    let newP = Element(try Tag.valueOf("p"), "")
+                    for node in run {
+                        if let textNode = node as? TextNode {
+                            let trimmed = textNode.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { continue }
+                            try newP.appendChild(TextNode(trimmed, ""))
+                        } else {
+                            try newP.appendChild(node)
+                        }
+                    }
+                    try parent.insertChildren(insertIndex, [newP])
+                    insertIndex += 1
+                }
+                try paragraph.remove()
+                totalPromoted += nonEmptyRuns.count
+            } catch {
+                AppLogger.parse("⟐ brPromotion.doubleBreakFailed", context: ["error": String(describing: error)])
+            }
+        }
+        return totalPromoted
     }
 
     @discardableResult
