@@ -273,10 +273,16 @@ struct BookshelfCoverReport: CoverImageObserver {
     weak var box: BookshelfCoverFrameBox?
 
     /// What the shelf's own slot (`BookshelfCoverArtwork`) draws.
-    @MainActor func callAsFunction(_ drawn: BookshelfDrawnCover) { box?.drawnCover = drawn }
+    @MainActor func callAsFunction(_ drawn: BookshelfDrawnCover) {
+        box?.drawnCover = drawn
+        box?.notifyAutoResumeIfReady()
+    }
 
     /// The image a catalog cover (`BookCoverImage`) draws.
-    @MainActor func coverDrew(_ image: UIImage) { box?.catalogImage = image }
+    @MainActor func coverDrew(_ image: UIImage) {
+        box?.catalogImage = image
+        box?.notifyAutoResumeIfReady()
+    }
 }
 
 // MARK: - Plan
