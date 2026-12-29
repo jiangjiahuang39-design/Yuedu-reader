@@ -161,14 +161,14 @@ struct ContentView: View {
             ImportedBookPresentation(
                 // A book handed to the app comes before the one 自動接續閱讀 reopens.
                 request: importDrainer.lastOutcome == nil
-                    ? importDrainer.readerRequest ?? autoResume.request : nil,
+                    ? importDrainer.readerRequest ?? autoResume.fallbackRequest : nil,
                 store: store,
                 subscriptionStore: subscriptionStore,
                 didPresent: { requestID in
                     importDrainer.didPresentReader(requestID: requestID)
                     autoResume.didPresent(requestID: requestID)
                 },
-                animatesReader: importDrainer.readerRequest != nil,
+                animatesReader: true,
                 customizationRequest: importDrainer.lastOutcome == nil ? importDrainer.customizationRequest : nil,
                 didPresentCustomization: importDrainer.didPresentCustomization(requestID:),
                 readCustomization: { [importDrainer] document in
@@ -289,6 +289,11 @@ struct ContentView: View {
                     isEnabled: gs.readerAutoResume,
                     bookExists: { store.readingBook(id: $0) != nil }
                 )
+                if autoResume.request != nil,
+                   gs.visibleRootTabs.contains(.bookshelf),
+                   selectedRootTab != .bookshelf {
+                    selectedRootTab = .bookshelf
+                }
             })
         }
         .onChange(of: importDrainer.readerRequest) { _, request in
