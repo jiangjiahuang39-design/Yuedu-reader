@@ -202,6 +202,15 @@ private final class BookshelfLiveCoverRegistry {
         return list.last(where: { $0.box?.isCoverReadyForAutoResume == true })?.box
     }
 
+    func bestBox(for bookID: UUID) -> BookshelfCoverFrameBox? {
+        let list = (boxes[bookID] ?? []).filter { $0.box != nil }
+        boxes[bookID] = list.isEmpty ? nil : list
+        if let ready = list.last(where: { $0.box?.isCoverReadyForAutoResume == true })?.box {
+            return ready
+        }
+        return list.last(where: { $0.box?.frame.isEmpty == false })?.box ?? list.last?.box
+    }
+
     func waitForReady(bookID: UUID, handler: @escaping (BookshelfCoverFrameBox) -> Void) {
         if let ready = readyBox(for: bookID) {
             handler(ready)
@@ -1176,27 +1185,35 @@ struct HomeView: View {
         }
         let page = activePage
         var didOpen = false
-        let openWithBox: (BookshelfCoverFrameBox?) -> Void = { box in
+        let openWithBox: (BookshelfCoverFrameBox?, String) -> Void = { box, reason in
             guard !didOpen else { return }
             didOpen = true
             BookshelfLiveCoverRegistry.shared.cancelWait(for: book.id)
             guard !readerCoordinator.shouldIgnoreOpenRequest() else { return }
-            let tapped = box?.tappedCover()
-            AppLogger.info("⟐ autoResume: opening book \(book.id) via shelf tap path hasBox=\(box != nil) drawn=\(tapped?.drawnCover?.kindName ?? "none")")
+            var tapped = box?.tappedCover()
+            if tapped == nil, let cachedFrame = readerGeometryStore.frame(for: book.id, onPage: page), !cachedFrame.isEmpty {
+                tapped = BookshelfTappedCover(
+                    geometry: ReaderCardGeometry(frame: cachedFrame, cornerRadius: BookshelfCoverStyle.cornerRadius),
+                    drawnCover: nil,
+                    catalogImage: nil,
+                    liveBox: nil
+                )
+            }
+            AppLogger.info("⟐ autoResume: opening book \(book.id) reason=\(reason) hasBox=\(box != nil) hasGeom=\(tapped?.geometry != nil) drawn=\(tapped?.drawnCover?.kindName ?? "none") hasCatalogImg=\(tapped?.catalogImage != nil)")
             openBook(book, from: page, tapped: tapped)
         }
         if let ready = BookshelfLiveCoverRegistry.shared.readyBox(for: book.id) {
-            openWithBox(ready)
+            openWithBox(ready, "readyImmediate")
             return
         }
         AppLogger.info("⟐ autoResume: waiting for shelf card cover before opening \(book.id)")
         BookshelfLiveCoverRegistry.shared.waitForReady(bookID: book.id) { box in
-            openWithBox(box)
+            openWithBox(box, "readyCallback")
         }
-        // Fallback if the target book is scrolled off-screen or on another shelf group page.
+        // Fallback if the cover never reports ready (e.g. off-screen or slow launch prewarm).
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(600))
-            openWithBox(nil)
+            try? await Task.sleep(for: .milliseconds(1500))
+            openWithBox(BookshelfLiveCoverRegistry.shared.bestBox(for: book.id), "timeout")
         }
     }
 
