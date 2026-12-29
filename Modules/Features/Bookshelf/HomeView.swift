@@ -174,12 +174,75 @@ private final class BookshelfReaderGeometryStore: ObservableObject {
 /// invalidate the cell. It used to be `@State`, written through a preference: the global
 /// frame changes every scroll frame, so every visible cell re-ran its body on every frame
 /// of a scroll. The frame is read when the book opens; the geometry store gets each value.
+@MainActor
+private final class BookshelfLiveCoverRegistry {
+    static let shared = BookshelfLiveCoverRegistry()
+
+    private final class WeakBox {
+        weak var box: BookshelfCoverFrameBox?
+        init(_ box: BookshelfCoverFrameBox) { self.box = box }
+    }
+
+    private var boxes: [UUID: [WeakBox]] = [:]
+    private var waiters: [UUID: (BookshelfCoverFrameBox) -> Void] = [:]
+
+    func register(_ box: BookshelfCoverFrameBox, for bookID: UUID) {
+        box.bookID = bookID
+        var list = (boxes[bookID] ?? []).filter { $0.box != nil }
+        if !list.contains(where: { $0.box === box }) {
+            list.append(WeakBox(box))
+        }
+        boxes[bookID] = list
+        notifyIfReady(box)
+    }
+
+    func readyBox(for bookID: UUID) -> BookshelfCoverFrameBox? {
+        let list = (boxes[bookID] ?? []).filter { $0.box != nil }
+        boxes[bookID] = list.isEmpty ? nil : list
+        return list.last(where: { $0.box?.isCoverReadyForAutoResume == true })?.box
+    }
+
+    func waitForReady(bookID: UUID, handler: @escaping (BookshelfCoverFrameBox) -> Void) {
+        if let ready = readyBox(for: bookID) {
+            handler(ready)
+            return
+        }
+        waiters[bookID] = handler
+    }
+
+    func cancelWait(for bookID: UUID) {
+        waiters.removeValue(forKey: bookID)
+    }
+
+    func notifyIfReady(_ box: BookshelfCoverFrameBox) {
+        guard let bookID = box.bookID,
+              box.isCoverReadyForAutoResume,
+              let handler = waiters.removeValue(forKey: bookID) else { return }
+        handler(box)
+    }
+}
+
 final class BookshelfCoverFrameBox {
+    var bookID: UUID?
     var frame: CGRect = .zero
     /// What the cover slot reports drawing, for the open-book transition to lift.
     var drawnCover: BookshelfDrawnCover?
     /// The image a catalog cover (`BookCoverImage`) reports drawing.
     var catalogImage: UIImage?
+
+    var isCoverReadyForAutoResume: Bool {
+        guard !frame.isEmpty, let drawnCover else { return false }
+        switch drawnCover {
+        case .placeholder: return false
+        case .bitmap, .generated: return true
+        case .catalog: return catalogImage != nil
+        }
+    }
+
+    @MainActor
+    func notifyAutoResumeIfReady() {
+        BookshelfLiveCoverRegistry.shared.notifyIfReady(self)
+    }
 
     /// The tapped card's cover, as the open-book transition takes it.
     @MainActor
@@ -235,12 +298,17 @@ private extension View {
     /// Same frames, at the same moments, as the `GeometryReader` + preference it replaces —
     /// in window coordinates, empty ones ignored — written to `box` instead of to state.
     /// What the cover draws goes to `box` too, so a tap lifts exactly that.
-    func reportBookshelfCoverFrame(into box: BookshelfCoverFrameBox, onChange: ((CGRect) -> Void)?) -> some View {
+    func reportBookshelfCoverFrame(
+        into box: BookshelfCoverFrameBox,
+        bookID: UUID? = nil,
+        onChange: ((CGRect) -> Void)?
+    ) -> some View {
         onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { frame in
             guard !frame.isEmpty else { return }
             box.frame = frame
+            if let bookID { BookshelfLiveCoverRegistry.shared.register(box, for: bookID) }
             onChange?(frame)
         }
         .background {
@@ -249,6 +317,7 @@ private extension View {
                     let frame = proxy.frame(in: .global)
                     guard !frame.isEmpty else { return }
                     box.frame = frame
+                    if let bookID { BookshelfLiveCoverRegistry.shared.register(box, for: bookID) }
                     onChange?(frame)
                 }
             }
@@ -1105,46 +1174,29 @@ struct HomeView: View {
             AppLogger.info("⟐ autoResume: shelf could not find book \(req.bookID)")
             return
         }
-        AppLogger.info("⟐ autoResume: opening book \(req.bookID) via bookshelf coordinator")
         let page = activePage
-        let scheme = colorScheme
-        Task { @MainActor in
-            let cachedFrame = readerGeometryStore.frame(for: book.id, onPage: page)
-            let size = cachedFrame?.size ?? CGSize(width: 52, height: 72)
-            let scale = UIScreen.main.scale
-            let cover = await BookshelfCoverStyle.bitmap(
-                for: book,
-                colorScheme: scheme,
-                filledCover: nil,
-                size: size,
-                scale: scale
-            )
-            let finalFrame = readerGeometryStore.frame(for: book.id, onPage: page) ?? cachedFrame
-            let plan = BookshelfCoverPlan.shelf(for: book, colorScheme: scheme, filledCover: nil)
-            let drawnCover: BookshelfDrawnCover?
-            if let cover, let own = plan.ownCover {
-                drawnCover = .bitmap(cover, source: own)
-            } else if let fallback = plan.catalogFallback {
-                drawnCover = .catalog(fallback)
-            } else if cover != nil {
-                drawnCover = .generated
-            } else {
-                drawnCover = nil
-            }
-            let tapped: BookshelfTappedCover?
-            if finalFrame != nil || drawnCover != nil {
-                tapped = BookshelfTappedCover(
-                    geometry: finalFrame.map {
-                        ReaderCardGeometry(frame: $0, cornerRadius: BookshelfCoverStyle.cornerRadius)
-                    },
-                    drawnCover: drawnCover,
-                    catalogImage: cover,
-                    liveBox: nil
-                )
-            } else {
-                tapped = nil
-            }
+        var didOpen = false
+        let openWithBox: (BookshelfCoverFrameBox?) -> Void = { box in
+            guard !didOpen else { return }
+            didOpen = true
+            BookshelfLiveCoverRegistry.shared.cancelWait(for: book.id)
+            guard !readerCoordinator.shouldIgnoreOpenRequest() else { return }
+            let tapped = box?.tappedCover()
+            AppLogger.info("⟐ autoResume: opening book \(book.id) via shelf tap path hasBox=\(box != nil) drawn=\(tapped?.drawnCover?.kindName ?? "none")")
             openBook(book, from: page, tapped: tapped)
+        }
+        if let ready = BookshelfLiveCoverRegistry.shared.readyBox(for: book.id) {
+            openWithBox(ready)
+            return
+        }
+        AppLogger.info("⟐ autoResume: waiting for shelf card cover before opening \(book.id)")
+        BookshelfLiveCoverRegistry.shared.waitForReady(bookID: book.id) { box in
+            openWithBox(box)
+        }
+        // Fallback if the target book is scrolled off-screen or on another shelf group page.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            openWithBox(nil)
         }
     }
 
@@ -2555,7 +2607,7 @@ struct BookRow: View {
                     bookCover
                 }
             }
-            .reportBookshelfCoverFrame(into: coverFrame, onChange: onCoverFrameChange)
+            .reportBookshelfCoverFrame(into: coverFrame, bookID: book.id, onChange: onCoverFrameChange)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 6) {
@@ -2768,7 +2820,7 @@ struct BookGridCell: View {
                             coverView
                         }
                     }
-                    .reportBookshelfCoverFrame(into: coverFrame, onChange: onCoverFrameChange)
+                    .reportBookshelfCoverFrame(into: coverFrame, bookID: book.id, onChange: onCoverFrameChange)
                     if book.currentPosition > 0.01 && book.currentPosition < 0.99 {
                         Text("\(Int(book.currentPosition * 100))%")
                             .font(DSFont.fixed(size: 10, weight: .semibold))
