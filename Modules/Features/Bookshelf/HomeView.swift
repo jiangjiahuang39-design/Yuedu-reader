@@ -185,6 +185,30 @@ private final class BookshelfLiveCoverRegistry {
 
     private var boxes: [UUID: [WeakBox]] = [:]
     private var waiters: [UUID: (BookshelfCoverFrameBox) -> Void] = [:]
+    private var activeAutoResumeToken: UUID?
+
+    func beginAutoResume() -> UUID {
+        let token = UUID()
+        activeAutoResumeToken = token
+        return token
+    }
+
+    func isAutoResumeActive(_ token: UUID) -> Bool {
+        activeAutoResumeToken == token
+    }
+
+    func clearAutoResume(token: UUID) {
+        if activeAutoResumeToken == token {
+            activeAutoResumeToken = nil
+        }
+    }
+
+    func cancelActiveAutoResume(reason: String) {
+        guard activeAutoResumeToken != nil || !waiters.isEmpty else { return }
+        activeAutoResumeToken = nil
+        waiters.removeAll()
+        AppLogger.info("⟐ autoResume: cancelled reason=\(reason)")
+    }
 
     func register(_ box: BookshelfCoverFrameBox, for bookID: UUID) {
         box.bookID = bookID
@@ -495,7 +519,11 @@ struct HomeView: View {
     /// `page` is where the book was tapped, and where its card goes back to when it closes:
     /// the reader covers the shelf, so nothing pages it or pops it in between.
     private func openBook(_ book: ReadingBook, from page: ShelfPage, tapped: BookshelfTappedCover?,
-                          replayTrace: ShelfOpenTrace? = nil, replaying: Bool = false) {
+                          replayTrace: ShelfOpenTrace? = nil, replaying: Bool = false,
+                          isAutoResume: Bool = false) {
+        if !isAutoResume {
+            BookshelfLiveCoverRegistry.shared.cancelActiveAutoResume(reason: "manualTap")
+        }
         let trace = replaying ? replayTrace : ShelfOpenTrace.begin()
         let sourceGeometry = tapped?.geometry
         let usesCardTransition = BookCardNavigationGate.shouldUseCardTransition(
@@ -1184,10 +1212,15 @@ struct HomeView: View {
             return
         }
         let page = activePage
+        let settleDelayMs = 500
+        let maxWaitAfterSettleMs = 1000
+        let autoResumeToken = BookshelfLiveCoverRegistry.shared.beginAutoResume()
         var didOpen = false
         let openWithBox: (BookshelfCoverFrameBox?, String) -> Void = { box, reason in
             guard !didOpen else { return }
+            guard BookshelfLiveCoverRegistry.shared.isAutoResumeActive(autoResumeToken) else { return }
             didOpen = true
+            BookshelfLiveCoverRegistry.shared.clearAutoResume(token: autoResumeToken)
             BookshelfLiveCoverRegistry.shared.cancelWait(for: book.id)
             guard !readerCoordinator.shouldIgnoreOpenRequest() else { return }
             var tapped = box?.tappedCover()
@@ -1200,19 +1233,21 @@ struct HomeView: View {
                 )
             }
             AppLogger.info("⟐ autoResume: opening book \(book.id) reason=\(reason) hasBox=\(box != nil) hasGeom=\(tapped?.geometry != nil) drawn=\(tapped?.drawnCover?.kindName ?? "none") hasCatalogImg=\(tapped?.catalogImage != nil)")
-            openBook(book, from: page, tapped: tapped)
+            openBook(book, from: page, tapped: tapped, isAutoResume: true)
         }
-        if let ready = BookshelfLiveCoverRegistry.shared.readyBox(for: book.id) {
-            openWithBox(ready, "readyImmediate")
-            return
-        }
-        AppLogger.info("⟐ autoResume: waiting for shelf card cover before opening \(book.id)")
-        BookshelfLiveCoverRegistry.shared.waitForReady(bookID: book.id) { box in
-            openWithBox(box, "readyCallback")
-        }
-        // Fallback if the cover never reports ready (e.g. off-screen or slow launch prewarm).
+        AppLogger.info("⟐ autoResume: scheduled settle=\(settleDelayMs)ms book=\(book.id)")
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1500))
+            try? await Task.sleep(for: .milliseconds(settleDelayMs))
+            guard BookshelfLiveCoverRegistry.shared.isAutoResumeActive(autoResumeToken) else { return }
+            if let ready = BookshelfLiveCoverRegistry.shared.readyBox(for: book.id) {
+                openWithBox(ready, "readyAfterSettle")
+                return
+            }
+            AppLogger.info("⟐ autoResume: waiting for shelf card cover after settle book=\(book.id)")
+            BookshelfLiveCoverRegistry.shared.waitForReady(bookID: book.id) { box in
+                openWithBox(box, "readyCallback")
+            }
+            try? await Task.sleep(for: .milliseconds(maxWaitAfterSettleMs))
             openWithBox(BookshelfLiveCoverRegistry.shared.bestBox(for: book.id), "timeout")
         }
     }
