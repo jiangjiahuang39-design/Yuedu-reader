@@ -3281,7 +3281,8 @@ struct ReaderView: View {
             ReaderTypographyPanelView(
                 readerTheme: readerTheme,
                 readerSafeTop: effectiveReaderSafeTop,
-                readerSafeBottom: effectiveReaderSafeBottom
+                readerSafeBottom: effectiveReaderSafeBottom,
+                usesPublicationFontDefault: book?.resolvedPipelineKind == .epub
             )
         }
         .sheet(isPresented: $showReaderSearch, onDismiss: { bookSearchSheetDidDismiss() }) {
