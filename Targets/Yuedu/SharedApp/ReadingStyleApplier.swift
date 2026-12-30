@@ -37,7 +37,6 @@ extension GlobalSettings {
         reading.readerTheme = background
         reading.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, true) })
         reading.readingStyleID = style.id
-        AppLogger.info("[StyleTrace] applyBuiltIn.begin target=\(style.id) targetWriting=\(reading.writingMode ?? "nil") targetFont=\(reading.fontPostScript ?? "nil") prevStyle=\(readerReadingStyleID ?? "nil") prevWriting=\(readerWritingMode.rawValue) prevFont=\(selectedReaderFontPostScript ?? "nil")")
         if let background {
             // The writer stores the built-in background without the edit the reader
             // would record for it. Recorded first: the writer wears the setup again
@@ -45,7 +44,6 @@ extension GlobalSettings {
             recordReadingSettingEdit { $0.readerTheme = background }
         }
         try writeReadingSettings(reading, origin: .userImport)
-        AppLogger.info("[StyleTrace] applyBuiltIn.end target=\(style.id) nowStyle=\(readerReadingStyleID ?? "nil") nowWriting=\(readerWritingMode.rawValue) nowFont=\(selectedReaderFontPostScript ?? "nil")")
     }
 
     /// Clears reading background, font family, and font weight fields so custom styles
@@ -68,9 +66,7 @@ extension GlobalSettings {
         rememberSetupBeforeStyle()
         var reading = style.values
         Self.stripBackgroundAndFont(from: &reading)
-        AppLogger.info("[StyleTrace] applyCustom.begin target=\(style.id) targetWriting=\(reading.writingMode ?? "nil") prevStyle=\(readerReadingStyleID ?? "nil") prevWriting=\(readerWritingMode.rawValue)")
         try writeReadingSettings(reading, origin: .userImport)
-        AppLogger.info("[StyleTrace] applyCustom.end target=\(style.id) nowStyle=\(readerReadingStyleID ?? "nil") nowWriting=\(readerWritingMode.rawValue)")
     }
 
     // MARK: - 未套用
@@ -173,6 +169,21 @@ extension GlobalSettings {
         readerReadingStyleID = stored.id
         try? writeReadingSettings(stored.values, origin: .userImport)
         return stored
+    }
+
+    /// Overwrites an existing custom style with the current typography/layout settings,
+    /// keeping its id and name and staying decoupled from background and font.
+    func updateCustomReadingStyle(id: String) {
+        guard let index = customReadingStyles.firstIndex(where: { $0.id == id }) else { return }
+        var values = currentReadingSettingsSnapshot()
+        Self.stripBackgroundAndFont(from: &values)
+        values.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, false) })
+        values.readingStyleID = id
+        customReadingStyles[index].values = values
+
+        readerAutomaticItems = []
+        readerReadingStyleID = id
+        try? writeReadingSettings(values, origin: .userImport)
     }
 
     func renameCustomReadingStyle(id: String, to name: String) {
