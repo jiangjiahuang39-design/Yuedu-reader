@@ -1172,7 +1172,6 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
         _ layout: CoreTextPaginator.ChapterLayout,
         for spineIndex: Int
     ) {
-        CrashContext.breadcrumb("engine.install spine=\(spineIndex) layoutWM=\(layout.writingMode) renderWM=\(renderSettings.writingMode) pages=\(layout.pageRanges.count) partial=\(layout.isPartial)")
         _layouts[spineIndex] = layout
         snapshotLayoutRevisions = snapshotLayoutRevisions.filter { _layouts[$0.key] != nil }
         snapshotLayoutRevisions[spineIndex] = UUID()
@@ -1376,7 +1375,6 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
             }
         }
 
-        CrashContext.breadcrumb("engine.paginate spine=\(spineIndex) reqWM=\(request.writingMode) renderWM=\(renderSettings.writingMode) gen=\(generation)")
         let fullLayoutStart = ProcessInfo.processInfo.systemUptime
         var layout = await paginationManager.paginate(request).layout
         layout.translation = buildResult.translation
@@ -1399,7 +1397,6 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
             since: appearanceStart
         )
         installLayout(styledLayout, for: spineIndex)
-        CrashContext.breadcrumb("engine.layoutDone spine=\(spineIndex) layoutWM=\(styledLayout.writingMode) renderWM=\(renderSettings.writingMode) pages=\(styledLayout.pageRanges.count) gen=\(generation) partial=\(styledLayout.isPartial)")
         AppLogger.render("[FlipTrace] preload done spine=\(spineIndex) pages=\(layout.pageRanges.count) generation=\(generation) layouts=\(_layouts.keys.sorted())")
         return documentIsEmpty ? .contentUnavailable : .laidOut
     }
