@@ -464,7 +464,7 @@ struct ReaderSettingsView: View {
                     systemImage: ReadingSettingsScopeItem.paragraphSpacing.systemImage,
                     valueText: String(format: "%.2f", readerConfig.paragraphSpacingMultiplier),
                     value: $readerConfig.paragraphSpacingMultiplier,
-                    range: 0.3...1.2,
+                    range: 0.0...1.2,
                     step: 0.05
                 )
                 if showsFirstLineIndent {
