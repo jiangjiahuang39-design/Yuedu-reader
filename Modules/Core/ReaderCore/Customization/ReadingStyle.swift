@@ -114,7 +114,7 @@ enum ReadingStyleLibrary {
         BuiltInReadingStyle(
             id: "builtin.zhHans.web", nameKey: "ReadingStyle.zhHans.web", language: .simplifiedChinese,
             fontSize: 17, lineHeight: 1.5, paragraphSpacing: 0.5, indent: 2,
-            marginH: 18, marginV: 12, background: .green),
+            marginH: 18, marginV: 12, background: nil),
         BuiltInReadingStyle(
             id: "builtin.zhHans.print", nameKey: "ReadingStyle.zhHans.print", language: .simplifiedChinese,
             font: "STSongti-SC-Regular", downloadableFamily: "Songti SC",
