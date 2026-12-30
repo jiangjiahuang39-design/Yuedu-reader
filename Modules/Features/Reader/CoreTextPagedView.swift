@@ -116,6 +116,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         }
         context.coordinator.applyPlaybackHighlight(to: initialVC)
         context.coordinator.captureStablePosition(from: initialVC)
+        CrashContext.breadcrumb("paged.make isRTL=\(isRTL) page=\(initialPage) vc=\(type(of: initialVC))")
         pvc.setViewControllers(context.coordinator.viewControllerStack(startingWith: initialVC), direction: .forward, animated: false)
         // Absorb any stale page-turn command so a rebuilt controller (page-style
         // switch recreates the coordinator) never replays an old intent.
@@ -1042,6 +1043,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             // visible view" (Crashlytics 86f0a957). The host re-delivers the commit on every
             // update pass until it is acknowledged, which only refreshes this slot.
             guard stackWriteGate.request(.visibleRefresh) == .performNow else {
+                CrashContext.breadcrumb("paged.defer tx=\(commit.transactionID) isRTL=\(isRTL) spine=\(commit.position.spineIndex)")
                 deferredVisibleRefresh = (
                     commit,
                     deferredVisibleRefresh.map { $0.shownWhenDeferred } ?? currentCoreTextPosition,
@@ -1058,6 +1060,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 )
                 return
             }
+            CrashContext.breadcrumb("paged.apply tx=\(commit.transactionID) isRTL=\(isRTL) spine=\(commit.position.spineIndex) target=\(type(of: target))")
             _ = setPage(target, on: pageViewController, layoutNow: true)
             lastAppliedRefreshTransactionID = commit.transactionID
             completion(commit.transactionID, .applied)
