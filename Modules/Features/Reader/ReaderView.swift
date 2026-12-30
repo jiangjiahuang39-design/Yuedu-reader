@@ -3148,19 +3148,17 @@ struct ReaderView: View {
             handleScrollModeChanged(enabled)
         }
         .onChanged(of: settings.readerWritingMode) { writingMode in
-            let allowsVertical = (book ?? snapshotBook)?.allowsVerticalWritingMode == true
-            AppLogger.info("[StyleTrace] ReaderView.onChanged(readerWritingMode) new=\(writingMode.rawValue) allowsVertical=\(allowsVertical) styleID=\(settings.readerReadingStyleID ?? "nil") font=\(settings.selectedReaderFontPostScript ?? "nil") activeSnapshotWM=\(activeReaderRenderSettings.writingMode.rawValue)")
             // Only TXT, online and converted Aozora books follow 排版方向. It also changes
             // with the worn theme now, and an EPUB, which keeps its own writing mode, need
-            // not relayout.
-            guard allowsVertical else { return }
+            // not relayout. The `.layout` refresh itself is submitted once by
+            // `.onChanged(of: activeReaderRenderSettings)`.
+            guard (book ?? snapshotBook)?.allowsVerticalWritingMode == true else { return }
             readerNavigator?.updateOpeningDirection(
                 ReaderBookOpeningDirection.resolve(
                     writingMode: writingMode,
                     pageProgressionIsRTL: false
                 )
             )
-            submitReaderRefresh(intent: .layout)
         }
         .onChanged(of: effectiveReaderSpreadMode) { _ in
             readerSessionCoordinator?.send(.updateSpreadMode(effectiveReaderSpreadMode))
