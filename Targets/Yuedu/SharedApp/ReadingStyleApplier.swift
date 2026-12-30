@@ -19,36 +19,35 @@ extension GlobalSettings {
         return customReadingStyles.first { $0.id == id }?.name
     }
 
-    // MARK: - Built-in style overrides
-
-    nonisolated static let builtInStyleOverridesKey = "yd_builtin_reading_style_overrides"
-
-    var builtInReadingStyleOverrides: [String: AppearanceThemeReadingSettings] {
-        get {
-            guard let data = UserDefaults.standard.data(forKey: Self.builtInStyleOverridesKey) else { return [:] }
-            return (try? JSONDecoder().decode([String: AppearanceThemeReadingSettings].self, from: data)) ?? [:]
+    /// A built-in style: its typesetting rows go on 自動, where the style is laid over the
+    /// book's 排版基準 — so the rows it does not name follow the book — and the rest of what
+    /// it names (排版方向, the reading background) is set outright.
+    func applyReadingStyle(_ style: BuiltInReadingStyle) throws {
+        rememberSetupBeforeStyle()
+        if let family = style.downloadableFamily {
+            // A system face iOS fetches on demand. Until it arrives the text is drawn in
+            // the default one; the reader lays out again when `CJKFontInstaller` posts.
+            CJKFontInstaller.shared.ensure(family)
         }
-        set {
-            if newValue.isEmpty {
-                UserDefaults.standard.removeObject(forKey: Self.builtInStyleOverridesKey)
-            } else if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: Self.builtInStyleOverridesKey)
-            }
-            NotificationCenter.default.post(name: .builtInReadingStyleOverridesDidChange, object: nil)
+        var reading = style.values(for: readingBaseline)
+        for item in ReadingBaseline.items { reading.clear(item) }
+        // 跟隨裝置深淺色 and 綁定閱讀主題 pick the built-in background by themselves, and
+        // would put theirs back on the next appearance change.
+        let background = (readerFollowSystemTheme || appearanceBindReaderTheme) ? nil : reading.readerTheme
+        reading.readerTheme = background
+        reading.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, true) })
+        reading.readingStyleID = style.id
+        if let background {
+            // The writer stores the built-in background without the edit the reader
+            // would record for it. Recorded first: the writer wears the setup again
+            // for the rows on 自動, and would put the stored background back.
+            recordReadingSettingEdit { $0.readerTheme = background }
         }
+        try writeReadingSettings(reading, origin: .userImport)
     }
 
-    func hasBuiltInReadingStyleOverride(id: String) -> Bool {
-        builtInReadingStyleOverrides[id] != nil
-    }
-
-    /// Saves the current on-screen reading setup as an explicit override for a built-in
-    /// style (e.g. 网文 / 出版). All `automaticItems` are cleared so switching books never
-    /// resets the typography back to each book's baseline defaults.
-    private static let decoupledWebStyleID = "builtin.zhHans.web"
-
-    /// Clears reading background, font family, and font weight fields so the 网文 style
-    /// never overwrites the reader's active background, typeface, or weight/boldness.
+    /// Clears reading background, font family, and font weight fields so custom styles
+    /// only save and apply typography/layout without changing the active background or font.
     private static func stripBackgroundAndFont(from values: inout AppearanceThemeReadingSettings) {
         values.fontPostScript = nil
         values.isBold = nil
@@ -62,96 +61,12 @@ extension GlobalSettings {
         values.customBackground = nil
     }
 
-    func saveCurrentReadingSetupAsBuiltInOverride(id: String) {
-        var values = currentReadingSettingsSnapshot()
-        values.customBackground = nil
-        let isDecoupledWeb = (id == Self.decoupledWebStyleID)
-        if isDecoupledWeb {
-            Self.stripBackgroundAndFont(from: &values)
-        }
-        values.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, false) })
-        values.readingStyleID = id
-
-        var overrides = builtInReadingStyleOverrides
-        overrides[id] = values
-        builtInReadingStyleOverrides = overrides
-
-        readerAutomaticItems = []
-        readerReadingStyleID = id
-        if isDecoupledWeb {
-            try? writeReadingSettings(values, origin: .userImport)
-        } else {
-            recordReadingSettingEdit { $0 = values }
-        }
-    }
-
-    /// Removes the user's override for a built-in style, restoring shipped defaults.
-    /// If that style is currently applied, re-applies the default version immediately.
-    func resetBuiltInReadingStyleOverride(id: String) {
-        var overrides = builtInReadingStyleOverrides
-        guard overrides.removeValue(forKey: id) != nil else { return }
-        builtInReadingStyleOverrides = overrides
-        if readerReadingStyleID == id, let builtIn = ReadingStyleLibrary.builtIn(id: id) {
-            try? applyReadingStyle(builtIn)
-        }
-    }
-
-    /// A built-in style: uses the user's saved override verbatim when present (explicit
-    /// values, no baseline reset on book switch); otherwise applies the shipped style.
-    func applyReadingStyle(_ style: BuiltInReadingStyle) throws {
-        rememberSetupBeforeStyle()
-        let isDecoupledWeb = (style.id == Self.decoupledWebStyleID)
-        if let override = builtInReadingStyleOverrides[style.id] {
-            var reading = override
-            if isDecoupledWeb {
-                Self.stripBackgroundAndFont(from: &reading)
-            } else {
-                let background = (readerFollowSystemTheme || appearanceBindReaderTheme) ? nil : reading.readerTheme
-                reading.readerTheme = background
-                if let background {
-                    recordReadingSettingEdit { $0.readerTheme = background }
-                }
-            }
-            reading.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, false) })
-            reading.readingStyleID = style.id
-            readerAutomaticItems = []
-            try writeReadingSettings(reading, origin: .userImport)
-            return
-        }
-        if let family = style.downloadableFamily {
-            // A system face iOS fetches on demand. Until it arrives the text is drawn in
-            // the default one; the reader lays out again when `CJKFontInstaller` posts.
-            CJKFontInstaller.shared.ensure(family)
-        }
-        var reading = style.values(for: readingBaseline)
-        for item in ReadingBaseline.items { reading.clear(item) }
-        if isDecoupledWeb {
-            Self.stripBackgroundAndFont(from: &reading)
-        } else {
-            // 跟隨裝置深淺色 and 綁定閱讀主題 pick the built-in background by themselves, and
-            // would put theirs back on the next appearance change.
-            let background = (readerFollowSystemTheme || appearanceBindReaderTheme) ? nil : reading.readerTheme
-            reading.readerTheme = background
-            if let background {
-                // The writer stores the built-in background without the edit the reader
-                // would record for it. Recorded first: the writer wears the setup again
-                // for the rows on 自動, and would put the stored background back.
-                recordReadingSettingEdit { $0.readerTheme = background }
-            }
-        }
-        reading.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, true) })
-        reading.readingStyleID = style.id
-        try writeReadingSettings(reading, origin: .userImport)
-    }
-
-    /// A saved style: every row it holds, as the numbers it was saved with.
+    /// A saved style: every typography/layout row it holds, without touching background or font.
     func applyReadingStyle(_ style: ReadingStyle) throws {
         rememberSetupBeforeStyle()
-        if let background = style.values.readerTheme {
-            // As above: the writer does not record the built-in background itself.
-            recordReadingSettingEdit { $0.readerTheme = background }
-        }
-        try writeReadingSettings(style.values, origin: .userImport)
+        var reading = style.values
+        Self.stripBackgroundAndFont(from: &reading)
+        try writeReadingSettings(reading, origin: .userImport)
     }
 
     // MARK: - 未套用
@@ -188,14 +103,19 @@ extension GlobalSettings {
     func removeReadingStyle() throws {
         guard let id = readerReadingStyleID else { return }
         var rows: Set<ReadingSettingsScopeItem>
-        if let builtIn = ReadingStyleLibrary.builtIn(id: id), builtInReadingStyleOverrides[id] == nil {
+        let isCustomStyle: Bool
+        if let builtIn = ReadingStyleLibrary.builtIn(id: id) {
             rows = ReadingBaseline.items.union(builtIn.values(for: readingBaseline).items)
+            isCustomStyle = false
         } else {
             rows = Set(ReadingSettingsScopeItem.allCases)
+            isCustomStyle = true
         }
         rows.remove(.readingStyle)
         var restored = (setupBeforeReadingStyle ?? AppearanceThemeReadingSettings()).restricted(to: rows)
-        if readerFollowSystemTheme || appearanceBindReaderTheme {
+        if isCustomStyle {
+            Self.stripBackgroundAndFont(from: &restored)
+        } else if readerFollowSystemTheme || appearanceBindReaderTheme {
             // The built-in background is the appearance's to pick, as when a style is applied.
             restored.readerTheme = nil
         }
@@ -213,14 +133,14 @@ extension GlobalSettings {
         guard let id = readerReadingStyleID else { return false }
         var shown = currentReadingSettingsSnapshot()
         var expected: AppearanceThemeReadingSettings
-        if let override = builtInReadingStyleOverrides[id] {
-            expected = override
-        } else if let builtIn = ReadingStyleLibrary.builtIn(id: id) {
+        if let builtIn = ReadingStyleLibrary.builtIn(id: id) {
             guard ReadingBaseline.items.isSubset(of: readerAutomaticItems) else { return true }
             expected = builtIn.values(for: readingBaseline)
             for item in ReadingBaseline.items { expected.clear(item) }
         } else if let custom = customReadingStyles.first(where: { $0.id == id }) {
             expected = custom.values
+            Self.stripBackgroundAndFont(from: &expected)
+            Self.stripBackgroundAndFont(from: &shown)
         } else {
             return false
         }
@@ -238,7 +158,7 @@ extension GlobalSettings {
     @discardableResult
     func saveCurrentReadingSetupAsStyle(named name: String) -> ReadingStyle {
         var values = currentReadingSettingsSnapshot()
-        values.customBackground = nil
+        Self.stripBackgroundAndFont(from: &values)
         values.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, false) })
         let style = ReadingStyle(name: name, values: values)
         var stored = style
@@ -247,9 +167,7 @@ extension GlobalSettings {
 
         readerAutomaticItems = []
         readerReadingStyleID = stored.id
-        // Whole, not only the flags: the stored fields of a row that was on 自動 date from
-        // before it was, and are what an explicit row wears.
-        recordReadingSettingEdit { $0 = stored.values }
+        try? writeReadingSettings(stored.values, origin: .userImport)
         return stored
     }
 
@@ -297,8 +215,4 @@ extension GlobalSettings {
         persistBookReadingOverride?(bookReadingOverride)
         if !isOwn { synchronizeReadingSettings() }
     }
-}
-
-extension Notification.Name {
-    static let builtInReadingStyleOverridesDidChange = Notification.Name("yd_builtin_reading_style_overrides_did_change")
 }
