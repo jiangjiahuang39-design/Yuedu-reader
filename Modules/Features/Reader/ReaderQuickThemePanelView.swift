@@ -238,6 +238,7 @@ struct ReaderQuickThemePanelView: View {
     @State private var selectedTab: ReaderPanelTab = .theme
     @State private var backgroundEditor: ReaderBackgroundEditorRoute?
     @State private var isDraggingBrightness = false
+    @State private var builtInOverrideVersion: Int = 0
     @Namespace private var tabNamespace
 
     /// Slimmer fixed height now that header title and morning auto-disable moved out.
@@ -750,10 +751,13 @@ struct ReaderQuickThemePanelView: View {
 
                         ForEach(ReadingStyleActions.builtInGroups, id: \.language) { group in
                             ForEach(group.styles) { style in
+                                let _ = builtInOverrideVersion
+                                let isOverridden = settings.hasBuiltInReadingStyleOverride(id: style.id)
                                 styleChip(
                                     title: style.name,
                                     selected: settings.readerReadingStyleID == style.id,
-                                    locked: !subscriptionStore.hasAccess(.readingStyles)
+                                    locked: !subscriptionStore.hasAccess(.readingStyles),
+                                    isOverridden: isOverridden
                                 ) {
                                     ReadingStyleActions.apply(
                                         styleID: style.id,
@@ -761,10 +765,27 @@ struct ReaderQuickThemePanelView: View {
                                         onOpenPaywall: { onOpenPaywall?($0) }
                                     )
                                 }
+                                .contextMenu {
+                                    Button {
+                                        settings.saveCurrentReadingSetupAsBuiltInOverride(id: style.id)
+                                    } label: {
+                                        Label("用当前设置覆盖「\(style.name)」", systemImage: "square.and.arrow.down")
+                                    }
+                                    if isOverridden {
+                                        Button(role: .destructive) {
+                                            settings.resetBuiltInReadingStyleOverride(id: style.id)
+                                        } label: {
+                                            Label("恢复默认设置", systemImage: "arrow.counterclockwise")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                     .padding(.vertical, 1)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .builtInReadingStyleOverridesDidChange)) { _ in
+                    builtInOverrideVersion += 1
                 }
             }
 
@@ -896,6 +917,7 @@ struct ReaderQuickThemePanelView: View {
         title: String,
         selected: Bool,
         locked: Bool,
+        isOverridden: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -904,6 +926,11 @@ struct ReaderQuickThemePanelView: View {
                 Text(title)
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
+                if isOverridden {
+                    Circle()
+                        .fill(palette.accent)
+                        .frame(width: 4, height: 4)
+                }
                 if locked {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 10))
