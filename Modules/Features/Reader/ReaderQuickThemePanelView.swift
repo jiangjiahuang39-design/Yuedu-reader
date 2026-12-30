@@ -237,6 +237,7 @@ struct ReaderQuickThemePanelView: View {
 
     @State private var selectedTab: ReaderPanelTab = .theme
     @State private var backgroundEditor: ReaderBackgroundEditorRoute?
+    @State private var showReadingStylesManager = false
     @State private var isDraggingBrightness = false
     @Namespace private var tabNamespace
 
@@ -298,9 +299,15 @@ struct ReaderQuickThemePanelView: View {
                     onRequestPaywall: { onOpenPaywall?($0) }
                 )
             }
+            .navigationDestination(isPresented: $showReadingStylesManager) {
+                ReadingStylesView(
+                    isProActive: subscriptionStore.hasAccess(.readingStyles),
+                    onOpenPaywall: { onOpenPaywall?($0) }
+                )
+            }
         }
         .presentationDetents(
-            backgroundEditor == nil
+            (backgroundEditor == nil && !showReadingStylesManager)
                 ? [.height(Self.fixedPanelDetentHeight)]
                 : [.large]
         )
@@ -723,17 +730,21 @@ struct ReaderQuickThemePanelView: View {
     private var textTabContent: some View {
         VStack(alignment: .leading, spacing: 11) {
             VStack(alignment: .leading, spacing: 6) {
-                sectionTitle("阅读样式")
+                HStack(spacing: 8) {
+                    sectionTitle("阅读样式")
+                    Spacer()
+                    Button {
+                        showReadingStylesManager = true
+                    } label: {
+                        Text("管理")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(palette.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 2)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        styleChip(
-                            title: localized("ReadingStyle.None"),
-                            selected: settings.readerReadingStyleID == nil,
-                            locked: false
-                        ) {
-                            ReadingStyleActions.remove()
-                        }
-
                         ForEach(ReadingStyleActions.mine) { style in
                             styleChip(
                                 title: style.name,
