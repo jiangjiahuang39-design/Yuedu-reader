@@ -73,6 +73,7 @@ struct ReaderSettingsView: View {
                 // High-frequency appearance/typography/paging controls live in the quick panels;
                 // 更多设置 keeps low-frequency scope, paging/touch zones, decoration, and backup options.
                 Form {
+                    readingStyleSection
                     scopeSection
                     pagingSection
                     readerDecorationSection
