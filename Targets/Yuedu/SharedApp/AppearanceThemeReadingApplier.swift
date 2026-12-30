@@ -527,11 +527,7 @@ extension GlobalSettings {
         assign(\.readerBottomJustify, reading.bottomJustify)
         assign(\.pageTurnStyle, reading.pageTurnStyle.flatMap(PageTurnStyle.init(rawValue:)))
         assign(\.scrollMode, reading.scrollMode)
-        let tracePrevWM = readerWritingMode.rawValue
         assign(\.readerWritingMode, reading.writingMode.flatMap(ReaderWritingMode.init(rawValue:)))
-        if reading.writingMode != nil || reading.readingStyleID != nil {
-            AppLogger.info("[StyleTrace] writeReadingSettings wm incoming=\(reading.writingMode ?? "nil") \(tracePrevWM)->\(readerWritingMode.rawValue) styleID=\(reading.readingStyleID ?? "nil") origin=\(origin)")
-        }
         assign(\.readerHeaderVisible, reading.headerVisible)
         assign(\.readerFooterVisible, reading.footerVisible)
         assign(\.readerHeaderTopPadding, reading.headerTopPadding)
@@ -652,10 +648,6 @@ extension GlobalSettings {
         }
         // Rows an import or another device left on 自動 arrived with that device's
         // numbers; this one sets them for its own book.
-        if returnsToAutomatic {
-            AppLogger.info("[StyleTrace] writeReadingSettings returnsToAutomatic=true beforeSyncWM=\(readerWritingMode.rawValue) styleID=\(readerReadingStyleID ?? "nil")")
-            synchronizeReadingSettings()
-            AppLogger.info("[StyleTrace] writeReadingSettings afterSyncWM=\(readerWritingMode.rawValue) styleID=\(readerReadingStyleID ?? "nil")")
-        }
+        if returnsToAutomatic { synchronizeReadingSettings() }
     }
 }
