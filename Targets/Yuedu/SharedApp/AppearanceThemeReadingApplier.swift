@@ -530,7 +530,7 @@ extension GlobalSettings {
         let tracePrevWM = readerWritingMode.rawValue
         assign(\.readerWritingMode, reading.writingMode.flatMap(ReaderWritingMode.init(rawValue:)))
         if reading.writingMode != nil || reading.readingStyleID != nil {
-            AppLogger.render("[StyleTrace] writeReadingSettings wm incoming=\(reading.writingMode ?? "nil") \(tracePrevWM)->\(readerWritingMode.rawValue) styleID=\(reading.readingStyleID ?? "nil") origin=\(origin)")
+            AppLogger.info("[StyleTrace] writeReadingSettings wm incoming=\(reading.writingMode ?? "nil") \(tracePrevWM)->\(readerWritingMode.rawValue) styleID=\(reading.readingStyleID ?? "nil") origin=\(origin)")
         }
         assign(\.readerHeaderVisible, reading.headerVisible)
         assign(\.readerFooterVisible, reading.footerVisible)
@@ -653,9 +653,9 @@ extension GlobalSettings {
         // Rows an import or another device left on 自動 arrived with that device's
         // numbers; this one sets them for its own book.
         if returnsToAutomatic {
-            AppLogger.render("[StyleTrace] writeReadingSettings returnsToAutomatic=true beforeSyncWM=\(readerWritingMode.rawValue) styleID=\(readerReadingStyleID ?? "nil")")
+            AppLogger.info("[StyleTrace] writeReadingSettings returnsToAutomatic=true beforeSyncWM=\(readerWritingMode.rawValue) styleID=\(readerReadingStyleID ?? "nil")")
             synchronizeReadingSettings()
-            AppLogger.render("[StyleTrace] writeReadingSettings afterSyncWM=\(readerWritingMode.rawValue) styleID=\(readerReadingStyleID ?? "nil")")
+            AppLogger.info("[StyleTrace] writeReadingSettings afterSyncWM=\(readerWritingMode.rawValue) styleID=\(readerReadingStyleID ?? "nil")")
         }
     }
 }
