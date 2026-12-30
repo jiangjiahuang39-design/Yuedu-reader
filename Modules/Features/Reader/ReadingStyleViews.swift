@@ -414,6 +414,16 @@ struct ReadingStylesView: View {
                     SettingsRowLabel(localized("ReadingStyle.Remove"), systemImage: "xmark.circle")
                 }
             }
+            if let id = settings.readerReadingStyleID,
+               let custom = settings.customReadingStyles.first(where: { $0.id == id }),
+               settings.isReadingStyleModified {
+                Button {
+                    settings.updateCustomReadingStyle(id: custom.id)
+                } label: {
+                    SettingsRowLabel("更新“\(custom.name)”",
+                                     systemImage: "square.and.arrow.down")
+                }
+            }
             if let name = settings.appliedReadingStyleName, settings.isReadingStyleModified {
                 Button {
                     restoreAppliedStyle()
@@ -444,11 +454,36 @@ struct ReadingStylesView: View {
                         Label(localized("刪除"), systemImage: "trash")
                     }
                     Button {
+                        settings.updateCustomReadingStyle(id: style.id)
+                    } label: {
+                        Label("用当前设置更新", systemImage: "square.and.arrow.down")
+                    }
+                    .tint(DSColor.accent)
+                    Button {
                         renamingStyleID = style.id
                         styleName = style.name
                         showingSavePrompt = true
                     } label: {
                         Label(localized("重新命名"), systemImage: "pencil")
+                    }
+                }
+                .contextMenu {
+                    Button {
+                        settings.updateCustomReadingStyle(id: style.id)
+                    } label: {
+                        Label("用当前设置更新", systemImage: "square.and.arrow.down")
+                    }
+                    Button {
+                        renamingStyleID = style.id
+                        styleName = style.name
+                        showingSavePrompt = true
+                    } label: {
+                        Label(localized("重新命名"), systemImage: "pencil")
+                    }
+                    Button(role: .destructive) {
+                        settings.deleteCustomReadingStyle(id: style.id)
+                    } label: {
+                        Label(localized("刪除"), systemImage: "trash")
                     }
                 }
             }
@@ -468,7 +503,7 @@ struct ReadingStylesView: View {
         } header: {
             Text(localized("ReadingStyle.Mine")).foregroundStyle(DSColor.textSecondary)
         } footer: {
-            Text(localized("ReadingStyle.Mine.Footer")).dsSectionFooter()
+            Text("只保存当前排版参数（字号、间距、页边距、排版方向等），不绑定背景与字体，仅保存在这台设备。").dsSectionFooter()
         }
         .interfaceSectionSurface()
     }
