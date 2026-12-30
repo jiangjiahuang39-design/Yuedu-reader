@@ -1086,6 +1086,7 @@ struct ReaderTypographyPanelView: View {
     let readerTheme: ReaderTheme
     var readerSafeTop: CGFloat = 0
     var readerSafeBottom: CGFloat = 0
+    var usesPublicationFontDefault: Bool = false
 
     @Bindable private var settings = GlobalSettings.shared
     @StateObject private var readerConfig = ReaderConfig.shared
