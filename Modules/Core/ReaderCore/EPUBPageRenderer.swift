@@ -1045,6 +1045,7 @@ final class EPUBPageRenderer: ObservableObject {
               let context = refreshTransactions.removeValue(forKey: transactionID)
         else { return }
 
+        CrashContext.breadcrumb("refresh.finish tx=\(transactionID) outcome=\(outcome)")
         pendingVisibleRefreshCommit = nil
         switch outcome {
         case .applied:
@@ -1080,15 +1081,16 @@ final class EPUBPageRenderer: ObservableObject {
            engine.renderSize == request.viewportSize,
            request.viewportSize.width > 0,
            request.viewportSize.height > 0 {
-            AppLogger.info("[StyleTrace] refresh.skipIdentical transaction=\(transactionID) wm=\(request.settings.writingMode.rawValue) font=\(request.settings.fontPostScriptName ?? "nil")")
+            CrashContext.breadcrumb("refresh.skip tx=\(transactionID) wm=\(request.settings.writingMode) font=\(request.settings.fontPostScriptName ?? "nil")")
             continuation.resume(returning: .completed(transactionID: transactionID))
             return
         }
         // Into the Crashlytics log too: crashlytics db641b67 showed spine 0 laid out again
         // every ~4 s and nothing said which refresh asked for it.
         let refreshLine = "refresh transaction=\(transactionID) intent=\(request.intent) mode=\(request.mode) "
-            + "spine=\(request.position.spineIndex) wm=\(request.settings.writingMode.rawValue) font=\(request.settings.fontPostScriptName ?? "nil") "
-            + "viewport=\(request.viewportSize) insets=\(request.settings.contentInsets)"
+            + "spine=\(request.position.spineIndex) wm=\(request.settings.writingMode) "
+            + "font=\(request.settings.fontPostScriptName ?? "nil") viewport=\(request.viewportSize) "
+            + "insets=\(request.settings.contentInsets)"
         AppLogger.render(refreshLine)
         CrashContext.breadcrumb(refreshLine)
 
@@ -1204,6 +1206,7 @@ final class EPUBPageRenderer: ObservableObject {
                 refreshTransactions.removeValue(forKey: previousCommitID)
             }
             refreshTransactions[transactionID] = currentContext
+            CrashContext.breadcrumb("refresh.commit tx=\(transactionID) wm=\(currentContext.request.settings.writingMode) font=\(currentContext.request.settings.fontPostScriptName ?? "nil") spine=\(currentContext.request.position.spineIndex)")
             pendingVisibleRefreshCommit = ReaderVisibleRefreshCommit(
                 transactionID: transactionID,
                 mode: currentContext.request.mode,
