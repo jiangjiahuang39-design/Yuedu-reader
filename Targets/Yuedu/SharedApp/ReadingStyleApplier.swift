@@ -37,7 +37,7 @@ extension GlobalSettings {
         reading.readerTheme = background
         reading.automaticItems = Dictionary(uniqueKeysWithValues: ReadingBaseline.items.map { ($0.rawValue, true) })
         reading.readingStyleID = style.id
-        AppLogger.render("[StyleTrace] applyBuiltIn.begin target=\(style.id) targetWriting=\(reading.writingMode ?? "nil") targetFont=\(reading.fontPostScript ?? "nil") prevStyle=\(readerReadingStyleID ?? "nil") prevWriting=\(readerWritingMode.rawValue) prevFont=\(selectedReaderFontPostScript ?? "nil")")
+        AppLogger.info("[StyleTrace] applyBuiltIn.begin target=\(style.id) targetWriting=\(reading.writingMode ?? "nil") targetFont=\(reading.fontPostScript ?? "nil") prevStyle=\(readerReadingStyleID ?? "nil") prevWriting=\(readerWritingMode.rawValue) prevFont=\(selectedReaderFontPostScript ?? "nil")")
         if let background {
             // The writer stores the built-in background without the edit the reader
             // would record for it. Recorded first: the writer wears the setup again
@@ -45,7 +45,7 @@ extension GlobalSettings {
             recordReadingSettingEdit { $0.readerTheme = background }
         }
         try writeReadingSettings(reading, origin: .userImport)
-        AppLogger.render("[StyleTrace] applyBuiltIn.end target=\(style.id) nowStyle=\(readerReadingStyleID ?? "nil") nowWriting=\(readerWritingMode.rawValue) nowFont=\(selectedReaderFontPostScript ?? "nil")")
+        AppLogger.info("[StyleTrace] applyBuiltIn.end target=\(style.id) nowStyle=\(readerReadingStyleID ?? "nil") nowWriting=\(readerWritingMode.rawValue) nowFont=\(selectedReaderFontPostScript ?? "nil")")
     }
 
     /// Clears reading background, font family, and font weight fields so custom styles
@@ -68,9 +68,9 @@ extension GlobalSettings {
         rememberSetupBeforeStyle()
         var reading = style.values
         Self.stripBackgroundAndFont(from: &reading)
-        AppLogger.render("[StyleTrace] applyCustom.begin target=\(style.id) targetWriting=\(reading.writingMode ?? "nil") prevStyle=\(readerReadingStyleID ?? "nil") prevWriting=\(readerWritingMode.rawValue)")
+        AppLogger.info("[StyleTrace] applyCustom.begin target=\(style.id) targetWriting=\(reading.writingMode ?? "nil") prevStyle=\(readerReadingStyleID ?? "nil") prevWriting=\(readerWritingMode.rawValue)")
         try writeReadingSettings(reading, origin: .userImport)
-        AppLogger.render("[StyleTrace] applyCustom.end target=\(style.id) nowStyle=\(readerReadingStyleID ?? "nil") nowWriting=\(readerWritingMode.rawValue)")
+        AppLogger.info("[StyleTrace] applyCustom.end target=\(style.id) nowStyle=\(readerReadingStyleID ?? "nil") nowWriting=\(readerWritingMode.rawValue)")
     }
 
     // MARK: - 未套用
