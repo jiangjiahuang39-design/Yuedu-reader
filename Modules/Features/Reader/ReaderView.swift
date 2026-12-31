@@ -567,11 +567,11 @@ struct ReaderView: View {
                 return
             }
 
-            withAnimation(.easeInOut(duration: 0.20)) {
+            withAnimation(.easeOut(duration: 0.28)) {
                 writingModeSnapshotOpacity = 0
             }
             writingModeSnapshotClearTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 220_000_000)
+                try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled, !writingModeSnapshotActive else { return }
                 writingModeSnapshotView = nil
                 writingModeSnapshotClearTask = nil
@@ -2678,6 +2678,7 @@ struct ReaderView: View {
 
             if let snapshot = writingModeSnapshotView {
                 WritingModeSnapshotOverlay(snapshot: snapshot)
+                    .blur(radius: CGFloat((1.0 - writingModeSnapshotOpacity) * 1.5))
                     .opacity(writingModeSnapshotOpacity)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
