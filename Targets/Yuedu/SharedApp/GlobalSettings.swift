@@ -4318,9 +4318,7 @@ class GlobalSettings {
 
     @discardableResult
     func importGlobalFont(from url: URL) throws -> UserFontInfo {
-        let info = try importUserFont(from: url)
-        selectedGlobalFontPostScript = info.postScriptName
-        return info
+        try importUserFont(from: url)
     }
 
     @MainActor
