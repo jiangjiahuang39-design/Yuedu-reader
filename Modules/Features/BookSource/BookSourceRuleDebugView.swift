@@ -1459,6 +1459,10 @@ private struct SelectableKeyValueTextView: UIViewRepresentable {
 
 private struct SelectableAttributedTextView: UIViewRepresentable {
     let attributedText: NSAttributedString
+    var scrollToRange: NSRange? = nil
+    var scrollToken: Int = 0
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()
@@ -1474,9 +1478,23 @@ private struct SelectableAttributedTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
+        let currentOffset = uiView.contentOffset
         if uiView.attributedText != attributedText {
             uiView.attributedText = attributedText
+            uiView.setContentOffset(currentOffset, animated: false)
         }
+        if context.coordinator.lastScrollToken != scrollToken {
+            context.coordinator.lastScrollToken = scrollToken
+            if let range = scrollToRange,
+               range.location != NSNotFound,
+               range.location + range.length <= uiView.textStorage.length {
+                uiView.scrollRangeToVisible(range)
+            }
+        }
+    }
+
+    final class Coordinator {
+        var lastScrollToken: Int = 0
     }
 }
 
@@ -1487,8 +1505,13 @@ private struct DebugFullTextSheetView: View {
     let onCopy: (String) -> Void
     let onDismiss: () -> Void
 
-    @State private var renderedAttributed: NSAttributedString?
+    @State private var baseAttributed: NSAttributedString?
+    @State private var displayAttributed: NSAttributedString?
     @State private var copyableText: String
+    @State private var searchQuery: String = ""
+    @State private var matchRanges: [NSRange] = []
+    @State private var activeMatchIndex: Int = 0
+    @State private var scrollToken: Int = 0
 
     init(
         title: String,
@@ -1505,20 +1528,85 @@ private struct DebugFullTextSheetView: View {
         _copyableText = State(initialValue: rawText)
     }
 
+    private var activeScrollRange: NSRange? {
+        guard matchRanges.indices.contains(activeMatchIndex) else { return nil }
+        return matchRanges[activeMatchIndex]
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if isSourceCode {
-                    VStack(spacing: 0) {
-                        if let rendered = renderedAttributed {
-                            SelectableAttributedTextView(attributedText: rendered)
-                                .background(Color(uiColor: .systemBackground))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .stroke(Color.blue.opacity(0.45), lineWidth: 1)
-                                )
-                                .padding(12)
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField(localized("搜索關鍵字…"), text: $searchQuery)
+                                    .font(DSFont.caption)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .submitLabel(.search)
+                                    .onSubmit { jumpMatch(delta: 1) }
+                                if !searchQuery.isEmpty {
+                                    Button {
+                                        searchQuery = ""
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                            )
+
+                            if !searchQuery.isEmpty {
+                                Text(matchRanges.isEmpty ? "0/0" : "\(activeMatchIndex + 1)/\(matchRanges.count)")
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .frame(minWidth: 38)
+
+                                Button { jumpMatch(delta: -1) } label: {
+                                    Image(systemName: "chevron.up")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(matchRanges.isEmpty)
+
+                                Button { jumpMatch(delta: 1) } label: {
+                                    Image(systemName: "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(matchRanges.isEmpty)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+
+                        if let rendered = displayAttributed {
+                            SelectableAttributedTextView(
+                                attributedText: rendered,
+                                scrollToRange: activeScrollRange,
+                                scrollToken: scrollToken
+                            )
+                            .background(Color(uiColor: .systemBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(Color.blue.opacity(0.45), lineWidth: 1)
+                            )
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 12)
                         } else {
                             ProgressView(localized("正在排版…"))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1558,8 +1646,60 @@ private struct DebugFullTextSheetView: View {
                     DebugSourceHighlighter.formatAndHighlight(input)
                 }.value
                 self.copyableText = result.plainText
-                self.renderedAttributed = result.attributed
+                self.baseAttributed = result.attributed
+                self.applySearchHighlights(query: searchQuery, jumpToFirst: false)
             }
+            .onChange(of: searchQuery) { _, newValue in
+                applySearchHighlights(query: newValue, jumpToFirst: true)
+            }
+        }
+    }
+
+    private func jumpMatch(delta: Int) {
+        guard !matchRanges.isEmpty else { return }
+        activeMatchIndex = (activeMatchIndex + delta + matchRanges.count) % matchRanges.count
+        applySearchHighlights(query: searchQuery, jumpToFirst: false, scrollToActive: true)
+    }
+
+    private func applySearchHighlights(query: String, jumpToFirst: Bool, scrollToActive: Bool = false) {
+        guard let base = baseAttributed else { return }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            matchRanges = []
+            activeMatchIndex = 0
+            displayAttributed = base
+            return
+        }
+
+        let nsText = base.string as NSString
+        var ranges: [NSRange] = []
+        var searchLocation = 0
+        let length = nsText.length
+        while searchLocation < length {
+            let remaining = NSRange(location: searchLocation, length: length - searchLocation)
+            let found = nsText.range(of: trimmed, options: [.caseInsensitive], range: remaining)
+            if found.location == NSNotFound { break }
+            ranges.append(found)
+            searchLocation = found.location + max(found.length, 1)
+            if ranges.count >= 500 { break }
+        }
+
+        matchRanges = ranges
+        if jumpToFirst {
+            activeMatchIndex = 0
+        } else if activeMatchIndex >= ranges.count {
+            activeMatchIndex = max(0, ranges.count - 1)
+        }
+
+        let mutable = NSMutableAttributedString(attributedString: base)
+        let matchBG = UIColor.systemYellow.withAlphaComponent(0.35)
+        let activeBG = UIColor.systemOrange.withAlphaComponent(0.6)
+        for (idx, range) in ranges.enumerated() {
+            mutable.addAttribute(.backgroundColor, value: idx == activeMatchIndex ? activeBG : matchBG, range: range)
+        }
+        displayAttributed = mutable
+        if (jumpToFirst || scrollToActive) && !ranges.isEmpty {
+            scrollToken += 1
         }
     }
 }
