@@ -423,15 +423,24 @@ struct BookSourceRuleDebugView: View {
 
     @ViewBuilder
     private var subTabContent: some View {
-        switch resultTab {
-        case .result:
-            resultTabView
-        case .process:
-            processTabView
-        case .network:
-            networkTabView
-        case .ruleDef:
-            ruleDefinitionEditView
+        Group {
+            switch resultTab {
+            case .result:
+                resultTabView
+            case .process:
+                processTabView
+            case .network:
+                networkTabView
+            case .ruleDef:
+                ruleDefinitionEditView
+            }
+        }
+        .background(OutsideTapSelectionDismisser())
+        .onChange(of: selectedTab) { _, _ in
+            DebugTextSelectionHelper.clearActiveSelection()
+        }
+        .onChange(of: resultTab) { _, _ in
+            DebugTextSelectionHelper.clearActiveSelection()
         }
     }
 
@@ -712,11 +721,7 @@ struct BookSourceRuleDebugView: View {
                             SelectableProcessTextView(
                                 text: summaryText,
                                 isScrollEnabled: false,
-                                contentInset: UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
-                            )
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color(uiColor: .secondarySystemBackground))
+                                contentInset: UIEdgeInsets(top: 2, left: 0, bottom: 4, right: 0)
                             )
                         }
                         .padding(.vertical, 4)
@@ -1697,6 +1702,104 @@ private enum DebugSourceHighlighter {
             if r.location != NSNotFound {
                 attr.addAttribute(.foregroundColor, value: color, range: r)
             }
+        }
+    }
+}
+
+
+private enum DebugTextSelectionHelper {
+    @MainActor
+    static func clearActiveSelection(exceptTapAt pointInWindow: CGPoint? = nil, in window: UIWindow? = nil) {
+        let targetWindow = window ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        guard let root = targetWindow?.rootViewController?.view else { return }
+        if let tv = findActiveSelectableTextView(in: root) {
+            if let pt = pointInWindow, let targetWindow {
+                let localPt = tv.convert(pt, from: targetWindow)
+                if tv.bounds.contains(localPt) {
+                    return
+                }
+            }
+            tv.selectedTextRange = nil
+            tv.resignFirstResponder()
+        }
+    }
+
+    @MainActor
+    private static func findActiveSelectableTextView(in view: UIView) -> UITextView? {
+        if let tv = view as? UITextView, tv.isSelectable, !tv.isEditable {
+            if tv.isFirstResponder || (tv.selectedTextRange.map { !$0.isEmpty } ?? false) {
+                return tv
+            }
+        }
+        for sub in view.subviews {
+            if let found = findActiveSelectableTextView(in: sub) {
+                return found
+            }
+        }
+        return nil
+    }
+}
+
+private struct OutsideTapSelectionDismisser: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: .zero)
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            context.coordinator.attachIfNeeded(to: uiView.window)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private weak var attachedWindow: UIWindow?
+        private var recognizer: UITapGestureRecognizer?
+
+        func attachIfNeeded(to window: UIWindow?) {
+            guard let window, attachedWindow !== window else { return }
+            detach()
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            window.addGestureRecognizer(tap)
+            attachedWindow = window
+            recognizer = tap
+        }
+
+        func detach() {
+            if let window = attachedWindow, let recognizer {
+                window.removeGestureRecognizer(recognizer)
+            }
+            attachedWindow = nil
+            recognizer = nil
+        }
+
+        @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard let window = attachedWindow else { return }
+            let location = gesture.location(in: window)
+            Task { @MainActor in
+                DebugTextSelectionHelper.clearActiveSelection(exceptTapAt: location, in: window)
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
         }
     }
 }
