@@ -77,7 +77,10 @@ struct DebugProcessStep: Identifiable {
         ))
         var lines = ["[\(time)] \(title)"]
         if !rule.isEmpty { lines.append("⎡ \(rule)") }
-        if !result.isEmpty { lines.append("⎣ \(result)") }
+        if !result.isEmpty {
+            if !rule.isEmpty { lines.append("") }
+            lines.append("⎣ \(result)")
+        }
         return lines.joined(separator: "\n")
     }
 }
@@ -328,7 +331,7 @@ final class BookSourceDebugEngine: ObservableObject {
                           書名: \(book.name)
                           作者: \(book.author)
                           封面: \(book.coverUrl)
-                          簡介: \(book.intro.prefix(200))
+                          簡介: \(book.intro)
                           目錄URL: \(book.tocUrl)
                           """)
             } catch {
@@ -737,7 +740,7 @@ private final class SingleItemProcessTracker: @unchecked Sendable {
                         timestamp: Date(),
                         title: "執行書源列表規則（\(pending.type)，\(pending.length) 字符）",
                         rule: "",
-                        result: String(pending.preview.prefix(300)),
+                        result: pending.preview,
                         isError: false,
                         isWarning: false
                     ))
@@ -760,7 +763,7 @@ private final class SingleItemProcessTracker: @unchecked Sendable {
                     timestamp: Date(),
                     title: "執行書源列表規則（\(type)，\(length) 字符）",
                     rule: "",
-                    result: String(preview.prefix(300)),
+                    result: preview,
                     isError: false,
                     isWarning: false
                 ))
