@@ -1407,11 +1407,14 @@ final class CoreTextPageEngine: PageRenderingProvider, LinkNavigationProviding, 
 
     func invalidateLayout(
         newSize: CGSize,
-        ensuringSpine spineIndex: Int?
+        ensuringSpine spineIndex: Int?,
+        cancelsPendingWork: Bool = true
     ) async {
         AppLogger.render("[FlipTrace] invalidateLayout newSize=\(newSize) oldSize=\(renderSize) loaded=\(_layouts.keys.sorted()) pending=\(preloadTasks.keys.sorted())")
         let restorePosition: CoreTextReadingPosition? = readingAnchor
-        cancelPendingWork()
+        if cancelsPendingWork || !preloadTasks.isEmpty {
+            cancelPendingWork()
+        }
         nextLayoutInvalidationOperationID &+= 1
         let operationID = nextLayoutInvalidationOperationID
         activeLayoutInvalidationOperationID = operationID
