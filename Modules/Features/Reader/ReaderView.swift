@@ -533,7 +533,7 @@ struct ReaderView: View {
         writingModeSnapshotOpacity = 1
 
         writingModeSnapshotTimeoutTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            try? await Task.sleep(nanoseconds: 900_000_000)
             guard !Task.isCancelled, writingModeSnapshotActive else { return }
             revealWritingModeSnapshot(settleNanoseconds: 0)
         }
@@ -3225,6 +3225,10 @@ struct ReaderView: View {
             selectionObservationLayers
         .onChanged(of: settings.scrollMode) { enabled in
             handleScrollModeChanged(enabled)
+        }
+        .onChanged(of: settings.readingStyleID) { newStyleID in
+            guard !newStyleID.isEmpty, !settings.scrollMode, epubRenderer.engine != nil else { return }
+            beginWritingModeSnapshotFade()
         }
         .onChanged(of: settings.readerWritingMode) { writingMode in
             // Only TXT, online and converted Aozora books follow 排版方向. It also changes
