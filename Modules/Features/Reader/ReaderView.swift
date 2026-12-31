@@ -134,6 +134,9 @@ struct ReaderView: View {
     @State private var tocJumpSequenceTask: Task<Void, Never>?
     @State private var writingModeVeilOpacity: Double = 0
     @State private var writingModeVeilActive = false
+    @State private var writingModeVeilFadeOutDone = false
+    @State private var writingModeVeilRefreshDone = false
+    @State private var writingModeVeilFadeOutTask: Task<Void, Never>?
     @State private var writingModeVeilTimeoutTask: Task<Void, Never>?
     @State private var writingModeVeilRevealTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
@@ -513,20 +516,35 @@ struct ReaderView: View {
     /// cannot part ways (reported 2026-09-30: switched by hand the symbol stayed as it
     /// was, and a change of appearance moved the symbol without the page).
     private func beginWritingModePaperVeil() {
+        writingModeVeilFadeOutTask?.cancel()
         writingModeVeilTimeoutTask?.cancel()
         writingModeVeilRevealTask?.cancel()
         writingModeVeilRevealTask = nil
         writingModeVeilActive = true
+        writingModeVeilRefreshDone = false
+
         if accessibilityReduceMotion {
             writingModeVeilOpacity = 1
+            writingModeVeilFadeOutDone = true
         } else {
-            withAnimation(.easeOut(duration: 0.12)) {
+            writingModeVeilFadeOutDone = false
+            withAnimation(.easeOut(duration: 0.20)) {
                 writingModeVeilOpacity = 1
             }
+            writingModeVeilFadeOutTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled, writingModeVeilActive else { return }
+                writingModeVeilFadeOutDone = true
+                if writingModeVeilRefreshDone {
+                    revealWritingModePaperVeil(settleNanoseconds: 0)
+                }
+            }
         }
+
         writingModeVeilTimeoutTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
             guard !Task.isCancelled, writingModeVeilActive else { return }
+            writingModeVeilFadeOutDone = true
             revealWritingModePaperVeil(settleNanoseconds: 0)
         }
     }
@@ -534,14 +552,22 @@ struct ReaderView: View {
     private func handleWritingModeRefreshFinished(outcome: ReaderVisibleRefreshOutcome) {
         guard writingModeVeilActive else { return }
         if case .applied = outcome {
-            revealWritingModePaperVeil(settleNanoseconds: 35_000_000)
+            writingModeVeilRefreshDone = true
+            if writingModeVeilFadeOutDone {
+                revealWritingModePaperVeil(settleNanoseconds: 35_000_000)
+            }
         } else if epubRenderer.pendingVisibleRefreshCommit == nil {
-            revealWritingModePaperVeil(settleNanoseconds: 0)
+            writingModeVeilRefreshDone = true
+            if writingModeVeilFadeOutDone {
+                revealWritingModePaperVeil(settleNanoseconds: 0)
+            }
         }
     }
 
     private func revealWritingModePaperVeil(settleNanoseconds: UInt64) {
         guard writingModeVeilActive else { return }
+        writingModeVeilFadeOutTask?.cancel()
+        writingModeVeilFadeOutTask = nil
         writingModeVeilTimeoutTask?.cancel()
         writingModeVeilTimeoutTask = nil
         writingModeVeilRevealTask?.cancel()
@@ -551,11 +577,13 @@ struct ReaderView: View {
             }
             guard !Task.isCancelled, writingModeVeilActive else { return }
             writingModeVeilActive = false
+            writingModeVeilFadeOutDone = false
+            writingModeVeilRefreshDone = false
             writingModeVeilRevealTask = nil
             if accessibilityReduceMotion {
                 writingModeVeilOpacity = 0
             } else {
-                withAnimation(.easeIn(duration: 0.16)) {
+                withAnimation(.easeIn(duration: 0.20)) {
                     writingModeVeilOpacity = 0
                 }
             }
@@ -2659,13 +2687,11 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
-            if writingModeVeilOpacity > 0.001 {
-                readerSurfaceBackground
-                    .opacity(writingModeVeilOpacity)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .zIndex(54)
-            }
+            readerSurfaceBackground
+                .opacity(writingModeVeilOpacity)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .zIndex(54)
 
             if tocJumpPaperVeilOpacity > 0.001 || tocJumpWaitingForContent {
                 ZStack {
