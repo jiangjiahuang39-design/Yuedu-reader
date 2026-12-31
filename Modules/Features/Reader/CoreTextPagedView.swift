@@ -965,14 +965,37 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             let write: ReaderStackWrite = externalTargetPosition != nil ? .externalTarget : .appearance
             guard stackWriteGate.request(write) == .performNow else { return }
             let placed = target()
-            if write == .externalTarget, !UIAccessibility.isReduceMotionEnabled {
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = 0.22
-                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                pageViewController.view.layer.add(fade, forKey: "yd.chapterJumpFade")
+            let shouldCrossfade = write == .externalTarget
+                && !UIAccessibility.isReduceMotionEnabled
+                && pageViewController.view.window != nil
+                && !(pageViewController.viewControllers?.isEmpty ?? true)
+                && !isPlaceholderDisplay(placed)
+            let snapshotTag = 987654
+            var oldSnapshot: UIView?
+            if shouldCrossfade {
+                pageViewController.view.viewWithTag(snapshotTag)?.removeFromSuperview()
+                if let snap = pageViewController.view.snapshotView(afterScreenUpdates: false) {
+                    snap.tag = snapshotTag
+                    snap.frame = pageViewController.view.bounds
+                    snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    snap.isUserInteractionEnabled = false
+                    pageViewController.view.addSubview(snap)
+                    oldSnapshot = snap
+                }
             }
-            setPage(placed, on: pageViewController, layoutNow: layoutNow)
+            setPage(placed, on: pageViewController, layoutNow: layoutNow || oldSnapshot != nil)
+            if let snap = oldSnapshot {
+                pageViewController.view.bringSubviewToFront(snap)
+                UIView.animate(
+                    withDuration: 0.22,
+                    delay: 0,
+                    options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    snap.alpha = 0
+                } completion: { _ in
+                    snap.removeFromSuperview()
+                }
+            }
             guard externalTargetPosition != nil else { return }
             guard !isPlaceholderDisplay(placed) else {
                 // The one-shot is spent; `pendingNavigation` still carries the target to
