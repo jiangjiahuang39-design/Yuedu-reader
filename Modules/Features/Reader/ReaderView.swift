@@ -533,7 +533,7 @@ struct ReaderView: View {
         writingModeSnapshotOpacity = 1
 
         writingModeSnapshotTimeoutTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 900_000_000)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, writingModeSnapshotActive else { return }
             revealWritingModeSnapshot(settleNanoseconds: 0)
         }
