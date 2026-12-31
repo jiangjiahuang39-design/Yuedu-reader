@@ -176,16 +176,19 @@ final class MetadataFillRunner {
     /// on (`MetadataFillResult.author`).
     private let nameAuthor: @MainActor (UUID, String) -> Void
     private let now: @MainActor () -> Date
+    private let forceRetryMissingCover: Bool
 
     init(providers: [any MetadataFillProvider], ledger: MetadataFillLedger,
          write: @escaping @MainActor (ImportedMetadata) -> Void,
          nameAuthor: @escaping @MainActor (UUID, String) -> Void = { _, _ in },
-         now: @escaping @MainActor () -> Date = Date.init) {
+         now: @escaping @MainActor () -> Date = Date.init,
+         forceRetryMissingCover: Bool = false) {
         self.providers = providers
         self.ledger = ledger
         self.write = write
         self.nameAuthor = nameAuthor
         self.now = now
+        self.forceRetryMissingCover = forceRetryMissingCover
     }
 
     /// Fills `candidates`, least complete first, until `limit` copies have been asked or the
@@ -233,8 +236,9 @@ final class MetadataFillRunner {
             if let entry = ledger.entry(copyID: copy.copyID, provider: provider.key),
                !entry.shouldAskAgain(inputs: copy.inputs, now: now()) {
                 let shouldRetryMissingCover = wanted.contains(.cover)
-                    && (entry.outcome == .found || entry.outcome == .empty)
-                    && now().timeIntervalSince(entry.at) > MetadataFillLedger.failureRetryInterval
+                    && (forceRetryMissingCover
+                        || ((entry.outcome == .found || entry.outcome == .empty)
+                            && now().timeIntervalSince(entry.at) > MetadataFillLedger.failureRetryInterval))
                 if !shouldRetryMissingCover { continue }
             }
 
