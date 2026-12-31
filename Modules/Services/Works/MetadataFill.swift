@@ -233,7 +233,7 @@ final class MetadataFillRunner {
             if let entry = ledger.entry(copyID: copy.copyID, provider: provider.key),
                !entry.shouldAskAgain(inputs: copy.inputs, now: now()) {
                 let shouldRetryMissingCover = wanted.contains(.cover)
-                    && entry.outcome == .found
+                    && (entry.outcome == .found || entry.outcome == .empty)
                     && now().timeIntervalSince(entry.at) > MetadataFillLedger.failureRetryInterval
                 if !shouldRetryMissingCover { continue }
             }
