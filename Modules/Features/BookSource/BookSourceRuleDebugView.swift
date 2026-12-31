@@ -69,6 +69,7 @@ struct BookSourceRuleDebugView: View {
         let id = UUID()
         let title: String
         let text: String
+        var isSourceCode: Bool = false
     }
 
     init(source: BookSource, initialTab: DebugTab = .search, initialURL: String = "") {
@@ -196,33 +197,18 @@ struct BookSourceRuleDebugView: View {
                 }
             }
             .fullScreenCover(item: $fullTextSheet) { item in
-                NavigationStack {
-                    ScrollView {
-                        Text(item.text)
-                            .font(.system(.footnote, design: .monospaced))
-                            .foregroundStyle(DSColor.textPrimary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
+                DebugFullTextSheetView(
+                    title: item.title,
+                    rawText: item.text,
+                    isSourceCode: item.isSourceCode,
+                    onCopy: { message in
+                        copiedMessage = message
+                        showCopiedAlert = true
+                    },
+                    onDismiss: {
+                        fullTextSheet = nil
                     }
-                    .background(DSColor.background)
-                    .navigationTitle(item.title)
-                    .toolbarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button(localized("關閉")) { fullTextSheet = nil }
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                UIPasteboard.general.string = item.text
-                                copiedMessage = localized("完整內容已複製到剪貼簿。")
-                                showCopiedAlert = true
-                            } label: {
-                                Label(localized("複製"), systemImage: "doc.on.doc")
-                            }
-                        }
-                    }
-                }
+                )
             }
         }
     }
@@ -570,21 +556,7 @@ struct BookSourceRuleDebugView: View {
                 .disabled(book.bookUrl.isEmpty)
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(fields, id: \.0) { label, value in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(label)
-                            .font(DSFont.caption)
-                            .foregroundStyle(DSColor.textSecondary)
-                            .frame(width: 60, alignment: .leading)
-                        Text(value.isEmpty ? localized("（空）") : value)
-                            .font(DSFont.caption)
-                            .foregroundStyle(value.isEmpty ? Color.orange : DSColor.textPrimary)
-                            .textSelection(.enabled)
-                            .lineLimit(4)
-                    }
-                }
-            }
+            SelectableKeyValueTextView(fields: fields)
         }
         .padding(.vertical, 4)
     }
@@ -684,14 +656,22 @@ struct BookSourceRuleDebugView: View {
                     .buttonStyle(.bordered)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(DSColor.background)
+                .padding(.vertical, 10)
 
                 Divider()
 
                 SelectableProcessTextView(text: fullProcessText)
-                    .background(DSColor.background)
             }
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground))
         }
     }
 
@@ -713,91 +693,58 @@ struct BookSourceRuleDebugView: View {
             List {
                 ForEach(Array(traces.enumerated()), id: \.element.id) { idx, trace in
                     Section(header: Text(networkSectionTitle(trace: trace, index: idx, traces: traces))) {
-                        networkKVRow(label: localized("請求方法"), value: trace.method, badgeColor: trace.method.uppercased() == "POST" ? .purple : DSColor.accent)
-                        networkKVRow(label: localized("請求地址"), value: trace.url)
-
-                        DisclosureGroup {
-                            Text(trace.requestHeaders.isEmpty ? localized("（無）") : formatHeaders(trace.requestHeaders))
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textPrimary)
-                                .textSelection(.enabled)
-                        } label: {
-                            Text(localized("請求頭"))
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textSecondary)
-                        }
-
-                        DisclosureGroup {
-                            Text(trace.requestBody.isEmpty ? localized("（無）") : trace.requestBody)
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textPrimary)
-                                .textSelection(.enabled)
-                        } label: {
-                            Text(localized("請求體"))
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textSecondary)
-                        }
-
-                        let isWebView = trace.method.hasPrefix("WebView")
-                        let codeText = trace.statusCode.map { "\($0)" } ?? (isWebView ? "WebView" : localized("未知"))
-                        let codeColor: Color = {
-                            if let code = trace.statusCode {
-                                return (200..<300).contains(code) ? .green : .red
-                            }
-                            return isWebView ? DSColor.accent : .secondary
-                        }()
-                        networkKVRow(label: localized("響應狀態"), value: codeText, badgeColor: codeColor)
-
-                        DisclosureGroup {
-                            Text(trace.responseHeaders.isEmpty ? localized("（無）") : formatHeaders(trace.responseHeaders))
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textPrimary)
-                                .textSelection(.enabled)
-                        } label: {
-                            Text(localized("響應頭"))
-                                .font(DSFont.caption)
-                                .foregroundStyle(DSColor.textSecondary)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
+                        let summaryText = buildNetworkSummaryText(trace: trace)
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(localized("響應體"))
-                                    .font(DSFont.caption)
+                                Text(localized("請求與響應摘要"))
+                                    .font(DSFont.caption.weight(.medium))
                                     .foregroundStyle(DSColor.textSecondary)
                                 Spacer()
                                 Button(localized("複製")) {
-                                    UIPasteboard.general.string = trace.responseBody
-                                    copiedMessage = localized("響應體已複製到剪貼簿。")
+                                    UIPasteboard.general.string = summaryText
+                                    copiedMessage = localized("請求與響應資訊已複製到剪貼簿。")
                                     showCopiedAlert = true
                                 }
                                 .font(DSFont.caption)
                                 .buttonStyle(.bordered)
-                                Button(localized("全螢幕")) {
-                                    fullTextSheet = FullTextDetail(title: localized("響應體原文"), text: trace.responseBody)
-                                }
-                                .font(DSFont.caption)
-                                .buttonStyle(.bordered)
                             }
-                            if trace.responseBody.isEmpty {
-                                Text(localized("（無）"))
+
+                            SelectableProcessTextView(
+                                text: summaryText,
+                                isScrollEnabled: false,
+                                contentInset: UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+                            )
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color(uiColor: .secondarySystemBackground))
+                            )
+                        }
+                        .padding(.vertical, 4)
+
+                        Button {
+                            fullTextSheet = FullTextDetail(
+                                title: localized("原始響應"),
+                                text: trace.responseBody,
+                                isSourceCode: true
+                            )
+                        } label: {
+                            HStack {
+                                Label(localized("原始響應"), systemImage: "curlybraces")
+                                    .font(DSFont.subheadline.weight(.medium))
+                                    .foregroundStyle(trace.responseBody.isEmpty ? DSColor.textSecondary : DSColor.accent)
+                                Spacer()
+                                Text(trace.responseBody.isEmpty ? localized("（無）") : "\(trace.responseBody.count) 字符")
                                     .font(DSFont.caption)
                                     .foregroundStyle(DSColor.textSecondary)
-                            } else {
-                                ScrollView {
-                                    Text(String(trace.responseBody.prefix(8000)))
-                                        .font(DSFont.caption)
-                                        .foregroundStyle(DSColor.textPrimary)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(8)
+                                if !trace.responseBody.isEmpty {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(DSColor.textSecondary)
                                 }
-                                .frame(minHeight: 160, maxHeight: 280)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color(uiColor: .secondarySystemBackground))
-                                )
                             }
+                            .padding(.vertical, 2)
                         }
+                        .disabled(trace.responseBody.isEmpty)
                     }
                 }
             }
@@ -813,6 +760,29 @@ struct BookSourceRuleDebugView: View {
         }
         let rank = traces[0...index].filter { $0.stageLabel == trace.stageLabel }.count
         return "\(base) #\(rank)"
+    }
+
+    private func buildNetworkSummaryText(trace: DebugNetworkTrace) -> String {
+        let isWebView = trace.method.hasPrefix("WebView")
+        let codeText = trace.statusCode.map { "\($0)" } ?? (isWebView ? "WebView" : localized("未知"))
+        let reqHeaders = trace.requestHeaders.isEmpty ? localized("（無）") : formatHeaders(trace.requestHeaders)
+        let reqBody = trace.requestBody.isEmpty ? localized("（無）") : trace.requestBody
+        let respHeaders = trace.responseHeaders.isEmpty ? localized("（無）") : formatHeaders(trace.responseHeaders)
+        return """
+        請求方法：\(trace.method)
+        請求地址：\(trace.url)
+
+        請求頭：
+        \(reqHeaders)
+
+        請求體：
+        \(reqBody)
+
+        響應狀態：\(codeText)
+
+        響應頭：
+        \(respHeaders)
+        """
     }
 
     // MARK: Tab 4: 規則定義（可直接修改並保存）
@@ -1011,21 +981,7 @@ struct BookSourceRuleDebugView: View {
                 .buttonStyle(.borderedProminent)
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(fields, id: \.0) { label, value in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(label)
-                            .font(DSFont.caption)
-                            .foregroundStyle(DSColor.textSecondary)
-                            .frame(width: 60, alignment: .leading)
-                        Text(value.isEmpty ? localized("（空）") : value)
-                            .font(DSFont.caption)
-                            .foregroundStyle(value.isEmpty ? Color.orange : DSColor.textPrimary)
-                            .textSelection(.enabled)
-                            .lineLimit(4)
-                    }
-                }
-            }
+            SelectableKeyValueTextView(fields: fields)
         }
         .padding(.vertical, 4)
     }
@@ -1084,11 +1040,19 @@ struct BookSourceRuleDebugView: View {
     }
 
     private func contentPreviewRow(_ content: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(String(content.prefix(320)))
-                .font(DSFont.caption)
-                .foregroundStyle(DSColor.textPrimary)
-                .lineLimit(6)
+        VStack(alignment: .leading, spacing: 10) {
+            SelectableProcessTextView(
+                text: content,
+                isScrollEnabled: true,
+                font: UIFont.preferredFont(forTextStyle: .footnote),
+                contentInset: UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+            )
+            .frame(minHeight: 220, maxHeight: 420)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemBackground))
+            )
+
             HStack {
                 Button(localized("全螢幕查看正文")) {
                     fullTextSheet = FullTextDetail(title: localized("正文完整內容"), text: content)
@@ -1105,7 +1069,7 @@ struct BookSourceRuleDebugView: View {
                 .buttonStyle(.bordered)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 
     private func iconName(for status: DebugStageBadge.Status) -> String {
@@ -1372,6 +1336,128 @@ struct BookSourceRuleDebugView: View {
 
 private struct SelectableProcessTextView: UIViewRepresentable {
     let text: String
+    var isScrollEnabled: Bool = true
+    var font: UIFont = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    var contentInset: UIEdgeInsets = UIEdgeInsets(top: 12, left: 10, bottom: 20, right: 10)
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = isScrollEnabled
+        tv.alwaysBounceVertical = isScrollEnabled
+        tv.backgroundColor = .clear
+        tv.dataDetectorTypes = []
+        tv.font = font
+        tv.textColor = UIColor.label
+        tv.textContainerInset = contentInset
+        tv.textContainer.lineFragmentPadding = 0
+        if !isScrollEnabled {
+            tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            tv.setContentHuggingPriority(.required, for: .vertical)
+        }
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+        if uiView.font != font {
+            uiView.font = font
+        }
+        if uiView.textContainerInset != contentInset {
+            uiView.textContainerInset = contentInset
+        }
+        if uiView.isScrollEnabled != isScrollEnabled {
+            uiView.isScrollEnabled = isScrollEnabled
+            uiView.alwaysBounceVertical = isScrollEnabled
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard !isScrollEnabled else { return nil }
+        let width = proposal.width ?? uiView.bounds.width
+        guard width > 0 else { return nil }
+        let target = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        let fit = uiView.sizeThatFits(target)
+        return CGSize(width: width, height: ceil(fit.height))
+    }
+}
+
+private struct SelectableKeyValueTextView: UIViewRepresentable {
+    let fields: [(String, String)]
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = false
+        tv.backgroundColor = .clear
+        tv.dataDetectorTypes = []
+        tv.textContainerInset = .zero
+        tv.textContainer.lineFragmentPadding = 0
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.required, for: .vertical)
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        uiView.attributedText = buildAttributedText(fields: fields)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? uiView.bounds.width
+        guard width > 0 else { return nil }
+        let target = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        let fit = uiView.sizeThatFits(target)
+        return CGSize(width: width, height: ceil(fit.height))
+    }
+
+    private func buildAttributedText(fields: [(String, String)]) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let labelFont = UIFont.preferredFont(forTextStyle: .caption1)
+        let valueFont = UIFont.preferredFont(forTextStyle: .caption1)
+        let tabLocation: CGFloat = 68
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.tabStops = [NSTextTab(textAlignment: .left, location: tabLocation)]
+        paragraph.defaultTabInterval = tabLocation
+        paragraph.headIndent = tabLocation
+        paragraph.lineSpacing = 2
+        paragraph.paragraphSpacing = 5
+
+        for (index, item) in fields.enumerated() {
+            let (label, rawValue) = item
+            let isEmpty = rawValue.isEmpty
+            let displayValue = isEmpty ? localized("（空）") : rawValue
+
+            let labelAttr = NSAttributedString(
+                string: "\(label)\t",
+                attributes: [
+                    .font: labelFont,
+                    .foregroundColor: UIColor.secondaryLabel,
+                    .paragraphStyle: paragraph
+                ]
+            )
+            let suffix = index == fields.count - 1 ? "" : "\n"
+            let valueAttr = NSAttributedString(
+                string: "\(displayValue)\(suffix)",
+                attributes: [
+                    .font: valueFont,
+                    .foregroundColor: isEmpty ? UIColor.systemOrange : UIColor.label,
+                    .paragraphStyle: paragraph
+                ]
+            )
+            result.append(labelAttr)
+            result.append(valueAttr)
+        }
+        return result
+    }
+}
+
+private struct SelectableAttributedTextView: UIViewRepresentable {
+    let attributedText: NSAttributedString
 
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()
@@ -1381,15 +1467,236 @@ private struct SelectableProcessTextView: UIViewRepresentable {
         tv.alwaysBounceVertical = true
         tv.backgroundColor = .clear
         tv.dataDetectorTypes = []
-        tv.font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
-        tv.textColor = UIColor.label
         tv.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 20, right: 10)
+        tv.textContainer.lineFragmentPadding = 0
         return tv
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
-        if uiView.text != text {
-            uiView.text = text
+        if uiView.attributedText != attributedText {
+            uiView.attributedText = attributedText
+        }
+    }
+}
+
+private struct DebugFullTextSheetView: View {
+    let title: String
+    let rawText: String
+    let isSourceCode: Bool
+    let onCopy: (String) -> Void
+    let onDismiss: () -> Void
+
+    @State private var renderedAttributed: NSAttributedString?
+    @State private var copyableText: String
+
+    init(
+        title: String,
+        rawText: String,
+        isSourceCode: Bool,
+        onCopy: @escaping (String) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.title = title
+        self.rawText = rawText
+        self.isSourceCode = isSourceCode
+        self.onCopy = onCopy
+        self.onDismiss = onDismiss
+        _copyableText = State(initialValue: rawText)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isSourceCode {
+                    VStack(spacing: 0) {
+                        if let rendered = renderedAttributed {
+                            SelectableAttributedTextView(attributedText: rendered)
+                                .background(Color(uiColor: .systemBackground))
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(Color.blue.opacity(0.45), lineWidth: 1)
+                                )
+                                .padding(12)
+                        } else {
+                            ProgressView(localized("正在排版…"))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(uiColor: .systemGroupedBackground))
+                } else {
+                    SelectableProcessTextView(
+                        text: rawText,
+                        isScrollEnabled: true,
+                        font: UIFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+                        contentInset: UIEdgeInsets(top: 14, left: 14, bottom: 24, right: 14)
+                    )
+                    .background(DSColor.background)
+                }
+            }
+            .navigationTitle(title)
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(localized("關閉"), action: onDismiss)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        UIPasteboard.general.string = copyableText
+                        onCopy(localized("完整內容已複製到剪貼簿。"))
+                    } label: {
+                        Label(localized("全選複製"), systemImage: "doc.on.doc")
+                    }
+                }
+            }
+            .task(id: isSourceCode ? rawText : "") {
+                guard isSourceCode else { return }
+                let input = rawText
+                let result = await Task.detached(priority: .userInitiated) {
+                    DebugSourceHighlighter.formatAndHighlight(input)
+                }.value
+                self.copyableText = result.plainText
+                self.renderedAttributed = result.attributed
+            }
+        }
+    }
+}
+
+private enum DebugSourceHighlighter {
+    struct Output: @unchecked Sendable {
+        let plainText: String
+        let attributed: NSAttributedString
+    }
+
+    private static let highlightLimit = 250_000
+
+    static func formatAndHighlight(_ raw: String) -> Output {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseFont = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+
+        // 1. Try JSON pretty-print + semantic syntax coloring (matches Fig. 3 palette)
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            if let data = trimmed.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+               let prettyData = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .withoutEscapingSlashes]),
+               let pretty = String(data: prettyData, encoding: .utf8) {
+                let attributed = makeBaseAttributed(pretty, font: baseFont, paragraph: paragraph)
+                if pretty.count <= highlightLimit {
+                    applyJSONHighlighting(to: attributed, text: pretty)
+                }
+                return Output(plainText: pretty, attributed: attributed)
+            }
+        }
+
+        // 2. HTML / XML: preserve original indentation & newlines + tag/attr coloring
+        let attributed = makeBaseAttributed(raw, font: baseFont, paragraph: paragraph)
+        if raw.count <= highlightLimit && trimmed.contains("<") && trimmed.contains(">") {
+            applyHTMLHighlighting(to: attributed, text: raw)
+        }
+        return Output(plainText: raw, attributed: attributed)
+    }
+
+    private static func makeBaseAttributed(_ text: String, font: UIFont, paragraph: NSParagraphStyle) -> NSMutableAttributedString {
+        NSMutableAttributedString(
+            string: text,
+            attributes: [
+                .font: font,
+                .foregroundColor: UIColor.label,
+                .paragraphStyle: paragraph
+            ]
+        )
+    }
+
+    private static func applyJSONHighlighting(to attr: NSMutableAttributedString, text: String) {
+        let nsText = text as NSString
+        let fullRange = NSRange(location: 0, length: nsText.length)
+
+        let braceColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.52, green: 0.85, blue: 0.36, alpha: 1) : UIColor(red: 0.30, green: 0.58, blue: 0.12, alpha: 1) }
+        let bracketColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.45, green: 0.68, blue: 1.0, alpha: 1) : UIColor(red: 0.16, green: 0.32, blue: 0.85, alpha: 1) }
+        let keyColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 0.48, blue: 0.48, alpha: 1) : UIColor(red: 0.65, green: 0.08, blue: 0.08, alpha: 1) }
+        let stringColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.48, green: 0.80, blue: 0.78, alpha: 1) : UIColor(red: 0.22, green: 0.44, blue: 0.44, alpha: 1) }
+        let literalColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.58, green: 0.75, blue: 1.0, alpha: 1) : UIColor(red: 0.12, green: 0.38, blue: 0.65, alpha: 1) }
+
+        // Braces { }
+        applyRegex("[{}]", in: nsText, range: fullRange, to: attr, color: braceColor)
+        // Brackets [ ]
+        applyRegex("[\\[\\]]", in: nsText, range: fullRange, to: attr, color: bracketColor)
+        // String values (all double-quoted strings first)
+        applyRegex("\"(?:\\\\.|[^\"\\\\])*\"", in: nsText, range: fullRange, to: attr, color: stringColor)
+        // Object keys (double-quoted string followed by :)
+        applyRegex("(\"(?:\\\\.|[^\"\\\\])*\")\\s*:", in: nsText, range: fullRange, to: attr, color: keyColor, group: 1)
+        // Numbers, booleans, null (standalone tokens not inside quotes handled coarsely after strings)
+        if let regex = try? NSRegularExpression(pattern: "(?<=[:,\\[\\s])(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|true|false|null)(?=[,\\]\\}\\s]|$)") {
+            for match in regex.matches(in: text, range: fullRange) {
+                let r = match.range(at: 1)
+                if let existing = attr.attribute(.foregroundColor, at: r.location, effectiveRange: nil) as? UIColor,
+                   existing == stringColor || existing == keyColor {
+                    continue
+                }
+                attr.addAttribute(.foregroundColor, value: literalColor, range: r)
+            }
+        }
+    }
+
+    private static func applyHTMLHighlighting(to attr: NSMutableAttributedString, text: String) {
+        let nsText = text as NSString
+        let fullRange = NSRange(location: 0, length: nsText.length)
+
+        let tagColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 0.48, blue: 0.48, alpha: 1) : UIColor(red: 0.65, green: 0.08, blue: 0.08, alpha: 1) }
+        let angleColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.45, green: 0.68, blue: 1.0, alpha: 1) : UIColor(red: 0.16, green: 0.32, blue: 0.85, alpha: 1) }
+        let attrNameColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.88, green: 0.68, blue: 0.38, alpha: 1) : UIColor(red: 0.56, green: 0.32, blue: 0.05, alpha: 1) }
+        let attrValueColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.48, green: 0.80, blue: 0.78, alpha: 1) : UIColor(red: 0.22, green: 0.44, blue: 0.44, alpha: 1) }
+        let commentColor = UIColor.secondaryLabel
+
+        guard let tagRegex = try? NSRegularExpression(pattern: "<!--.*?-->|</?[A-Za-z][A-Za-z0-9:_-]*(?:\\s+[^>]*)?/?>", options: [.dotMatchesLineSeparators]) else {
+            return
+        }
+        let nameRegex = try? NSRegularExpression(pattern: "^(</?)([A-Za-z][A-Za-z0-9:_-]*)")
+        let closeRegex = try? NSRegularExpression(pattern: "(/?>)$")
+        let attrRegex = try? NSRegularExpression(pattern: "([A-Za-z_:][A-Za-z0-9._:-]*)(\\s*=\\s*)(\"[^\"]*\"|'[^']*'|[^\\s>]+)")
+
+        for match in tagRegex.matches(in: text, range: fullRange) {
+            let tagRange = match.range
+            let tagStr = nsText.substring(with: tagRange)
+            if tagStr.hasPrefix("<!--") {
+                attr.addAttribute(.foregroundColor, value: commentColor, range: tagRange)
+                continue
+            }
+            let localRange = NSRange(location: 0, length: (tagStr as NSString).length)
+            if let m = nameRegex?.firstMatch(in: tagStr, range: localRange) {
+                attr.addAttribute(.foregroundColor, value: angleColor, range: NSRange(location: tagRange.location + m.range(at: 1).location, length: m.range(at: 1).length))
+                attr.addAttribute(.foregroundColor, value: tagColor, range: NSRange(location: tagRange.location + m.range(at: 2).location, length: m.range(at: 2).length))
+            }
+            if let m = closeRegex?.firstMatch(in: tagStr, range: localRange) {
+                attr.addAttribute(.foregroundColor, value: angleColor, range: NSRange(location: tagRange.location + m.range(at: 1).location, length: m.range(at: 1).length))
+            }
+            if let attrMatches = attrRegex?.matches(in: tagStr, range: localRange) {
+                for am in attrMatches {
+                    attr.addAttribute(.foregroundColor, value: attrNameColor, range: NSRange(location: tagRange.location + am.range(at: 1).location, length: am.range(at: 1).length))
+                    attr.addAttribute(.foregroundColor, value: attrValueColor, range: NSRange(location: tagRange.location + am.range(at: 3).location, length: am.range(at: 3).length))
+                }
+            }
+        }
+    }
+
+    private static func applyRegex(
+        _ pattern: String,
+        in nsText: NSString,
+        range: NSRange,
+        to attr: NSMutableAttributedString,
+        color: UIColor,
+        group: Int = 0
+    ) {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        let str = nsText as String
+        for match in regex.matches(in: str, range: range) {
+            let r = match.range(at: group)
+            if r.location != NSNotFound {
+                attr.addAttribute(.foregroundColor, value: color, range: r)
+            }
         }
     }
 }
