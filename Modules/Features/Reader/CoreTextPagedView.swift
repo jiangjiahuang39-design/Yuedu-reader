@@ -965,6 +965,13 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             let write: ReaderStackWrite = externalTargetPosition != nil ? .externalTarget : .appearance
             guard stackWriteGate.request(write) == .performNow else { return }
             let placed = target()
+            if write == .externalTarget, !UIAccessibility.isReduceMotionEnabled {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.22
+                fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                pageViewController.view.layer.add(fade, forKey: "yd.chapterJumpFade")
+            }
             setPage(placed, on: pageViewController, layoutNow: layoutNow)
             guard externalTargetPosition != nil else { return }
             guard !isPlaceholderDisplay(placed) else {
