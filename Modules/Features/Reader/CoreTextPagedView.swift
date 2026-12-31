@@ -364,7 +364,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             // curl (no NSInvalidArgumentException), and the one-shot clear below intentionally keeps
             // `externalTargetPosition` alive while a placeholder is showing so `handleChapterReady`
             // still swaps in the real content once the layout completes.
-            _ = context.coordinator.setPage(targetVC, on: uiViewController, layoutNow: true)
+            context.coordinator.setPageWithCrossfade(targetVC, on: uiViewController, layoutNow: true)
             // One-shot: without this the target persists and every re-render snaps
             // back — the curl "animates then bounces back" bug after scroll→paged.
             if !context.coordinator.isPlaceholderDisplay(targetVC) {
@@ -917,7 +917,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         private func applyDeferredExternalTarget(on pageViewController: UIPageViewController) {
             guard let position = externalTargetPosition else { return }
             let targetVC = displayViewController(for: position)
-            setPage(targetVC, on: pageViewController, layoutNow: true)
+            setPageWithCrossfade(targetVC, on: pageViewController, layoutNow: true)
             guard !isPlaceholderDisplay(targetVC) else { return }
             completeExternalTarget()
         }
@@ -965,36 +965,10 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             let write: ReaderStackWrite = externalTargetPosition != nil ? .externalTarget : .appearance
             guard stackWriteGate.request(write) == .performNow else { return }
             let placed = target()
-            let shouldCrossfade = write == .externalTarget
-                && !UIAccessibility.isReduceMotionEnabled
-                && pageViewController.view.window != nil
-                && !(pageViewController.viewControllers?.isEmpty ?? true)
-                && !isPlaceholderDisplay(placed)
-            let snapshotTag = 987654
-            var oldSnapshot: UIView?
-            if shouldCrossfade {
-                pageViewController.view.viewWithTag(snapshotTag)?.removeFromSuperview()
-                if let snap = pageViewController.view.snapshotView(afterScreenUpdates: false) {
-                    snap.tag = snapshotTag
-                    snap.frame = pageViewController.view.bounds
-                    snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                    snap.isUserInteractionEnabled = false
-                    pageViewController.view.addSubview(snap)
-                    oldSnapshot = snap
-                }
-            }
-            setPage(placed, on: pageViewController, layoutNow: layoutNow || oldSnapshot != nil)
-            if let snap = oldSnapshot {
-                pageViewController.view.bringSubviewToFront(snap)
-                UIView.animate(
-                    withDuration: 0.22,
-                    delay: 0,
-                    options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
-                ) {
-                    snap.alpha = 0
-                } completion: { _ in
-                    snap.removeFromSuperview()
-                }
+            if write == .externalTarget {
+                setPageWithCrossfade(placed, on: pageViewController, layoutNow: layoutNow)
+            } else {
+                setPage(placed, on: pageViewController, layoutNow: layoutNow)
             }
             guard externalTargetPosition != nil else { return }
             guard !isPlaceholderDisplay(placed) else {
@@ -1005,6 +979,61 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 return
             }
             completeExternalTarget()
+        }
+
+        private static let crossfadeSnapshotTag = 987654
+
+        /// Places an external-jump destination with a snapshot cross-dissolve so chapter
+        /// jumps and prev/next chapter buttons blend smoothly without flashing blank paper.
+        /// Skips snapshotting when a duplicate re-render targets the already-visible position,
+        /// preserving the in-flight fade of the previous page.
+        fileprivate func setPageWithCrossfade(
+            _ targetVC: UIViewController,
+            on pageViewController: UIPageViewController,
+            layoutNow: Bool = true
+        ) {
+            let canCrossfade = !UIAccessibility.isReduceMotionEnabled
+                && pageViewController.view.window != nil
+                && !(pageViewController.viewControllers?.isEmpty ?? true)
+                && !isPlaceholderDisplay(targetVC)
+
+            let alreadyShowingSamePosition: Bool = {
+                guard let targetPos = (targetVC as? any CoreTextReadingPositionProviding)?.coreTextReadingPosition,
+                      let visiblePos = currentCoreTextPosition else {
+                    return false
+                }
+                return targetPos == visiblePos
+            }()
+
+            guard canCrossfade, !alreadyShowingSamePosition else {
+                setPage(targetVC, on: pageViewController, layoutNow: layoutNow)
+                return
+            }
+
+            pageViewController.view.viewWithTag(Self.crossfadeSnapshotTag)?.removeFromSuperview()
+            let oldSnapshot = pageViewController.view.snapshotView(afterScreenUpdates: false)
+            if let snap = oldSnapshot {
+                snap.tag = Self.crossfadeSnapshotTag
+                snap.frame = pageViewController.view.bounds
+                snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                snap.isUserInteractionEnabled = false
+                pageViewController.view.addSubview(snap)
+            }
+
+            setPage(targetVC, on: pageViewController, layoutNow: layoutNow || oldSnapshot != nil)
+
+            if let snap = oldSnapshot {
+                pageViewController.view.bringSubviewToFront(snap)
+                UIView.animate(
+                    withDuration: 0.25,
+                    delay: 0,
+                    options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    snap.alpha = 0
+                } completion: { _ in
+                    snap.removeFromSuperview()
+                }
+            }
         }
 
         /// The single non-animated stack writer. Every code path that places a page
