@@ -1050,13 +1050,9 @@ struct BookSourceRuleDebugView: View {
                 text: content,
                 isScrollEnabled: true,
                 font: UIFont.preferredFont(forTextStyle: .footnote),
-                contentInset: UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+                contentInset: UIEdgeInsets(top: 4, left: 0, bottom: 8, right: 0)
             )
             .frame(minHeight: 220, maxHeight: 420)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemBackground))
-            )
 
             HStack {
                 Button(localized("全螢幕查看正文")) {
