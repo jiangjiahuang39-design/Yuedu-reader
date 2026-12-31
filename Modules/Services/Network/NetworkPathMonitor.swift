@@ -11,6 +11,15 @@ import Network
 protocol NetworkPathProviding: AnyObject {
     var allowsBackgroundWork: Bool { get }
     var allowsBackgroundWorkPublisher: AnyPublisher<Bool, Never> { get }
+    /// Allows lightweight metadata/cover fills on both Wi-Fi and cellular, pausing only when
+    /// offline or in Low Data Mode. Defaults to `allowsBackgroundWork` for existing test doubles.
+    var allowsMetadataFill: Bool { get }
+    var allowsMetadataFillPublisher: AnyPublisher<Bool, Never> { get }
+}
+
+extension NetworkPathProviding {
+    var allowsMetadataFill: Bool { allowsBackgroundWork }
+    var allowsMetadataFillPublisher: AnyPublisher<Bool, Never> { allowsBackgroundWorkPublisher }
 }
 
 @MainActor
@@ -19,6 +28,9 @@ final class NetworkPathMonitor: ObservableObject, NetworkPathProviding {
 
     @Published private(set) var allowsBackgroundWork = false
     var allowsBackgroundWorkPublisher: AnyPublisher<Bool, Never> { $allowsBackgroundWork.removeDuplicates().eraseToAnyPublisher() }
+
+    @Published private(set) var allowsMetadataFill = false
+    var allowsMetadataFillPublisher: AnyPublisher<Bool, Never> { $allowsMetadataFill.removeDuplicates().eraseToAnyPublisher() }
 
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.yuedu.networkPath", qos: .utility)
@@ -29,9 +41,13 @@ final class NetworkPathMonitor: ObservableObject, NetworkPathProviding {
         guard !started else { return }
         started = true
         monitor.pathUpdateHandler = { [weak self] path in
-            let allowed = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            let allowedBackground = path.status == .satisfied && !path.isExpensive && !path.isConstrained
                 && (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
-            Task { @MainActor in self?.allowsBackgroundWork = allowed }
+            let allowedFill = path.status == .satisfied && !path.isConstrained
+            Task { @MainActor in
+                self?.allowsBackgroundWork = allowedBackground
+                self?.allowsMetadataFill = allowedFill
+            }
         }
         monitor.start(queue: queue)
     }
