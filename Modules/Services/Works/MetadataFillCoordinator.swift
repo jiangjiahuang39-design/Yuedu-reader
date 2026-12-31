@@ -145,7 +145,7 @@ final class MetadataFillCoordinator {
             if mayRun {
                 start()
             } else {
-                AppLogger.general("metadata.fill.skip shelf active=\(isActive) enabled=\(isEnabled()) net=\(network.allowsMetadataFill) lowPower=\(isLowPower())")
+                AppLogger.info("metadata.fill.skip shelf active=\(isActive) enabled=\(isEnabled()) net=\(network.allowsMetadataFill) lowPower=\(isLowPower())", level: .notice)
             }
         }
     }
@@ -161,7 +161,7 @@ final class MetadataFillCoordinator {
     func refreshNow(forceRetryMissingCover: Bool = false) async {
         let canManualRefresh = isActive && isEnabled() && !isLowPower()
         guard canManualRefresh else {
-            AppLogger.general("metadata.fill.skip manual active=\(isActive) enabled=\(isEnabled()) net=\(network.allowsMetadataFill) lowPower=\(isLowPower())")
+            AppLogger.info("metadata.fill.skip manual active=\(isActive) enabled=\(isEnabled()) net=\(network.allowsMetadataFill) lowPower=\(isLowPower())", level: .notice)
             return
         }
         if forceRetryMissingCover {
