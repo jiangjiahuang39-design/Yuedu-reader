@@ -141,7 +141,13 @@ final class MetadataFillCoordinator {
     private func shelfChanged(_ shelf: [UUID: String]) {
         let askedAgain = shelf.contains { knownShelf[$0.key] != $0.value }
         knownShelf = shelf
-        if askedAgain, mayRun { start() }
+        if askedAgain {
+            if mayRun {
+                start()
+            } else {
+                AppLogger.general("metadata.fill.skip shelf active=\(isActive) enabled=\(isEnabled()) net=\(network.allowsMetadataFill) lowPower=\(isLowPower())")
+            }
+        }
     }
 
     /// An import or re-read wrote more about a shelf copy (an ISBN, a description) after it
@@ -153,7 +159,11 @@ final class MetadataFillCoordinator {
     /// Explicit user pull-to-refresh on the bookshelf: runs a pass immediately (bypassing the
     /// retry cooldown for books still missing a cover when `forceRetryMissingCover` is true).
     func refreshNow(forceRetryMissingCover: Bool = false) async {
-        guard mayRun else { return }
+        let canManualRefresh = isActive && isEnabled() && !isLowPower()
+        guard canManualRefresh else {
+            AppLogger.general("metadata.fill.skip manual active=\(isActive) enabled=\(isEnabled()) net=\(network.allowsMetadataFill) lowPower=\(isLowPower())")
+            return
+        }
         if forceRetryMissingCover {
             pendingForceRetryMissingCover = true
         }
