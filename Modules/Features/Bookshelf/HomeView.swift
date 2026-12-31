@@ -1778,6 +1778,7 @@ struct HomeView: View {
         .accessibilityIdentifier(shelfAccessibilityIdentifier(for: page, isInView: isInView, grid: false))
         .refreshable {
             await ChapterUpdater.refreshAll(bookStore: store)
+            await store.metadataFill.refreshNow(forceRetryMissingCover: true)
         }
     }
 
@@ -1903,6 +1904,7 @@ struct HomeView: View {
         .animation(reduceMotion ? nil : DSAnimation.standard, value: gs.bookshelfGridColumnCount)
         .refreshable {
             await ChapterUpdater.refreshAll(bookStore: store)
+            await store.metadataFill.refreshNow(forceRetryMissingCover: true)
         }
         .onGeometryChange(for: ShelfGridGeometry.self) { proxy in
             ShelfGridGeometry(proxy: proxy)
