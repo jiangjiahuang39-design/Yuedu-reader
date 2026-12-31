@@ -132,6 +132,10 @@ struct ReaderView: View {
     @State private var tocJumpWaitingForContent = false
     @State private var tocJumpPaperVeilOpacity: Double = 0
     @State private var tocJumpSequenceTask: Task<Void, Never>?
+    @State private var writingModeVeilOpacity: Double = 0
+    @State private var writingModeVeilActive = false
+    @State private var writingModeVeilTimeoutTask: Task<Void, Never>?
+    @State private var writingModeVeilRevealTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
     /// then, and for a book that is not online.
@@ -508,6 +512,56 @@ struct ReaderView: View {
     /// place that applies it, so the button's symbol, which reads the mode, and the page
     /// cannot part ways (reported 2026-09-30: switched by hand the symbol stayed as it
     /// was, and a change of appearance moved the symbol without the page).
+    private func beginWritingModePaperVeil() {
+        writingModeVeilTimeoutTask?.cancel()
+        writingModeVeilRevealTask?.cancel()
+        writingModeVeilRevealTask = nil
+        writingModeVeilActive = true
+        if accessibilityReduceMotion {
+            writingModeVeilOpacity = 1
+        } else {
+            withAnimation(.easeOut(duration: 0.12)) {
+                writingModeVeilOpacity = 1
+            }
+        }
+        writingModeVeilTimeoutTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, writingModeVeilActive else { return }
+            revealWritingModePaperVeil(settleNanoseconds: 0)
+        }
+    }
+
+    private func handleWritingModeRefreshFinished(outcome: ReaderVisibleRefreshOutcome) {
+        guard writingModeVeilActive else { return }
+        if case .applied = outcome {
+            revealWritingModePaperVeil(settleNanoseconds: 35_000_000)
+        } else if epubRenderer.pendingVisibleRefreshCommit == nil {
+            revealWritingModePaperVeil(settleNanoseconds: 0)
+        }
+    }
+
+    private func revealWritingModePaperVeil(settleNanoseconds: UInt64) {
+        guard writingModeVeilActive else { return }
+        writingModeVeilTimeoutTask?.cancel()
+        writingModeVeilTimeoutTask = nil
+        writingModeVeilRevealTask?.cancel()
+        writingModeVeilRevealTask = Task { @MainActor in
+            if settleNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: settleNanoseconds)
+            }
+            guard !Task.isCancelled, writingModeVeilActive else { return }
+            writingModeVeilActive = false
+            writingModeVeilRevealTask = nil
+            if accessibilityReduceMotion {
+                writingModeVeilOpacity = 0
+            } else {
+                withAnimation(.easeIn(duration: 0.16)) {
+                    writingModeVeilOpacity = 0
+                }
+            }
+        }
+    }
+
     private func applyAppearanceFadeTransition() {
         guard !accessibilityReduceMotion,
               let windowScene = UIApplication.shared.connectedScenes
@@ -2291,11 +2345,11 @@ struct ReaderView: View {
                             transactionID: transactionID,
                             outcome: outcome
                         )
+                        handleWritingModeRefreshFinished(outcome: outcome)
                     }
                 )
                 .id(readerPageViewIdentity)
                 .ignoresSafeArea()
-                .transition(.opacity.animation(DSAnimation.standard))
             } else if !usesCoreTextEPUB {
                 if let bookOpenFailure {
                     // The page has its own way out, so a tap raises no chrome over it: the
@@ -2388,6 +2442,7 @@ struct ReaderView: View {
                             transactionID: transactionID,
                             outcome: outcome
                         )
+                        handleWritingModeRefreshFinished(outcome: outcome)
                     },
                     hasChapterFailedToLoad: { chapter in
                         if case .failed = readerViewModel.chapterState(for: chapter) { return true }
@@ -2396,7 +2451,6 @@ struct ReaderView: View {
                 )
                 .id(readerPageViewIdentity)
                 .ignoresSafeArea()
-                .transition(.opacity.animation(DSAnimation.standard))
             } else {
                 VStack {
                     Spacer()
@@ -2603,6 +2657,14 @@ struct ReaderView: View {
                 .allowsHitTesting(false)
                 .transition(.opacity)
                 .zIndex(52)
+            }
+
+            if writingModeVeilOpacity > 0.001 {
+                readerSurfaceBackground
+                    .opacity(writingModeVeilOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(54)
             }
 
             if tocJumpPaperVeilOpacity > 0.001 || tocJumpWaitingForContent {
@@ -3153,6 +3215,9 @@ struct ReaderView: View {
             // not relayout. The `.layout` refresh itself is submitted once by
             // `.onChanged(of: activeReaderRenderSettings)`.
             guard (book ?? snapshotBook)?.allowsVerticalWritingMode == true else { return }
+            if !settings.scrollMode {
+                beginWritingModePaperVeil()
+            }
             readerNavigator?.updateOpeningDirection(
                 ReaderBookOpeningDirection.resolve(
                     writingMode: writingMode,
