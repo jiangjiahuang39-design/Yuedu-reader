@@ -1255,7 +1255,11 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         await invalidateLayout(newSize: newSize, ensuringSpine: nil)
     }
 
-    func invalidateLayout(newSize: CGSize, ensuringSpine: Int?) async {
+    func invalidateLayout(
+        newSize: CGSize,
+        ensuringSpine: Int?,
+        cancelsPendingWork: Bool = true
+    ) async {
         guard !Task.isCancelled else { return }
         // Every caller relays the whole book out, and some reach here without a refresh
         // transaction (setFontSize, setPageMargins): name each in the Crashlytics log.
@@ -1290,7 +1294,14 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
         sessionEnsureCounts.removeAll()
         for task in preloadTasks.values { task.cancel() }
         preloadTasks.removeAll()
-        if !usesViewportScrolling { await activatePagedLayout(); await delegate.invalidateLayout(newSize: newSize) }
+        if !usesViewportScrolling {
+            await activatePagedLayout()
+            await delegate.invalidateLayout(
+                newSize: newSize,
+                ensuringSpine: nil,
+                cancelsPendingWork: cancelsPendingWork
+            )
+        }
         guard isCurrentWork(generation) else { return }
         for spine in loadedSpines {
             await preloadChapter(at: spine)
