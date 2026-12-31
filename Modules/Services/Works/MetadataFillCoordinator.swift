@@ -30,6 +30,7 @@ final class MetadataFillCoordinator {
     private var running: Task<Void, Never>?
     /// Asked to run again while a pass was running: a book joined, or the app came back.
     private var rerun = false
+    private var pendingForceRetryMissingCover = false
     private var generation = 0
     private var knownShelf: [UUID: String] = [:]
     private var cancellables: Set<AnyCancellable> = []
@@ -149,16 +150,31 @@ final class MetadataFillCoordinator {
         if knownShelf[id] != nil, mayRun { start() }
     }
 
+    /// Explicit user pull-to-refresh on the bookshelf: runs a pass immediately (bypassing the
+    /// retry cooldown for books still missing a cover when `forceRetryMissingCover` is true).
+    func refreshNow(forceRetryMissingCover: Bool = false) async {
+        guard mayRun else { return }
+        if forceRetryMissingCover {
+            pendingForceRetryMissingCover = true
+        }
+        start()
+        if let active = running {
+            await active.value
+        }
+    }
+
     private func start() {
         guard running == nil else {
             rerun = true
             return
         }
+        let forceRetry = pendingForceRetryMissingCover
+        pendingForceRetryMissingCover = false
         rerun = false
         generation += 1
         let mine = generation
         running = Task { [weak self] in
-            await self?.runPass()
+            await self?.runPass(forceRetryMissingCover: forceRetry)
             // A pass stopped and replaced since does not clear its successor.
             guard let self, self.generation == mine else { return }
             self.running = nil
@@ -182,12 +198,13 @@ final class MetadataFillCoordinator {
 
     /// One pass over the shelf as it is now. The ledger is saved after every answer, so a pass
     /// stopped half-way goes on from where it was next time.
-    private func runPass() async {
+    private func runPass(forceRetryMissingCover: Bool = false) async {
         await prepare()
         guard !Task.isCancelled else { return }
         let runner = MetadataFillRunner(providers: makeProviders(), ledger: store.metadataFillLedger,
                                         write: { [store] in Self.write($0, to: store) },
-                                        nameAuthor: { [store] in store.nameUnknownAuthor($1, for: $0) })
+                                        nameAuthor: { [store] in store.nameUnknownAuthor($1, for: $0) },
+                                        forceRetryMissingCover: forceRetryMissingCover)
         store.metadataFillLedger.keep(only: Set(store.books.map(\.id)))
         let candidates = await candidates()
         guard !Task.isCancelled else { return }
