@@ -3226,8 +3226,8 @@ struct ReaderView: View {
         .onChanged(of: settings.scrollMode) { enabled in
             handleScrollModeChanged(enabled)
         }
-        .onChanged(of: settings.readingStyleID) { newStyleID in
-            guard !newStyleID.isEmpty, !settings.scrollMode, epubRenderer.engine != nil else { return }
+        .onChanged(of: settings.readerReadingStyleID) { newStyleID in
+            guard let newStyleID, !newStyleID.isEmpty, !settings.scrollMode, epubRenderer.engine != nil else { return }
             beginWritingModeSnapshotFade()
         }
         .onChanged(of: settings.readerWritingMode) { writingMode in
