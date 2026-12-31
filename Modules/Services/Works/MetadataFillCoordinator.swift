@@ -57,7 +57,7 @@ final class MetadataFillCoordinator {
         self.network = network
         self.isEnabled = isEnabled ?? { GlobalSettings.shared.autoFillBookMetadata }
         self.isLowPower = isLowPower ?? { ProcessInfo.processInfo.isLowPowerModeEnabled }
-        network.allowsBackgroundWorkPublisher
+        network.allowsMetadataFillPublisher
             .sink { [weak self] _ in self?.conditionsChanged() }
             .store(in: &cancellables)
         store.shelfPublisher
@@ -94,7 +94,7 @@ final class MetadataFillCoordinator {
         if mayRun { start() } else { stop() }
     }
 
-    private var mayRun: Bool { isActive && isEnabled() && network.allowsBackgroundWork && !isLowPower() }
+    private var mayRun: Bool { isActive && isEnabled() && network.allowsMetadataFill && !isLowPower() }
 
     /// A running pass holds the providers it started with: it is replaced, not left to finish.
     private func placesChanged() {
