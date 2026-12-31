@@ -1837,6 +1837,7 @@ class JSCoreEngine {
                 P.requestBody = function (b) { this._body = (arguments.length === 0) ? null : String(b); return this; };
                 P.cookie = function (k, v) { return this; };
                 P.ignoreContentType = function (b) { return this; };
+                P.ignoreHttpErrors = function (b) { return this; };
                 P.timeout = function (ms) { this._timeout = parseInt(ms) || 10000; return this; };
                 P.userAgent = function (ua) { this._ua = String(ua); return this; };
                 P.referrer = function (r) { this._referrer = String(r); return this; };
@@ -1882,7 +1883,7 @@ class JSCoreEngine {
                 RP.url = function () { return this._raw.url() || this._url; };
                 RP.method = function () { return null; };
                 RP.parse = function () { return JsoupParse(this.body(), this.url()); };
-                RP.bodyAsBytes = function () { return java.strToBytes(this.body(), 'UTF-8'); };
+                RP.bodyAsBytes = function () { return (this._raw && typeof this._raw.bodyBytes === 'function') ? this._raw.bodyBytes() : java.strToBytes(this.body(), 'UTF-8'); };
 
                 // `_n` is a native SwiftSoup node (`LegadoJsoupElement`). JavaScriptCore owns its
                 // lifetime, so a selected element stays valid for as long as JS holds it —
