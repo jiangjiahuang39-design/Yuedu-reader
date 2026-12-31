@@ -132,13 +132,12 @@ struct ReaderView: View {
     @State private var tocJumpWaitingForContent = false
     @State private var tocJumpPaperVeilOpacity: Double = 0
     @State private var tocJumpSequenceTask: Task<Void, Never>?
-    @State private var writingModeVeilOpacity: Double = 0
-    @State private var writingModeVeilActive = false
-    @State private var writingModeVeilFadeOutDone = false
-    @State private var writingModeVeilRefreshDone = false
-    @State private var writingModeVeilFadeOutTask: Task<Void, Never>?
-    @State private var writingModeVeilTimeoutTask: Task<Void, Never>?
-    @State private var writingModeVeilRevealTask: Task<Void, Never>?
+    @State private var writingModeSnapshotView: UIView?
+    @State private var writingModeSnapshotOpacity: Double = 0
+    @State private var writingModeSnapshotActive = false
+    @State private var writingModeSnapshotTimeoutTask: Task<Void, Never>?
+    @State private var writingModeSnapshotRevealTask: Task<Void, Never>?
+    @State private var writingModeSnapshotClearTask: Task<Void, Never>?
     @State var cachedTOCDisplayChapters: [BookChapter] = []
     /// 目錄's uncached chapters as last read from the cache (`scanTOCCacheMarks`); nil until
     /// then, and for a book that is not online.
@@ -515,77 +514,67 @@ struct ReaderView: View {
     /// place that applies it, so the button's symbol, which reads the mode, and the page
     /// cannot part ways (reported 2026-09-30: switched by hand the symbol stayed as it
     /// was, and a change of appearance moved the symbol without the page).
-    private func beginWritingModePaperVeil() {
-        writingModeVeilFadeOutTask?.cancel()
-        writingModeVeilTimeoutTask?.cancel()
-        writingModeVeilRevealTask?.cancel()
-        writingModeVeilRevealTask = nil
-        writingModeVeilActive = true
-        writingModeVeilRefreshDone = false
+    private func beginWritingModeSnapshotFade() {
+        writingModeSnapshotTimeoutTask?.cancel()
+        writingModeSnapshotRevealTask?.cancel()
+        writingModeSnapshotRevealTask = nil
+        writingModeSnapshotClearTask?.cancel()
+        writingModeSnapshotClearTask = nil
 
-        if accessibilityReduceMotion {
-            writingModeVeilOpacity = 1
-            writingModeVeilFadeOutDone = true
-        } else {
-            writingModeVeilFadeOutDone = false
-            withAnimation(.easeOut(duration: 0.20)) {
-                writingModeVeilOpacity = 1
-            }
-            writingModeVeilFadeOutTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                guard !Task.isCancelled, writingModeVeilActive else { return }
-                writingModeVeilFadeOutDone = true
-                if writingModeVeilRefreshDone {
-                    revealWritingModePaperVeil(settleNanoseconds: 0)
-                }
-            }
+        if writingModeSnapshotView == nil,
+           let window = readerWindow.window,
+           let hostView = window.rootViewController?.view,
+           let snapshot = hostView.snapshotView(afterScreenUpdates: false) {
+            snapshot.isUserInteractionEnabled = false
+            writingModeSnapshotView = snapshot
         }
 
-        writingModeVeilTimeoutTask = Task { @MainActor in
+        writingModeSnapshotActive = true
+        writingModeSnapshotOpacity = 1
+
+        writingModeSnapshotTimeoutTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_400_000_000)
-            guard !Task.isCancelled, writingModeVeilActive else { return }
-            writingModeVeilFadeOutDone = true
-            revealWritingModePaperVeil(settleNanoseconds: 0)
+            guard !Task.isCancelled, writingModeSnapshotActive else { return }
+            revealWritingModeSnapshot(settleNanoseconds: 0)
         }
     }
 
     private func handleWritingModeRefreshFinished(outcome: ReaderVisibleRefreshOutcome) {
-        guard writingModeVeilActive else { return }
+        guard writingModeSnapshotActive else { return }
         if case .applied = outcome {
-            writingModeVeilRefreshDone = true
-            if writingModeVeilFadeOutDone {
-                revealWritingModePaperVeil(settleNanoseconds: 35_000_000)
-            }
+            revealWritingModeSnapshot(settleNanoseconds: 35_000_000)
         } else if epubRenderer.pendingVisibleRefreshCommit == nil {
-            writingModeVeilRefreshDone = true
-            if writingModeVeilFadeOutDone {
-                revealWritingModePaperVeil(settleNanoseconds: 0)
-            }
+            revealWritingModeSnapshot(settleNanoseconds: 0)
         }
     }
 
-    private func revealWritingModePaperVeil(settleNanoseconds: UInt64) {
-        guard writingModeVeilActive else { return }
-        writingModeVeilFadeOutTask?.cancel()
-        writingModeVeilFadeOutTask = nil
-        writingModeVeilTimeoutTask?.cancel()
-        writingModeVeilTimeoutTask = nil
-        writingModeVeilRevealTask?.cancel()
-        writingModeVeilRevealTask = Task { @MainActor in
+    private func revealWritingModeSnapshot(settleNanoseconds: UInt64) {
+        guard writingModeSnapshotActive else { return }
+        writingModeSnapshotTimeoutTask?.cancel()
+        writingModeSnapshotTimeoutTask = nil
+        writingModeSnapshotRevealTask?.cancel()
+        writingModeSnapshotRevealTask = Task { @MainActor in
             if settleNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: settleNanoseconds)
             }
-            guard !Task.isCancelled, writingModeVeilActive else { return }
-            writingModeVeilActive = false
-            writingModeVeilFadeOutDone = false
-            writingModeVeilRefreshDone = false
-            writingModeVeilRevealTask = nil
-            if accessibilityReduceMotion {
-                writingModeVeilOpacity = 0
-            } else {
-                withAnimation(.easeIn(duration: 0.20)) {
-                    writingModeVeilOpacity = 0
-                }
+            guard !Task.isCancelled, writingModeSnapshotActive else { return }
+            writingModeSnapshotActive = false
+            writingModeSnapshotRevealTask = nil
+
+            if accessibilityReduceMotion || writingModeSnapshotView == nil {
+                writingModeSnapshotOpacity = 0
+                writingModeSnapshotView = nil
+                return
+            }
+
+            withAnimation(.easeInOut(duration: 0.20)) {
+                writingModeSnapshotOpacity = 0
+            }
+            writingModeSnapshotClearTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                guard !Task.isCancelled, !writingModeSnapshotActive else { return }
+                writingModeSnapshotView = nil
+                writingModeSnapshotClearTask = nil
             }
         }
     }
@@ -2687,11 +2676,13 @@ struct ReaderView: View {
                 .zIndex(52)
             }
 
-            readerSurfaceBackground
-                .opacity(writingModeVeilOpacity)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .zIndex(54)
+            if let snapshot = writingModeSnapshotView {
+                WritingModeSnapshotOverlay(snapshot: snapshot)
+                    .opacity(writingModeSnapshotOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(54)
+            }
 
             if tocJumpPaperVeilOpacity > 0.001 || tocJumpWaitingForContent {
                 ZStack {
@@ -3242,7 +3233,7 @@ struct ReaderView: View {
             // `.onChanged(of: activeReaderRenderSettings)`.
             guard (book ?? snapshotBook)?.allowsVerticalWritingMode == true else { return }
             if !settings.scrollMode {
-                beginWritingModePaperVeil()
+                beginWritingModeSnapshotFade()
             }
             readerNavigator?.updateOpeningDirection(
                 ReaderBookOpeningDirection.resolve(
@@ -4124,4 +4115,35 @@ struct ReaderWordLookupRoute: Identifiable {
     /// Nil when the word is in a translation (整章翻譯): the assistant cites the book, and a
     /// translation has no place in it.
     let launch: AIReadingLaunch?
+}
+
+
+private struct WritingModeSnapshotOverlay: UIViewRepresentable {
+    let snapshot: UIView
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .clear
+        container.isUserInteractionEnabled = false
+        embed(snapshot, in: container)
+        return container
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if snapshot.superview !== uiView {
+            uiView.subviews.forEach { $0.removeFromSuperview() }
+            embed(snapshot, in: uiView)
+        }
+    }
+
+    private func embed(_ snapshot: UIView, in container: UIView) {
+        snapshot.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(snapshot)
+        NSLayoutConstraint.activate([
+            snapshot.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            snapshot.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            snapshot.topAnchor.constraint(equalTo: container.topAnchor),
+            snapshot.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+    }
 }
