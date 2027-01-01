@@ -434,6 +434,12 @@ final class EPUBPageRenderer: ObservableObject {
     }
 
     private var nextRefreshTransactionID: UInt64 = 0
+    // A duplicate layout can return immediately while the original transaction
+    // still owns the visible commit. Keep the style cover until both are idle.
+    var hasUnfinishedReaderRefresh: Bool {
+        !refreshTransactions.isEmpty || pendingVisibleRefreshCommit != nil
+    }
+
     private var currentRefreshTransactionID: UInt64 = 0
     private var refreshTransactions: [UInt64: RefreshTransactionContext] = [:]
     private var refreshPreparationTasks: [UInt64: Task<Void, Never>] = [:]
