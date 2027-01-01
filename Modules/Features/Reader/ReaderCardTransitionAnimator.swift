@@ -120,7 +120,10 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
             let layoutStart = openTrace.map { _ in SourcePerfTrace.cpuStart() }
             toView.frame = fullFrame
             container.addSubview(toView)
+            openTrace?.mark("viewAttached", since: layoutStart)
+            let forcedStart = openTrace.map { _ in SourcePerfTrace.cpuStart() }
             toView.layoutIfNeeded()
+            openTrace?.mark("forcedLayout", since: forcedStart)
             openTrace?.mark("initialLayout", since: layoutStart)
         case .pop:
             toView.frame = transitionContext.finalFrame(for: toController)
