@@ -171,6 +171,9 @@ final class ReaderNavigationTransitionDriver: NSObject {
         expectedFromViewController = navigationController.topViewController
         expectedToViewController = viewController
         pendingOperation = .push
+        if animated, let host = viewController as? ReaderHostingController, host.hasDeferredReader {
+            host.captureShelfBar(in: navigationController, trace: openTrace)
+        }
         AppLogger.info("⟐ startPush calling pushViewController vc=\(type(of: viewController)) animated=\(animated)")
         navigationController.pushViewController(viewController, animated: animated)
         schedulePendingReconciliation(for: .push)
