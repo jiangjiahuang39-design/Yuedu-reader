@@ -51,6 +51,12 @@ final class ShelfOpenTrace {
         #endif
     }
 
+    /// Flush after sampling so logging does not stretch the next frame.
+    func recordGap(index: Int, offset: TimeInterval, duration: TimeInterval, budget: TimeInterval) {
+        let timing = String(format: "atMs=%.2f gapMs=%.2f budgetMs=%.2f",
+                            offset * 1000, duration * 1000, budget * 1000)
+        SourcePerfTrace.event("shelf.callbackGap", "req=\(id) index=\(index) \(timing)")
+    }
     func hasMarked(_ stage: String) -> Bool { seen.contains(stage) }
     func mark(_ stage: String, since: SourcePerfTrace.CPUStart? = nil) {
         guard seen.insert(stage).inserted else { return }
@@ -166,12 +172,16 @@ final class ReaderNavigationCoordinator: ObservableObject {
         var worst: TimeInterval = 0
         var worstAt: TimeInterval = 0
         var lost: TimeInterval = 0
+        var firstCallback: TimeInterval?
+        var gaps: [(start: TimeInterval, duration: TimeInterval, budget: TimeInterval)] = []
+        var recordGaps = false
 
         mutating func sample(at now: TimeInterval, budget: TimeInterval) {
             guard now > last, finish == nil else { return }
             defer { last = now }
             let gap = now - last
             guard budget > 0, gap > budget * 1.5 else { return }
+            if recordGaps { gaps.append((last, gap, budget)) }
             stalls += 1
             lost += gap - budget
             if let release, now > release, last < (positioned ?? now) { mountStalls += 1 }
@@ -179,6 +189,8 @@ final class ReaderNavigationCoordinator: ObservableObject {
         }
     }
     private var frames = OpeningFrames(last: 0)
+    private var openingDuration: TimeInterval = 0
+    private var openingMediaStart: CFTimeInterval = 0
     private var frameBudget: TimeInterval = 1.0 / 60
 
     private let transitionDriver: ReaderNavigationTransitionDriver
@@ -238,7 +250,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
             guard let self, let reader = self.presentedReaderController else { return false }
             return self.transitionDriver.navigationController?.topViewController === reader
         }
-        driver.onOpeningStart = { [weak self] in self?.startOpeningAnimation() }
+        driver.onOpeningStart = { [weak self] duration in self?.startOpeningAnimation(duration: duration) }
         driver.onOpeningFinish = { [weak self] in self?.finishOpeningAnimation() }
         driver.onInteractivePopCompleted = { [weak self] in
             self?.completeInteractivePop()
@@ -357,6 +369,9 @@ final class ReaderNavigationCoordinator: ObservableObject {
         // transaction may synchronously deliver `didShow` from inside push.
         isReaderPresented = true
         openTrace?.mark("push")
+        if let host = destination as? ReaderHostingController {
+            openTrace?.mark(host.hasDeferredReader ? "coverFirst" : "standardOpen")
+        }
         guard transitionDriver.startPush(destination) else {
             AppLogger.info("⟐ coordinator.beginPendingPush startPush refused; will retry=\(allowDeferredRetry)")
             isReaderPresented = false
@@ -401,7 +416,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
         frames.positioned = SourcePerfTrace.now
     }
 
-    func startOpeningAnimation() {
+    func startOpeningAnimation(duration: TimeInterval = DSAnimation.readerBookOpeningDuration) {
         guard openingAnimationStartedAt == nil else { return }
         let now = SourcePerfTrace.now
         openingAnimationStartedAt = now
@@ -410,6 +425,9 @@ final class ReaderNavigationCoordinator: ObservableObject {
         openingCoverRevealWindow = reduced ? 0.24 : DSAnimation.readerBookRevealDelay
         openingContentSwapDelay = reduced ? 0.24 : DSAnimation.readerBookPageMountDelay
         frames = OpeningFrames(last: now)
+        openingDuration = duration
+        openingMediaStart = CACurrentMediaTime()
+        frames.recordGaps = openTrace != nil
         let link = CADisplayLink(target: self, selector: #selector(sampleOpeningStall(_:)))
         frameBudget = 1.0 / Double(max(1, UIScreen.main.maximumFramesPerSecond))
         link.add(to: .main, forMode: .common)
@@ -417,9 +435,22 @@ final class ReaderNavigationCoordinator: ObservableObject {
     }
 
     @objc private func sampleOpeningStall(_ link: CADisplayLink) {
+        guard link === openingStallLink else { return }
+        let now = SourcePerfTrace.now
         let interval = link.targetTimestamp - link.timestamp
         if interval > 0 { frameBudget = interval }
-        frames.sample(at: SourcePerfTrace.now, budget: frameBudget)
+        frames.sample(at: now, budget: frameBudget)
+        if frames.firstCallback == nil {
+            frames.firstCallback = now
+            openTrace?.mark("firstDisplayCallback")
+        }
+        // A newly registered link can report a refresh predating the CA commit.
+        // Wait for a subsequent refresh and keep the same destination throughout.
+        guard link.timestamp > openingMediaStart, isOpeningTransitionActive,
+              !pendingCloseAfterPush, let host = presentedReaderController as? ReaderHostingController,
+              host.hasDeferredReader, host.navigationController?.topViewController === host,
+              host.transitionCoordinator?.isCancelled != true else { return }
+        host.mountDeferredReader(trace: openTrace)
     }
 
     func finishOpeningAnimation() {
@@ -448,9 +479,21 @@ final class ReaderNavigationCoordinator: ObservableObject {
             let mount = frames.release.flatMap { release in
                 frames.positioned.map { ms($0 - release) + "ms" }
             } ?? "na"
+            let first = animation.flatMap { origin in
+                frames.firstCallback.map { ms($0 - origin) + "ms" }
+            } ?? "na"
+            let actual = animation.flatMap { origin in frames.finish.map { $0 - origin } }
+            let delta = actual.map { ms($0 - openingDuration) + "ms" } ?? "na"
+            if let animation, let trace = openTrace {
+                for (index, gap) in frames.gaps.enumerated() {
+                    trace.recordGap(index: index, offset: gap.start - animation,
+                                    duration: gap.duration, budget: gap.budget)
+                }
+            }
             SourcePerfTrace.record(
                 "reader.open.transition",
                 "committed=\(committed) pushToAnimation=\(startup) "
+                + "firstCallback=\(first) expected=\(ms(openingDuration))ms finishDelta=\(delta) "
                 + "stalls=\(frames.stalls) mountStalls=\(frames.mountStalls) "
                 + "worst=\(ms(frames.worst))ms@\(ms(offset))ms "
                 + "lost=\(ms(frames.lost))ms releaseToPosition=\(mount) cleanup=\(cleanup)",
@@ -723,6 +766,9 @@ final class ReaderNavigationCoordinator: ObservableObject {
 
     private func completePushTransition(completed: Bool) {
         openTrace?.mark(completed ? "transitionEnd" : "pushCancelled")
+        if completed && !pendingCloseAfterPush {
+            (presentedReaderController as? ReaderHostingController)?.mountDeferredReader(trace: openTrace)
+        }
         endOpeningTransition(committed: completed)
         let completion = pendingOpenCompletion
         pendingOpenCompletion = nil
