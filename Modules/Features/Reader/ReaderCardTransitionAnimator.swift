@@ -150,6 +150,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
 
         var navBarSnapshot: UIView?
         if operation == .push,
+           (toController as? ReaderHostingController)?.hasDeferredReader != true,
            let navBar = fromController.navigationController?.navigationBar,
            !navBar.isHidden,
            let snapshot = navBar.snapshotView(afterScreenUpdates: false) {
