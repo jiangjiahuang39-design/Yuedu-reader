@@ -390,12 +390,14 @@ final class NowPlayingHub: ObservableObject {
 
     /// Stop TTS narration only (used when an audiobook takes over the audio session).
     func stopTTSIfActive() {
+        TTSCoordinator.cancelQueuedNarration()
         if source == .tts { coordinator?.stop(reason: "audiobook takeover") }
     }
 
     /// A video takes the audio session: the audiobook pauses where it is, so its bar can
     /// resume it afterwards, and narration stops.
     func yieldToVideo() {
+        TTSCoordinator.cancelQueuedNarration()
         if source == .audiobook, audiobook?.isPlaying == true { audiobook?.pause() }
         if source == .tts { coordinator?.stop(reason: "video takeover") }
     }
@@ -634,6 +636,39 @@ final class TTSCoordinator: ObservableObject {
         }
     }
     private static weak var activeSystemMediaCoordinator: TTSCoordinator?
+    // The system session is shared across readers. Only the newest request may
+    // restart it, and a stop from an unrelated reader must not cancel that request.
+    @MainActor
+    struct NarrationRestart {
+        private var outstanding = 0
+        private var owner: ObjectIdentifier?
+        private var action: (@MainActor () -> Void)?
+
+        mutating func beginShutdown() { outstanding += 1 }
+
+        mutating func holdIfNeeded(owner: ObjectIdentifier, action: @escaping @MainActor () -> Void) -> Bool {
+            guard outstanding > 0 else { return false }
+            self.owner = owner
+            self.action = action
+            return true
+        }
+
+        mutating func cancel(for requester: ObjectIdentifier? = nil) {
+            guard requester == nil || requester == owner else { return }
+            owner = nil
+            action = nil
+        }
+
+        mutating func finishShutdown() -> (@MainActor () -> Void)? {
+            guard outstanding > 0 else { return nil }
+            outstanding -= 1
+            guard outstanding == 0 else { return nil }
+            defer { cancel() }
+            return action
+        }
+    }
+    private static var restart = NarrationRestart()
+    static func cancelQueuedNarration() { restart.cancel() }
 
     /// Use the HTTP audio player for direct chapter audio and configured HTTP TTS sources.
     /// Fall back to the on-device voice only for plain text without a network TTS template.
@@ -714,6 +749,15 @@ final class TTSCoordinator: ObservableObject {
             ttsLog("[TTS][Coordinator] speak ignored empty text")
             return
         }
+        if let previous = Self.activeSystemMediaCoordinator, previous !== self {
+            previous.stop(reason: "replaced by another TTS coordinator")
+        }
+        let waiting = Self.restart.holdIfNeeded(owner: ObjectIdentifier(self)) { [weak self] in
+            self?.speak(text: text, title: title, bookTitle: bookTitle, author: author,
+                        artwork: artwork, pronunciationHints: pronunciationHints,
+                        speakerAttributions: speakerAttributions)
+        }
+        if waiting { return }
         errorMessage = nil
         activeEngine = resolveEngine(for: text)
         ttsLog("[TTS][Coordinator] speak requested engine=\(currentEngine === systemEngine ? "system" : "http") textCount=\(text.count) title=\(title) rate=\(speechRate)")
@@ -757,6 +801,7 @@ final class TTSCoordinator: ObservableObject {
     }
 
     func pause() {
+        Self.restart.cancel(for: ObjectIdentifier(self))
         ttsLog("[TTS][Coordinator] pause requested coordinatorPlaying=\(isPlaying) enginePlaying=\(currentEngine.isPlaying)")
         guard hasActivePlaybackSession else {
             ttsLog("[TTS][Coordinator] pause ignored no active playback session")
@@ -812,6 +857,8 @@ final class TTSCoordinator: ObservableObject {
     }
 
     func stop(reason: String = "direct") {
+        Self.restart.cancel(for: ObjectIdentifier(self))
+        shouldResumeAfterInterruption = false
         ttsLog("[TTS][Coordinator] stop requested reason=\(reason) coordinatorPlaying=\(isPlaying) enginePlaying=\(currentEngine.isPlaying)")
         // Whether the app asked for the stop at all is the first question any "it just stopped"
         // report has to answer, and the engines' own anomalies cannot answer it. Only log a stop
@@ -823,10 +870,16 @@ final class TTSCoordinator: ObservableObject {
                 level: .notice
             )
         }
+        let stopStart = ProcessInfo.processInfo.systemUptime
         isStoppingFromCoordinator = true
         currentEngine.stop()
         isStoppingFromCoordinator = false
+        let engineEnd = ProcessInfo.processInfo.systemUptime
         finishStopped(reason: reason)
+        if reason == "floating player stop" {
+            let finished = ProcessInfo.processInfo.systemUptime
+            ttsLog("[TTS] stop.main engineMs=\(Int((engineEnd - stopStart) * 1000)) cleanupMs=\(Int((finished - engineEnd) * 1000))")
+        }
     }
 
     func skipForward() {
@@ -989,6 +1042,8 @@ final class TTSCoordinator: ObservableObject {
         // on `.stopped`, or this was `deinit` — and the hub still has to drop it.
         Task { @MainActor [weak self] in
             if let self {
+                // A synchronous restart may already have reclaimed this same instance.
+                guard self.playbackState == .stopped else { return }
                 NowPlayingHub.shared.detach(self)
             } else {
                 NowPlayingHub.shared.detachDeallocatedCoordinator()
@@ -1116,13 +1171,7 @@ final class TTSCoordinator: ObservableObject {
         setRemoteCommandsEnabled(true)
         let s = AVAudioSession.sharedInstance()
         do {
-            try s.setCategory(
-                .playback,
-                mode: .spokenAudio,
-                policy: .longFormAudio,
-                options: []
-            )
-            try s.setActive(true)
+            try AudioSessionActivator.activateNarration()
             audioSessionActive = true
             UIApplication.shared.beginReceivingRemoteControlEvents()
             ttsLog("[TTS][Coordinator] audio session active category=\(s.category.rawValue) mode=\(s.mode.rawValue) secondarySilenced=\(s.secondaryAudioShouldBeSilencedHint)")
@@ -1142,8 +1191,12 @@ final class TTSCoordinator: ObservableObject {
         }
         ttsLog("[TTS][Coordinator] deactivating audio session")
         UIApplication.shared.endReceivingRemoteControlEvents()
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         audioSessionActive = false
+        Self.restart.beginShutdown()
+        AudioSessionActivator.deactivateNarration {
+            let restart = TTSCoordinator.restart.finishShutdown()
+            restart?()
+        }
     }
 
     private func claimSystemMediaSession() {
