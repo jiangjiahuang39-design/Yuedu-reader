@@ -44,8 +44,38 @@ final class ReaderHostingController: UIHostingController<AnyView> {
     private weak var managedTabBarController: UITabBarController?
     private var previousTabBarHidden: Bool?
 
-    init(content: AnyView) {
-        super.init(rootView: content)
+    private var deferredReader: AnyView?
+    var hasDeferredReader: Bool { deferredReader != nil }
+
+    static var coverFirstEnabled: Bool {
+        #if READER_COVER_FIRST
+        return !UIAccessibility.isReduceMotionEnabled
+        #else
+        return false
+        #endif
+    }
+
+    /// Keep UIKit's destination stable. Only the placeholder root is replaced.
+    func mountDeferredReader(trace: ShelfOpenTrace?) {
+        guard let content = deferredReader else { return }
+        deferredReader = nil
+        trace?.mark("readerMountBegin")
+        let start = trace.map { _ in SourcePerfTrace.cpuStart() }
+        UIView.performWithoutAnimation {
+            self.rootView = content
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+        }
+        trace?.mark("readerMountEnd", since: start)
+    }
+
+    init(content: AnyView, coverFirst: Bool = ReaderHostingController.coverFirstEnabled) {
+        if coverFirst {
+            deferredReader = content
+            super.init(rootView: AnyView(Color(uiColor: ReaderConfig.shared.theme.uiBackgroundColor).ignoresSafeArea()))
+        } else {
+            super.init(rootView: content)
+        }
         hidesBottomBarWhenPushed = true
         navigationItem.hidesBackButton = true
     }
@@ -63,6 +93,8 @@ final class ReaderHostingController: UIHostingController<AnyView> {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Non-animated pushes and UIKit fallback transitions may have no display link.
+        mountDeferredReader(trace: nil)
         // Backstop for a cancelled interactive pop: UIKit normally calls
         // `viewWillAppear`, but the settled reader must never retain the
         // shelf's restored navigation bar if callback ordering changes.
