@@ -87,7 +87,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
     var sourceProvider: () -> ReaderTransitionSource? = { nil }
     var readerIsPresented: () -> Bool = { false }
     var readerIsTopmost: () -> Bool = { true }
-    var onOpeningStart: (@MainActor () -> Void)?
+    var onOpeningStart: (@MainActor (TimeInterval) -> Void)?
     var onOpeningFinish: (@MainActor () -> Void)?
     var onInteractivePopCompleted: () -> Void = {}
     var onPopTransitionCompleted: (Bool) -> Void = { _ in }
