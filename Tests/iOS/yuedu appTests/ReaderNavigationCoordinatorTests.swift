@@ -46,6 +46,40 @@ struct ReaderNavigationOpeningGateTests {
     }
 
 
+    @Test("Only idle players wait for a pushed reader to settle")
+    func openingAccessories() {
+        typealias Policy = ReaderOpeningAccessories
+        #expect(!Policy.deferMount(hasNavigator: false, released: false))
+        #expect(Policy.deferMount(hasNavigator: true, released: false))
+        #expect(!Policy.deferMount(hasNavigator: true, released: true))
+        #expect(!Policy.mountPlayer(deferred: true, requested: false, source: .none))
+        #expect(Policy.mountPlayer(deferred: true, requested: false, source: .tts))
+        #expect(Policy.mountPlayer(deferred: true, requested: false, source: .audiobook))
+        #expect(Policy.mountPlayer(deferred: true, requested: true, source: .none))
+        #expect(Policy.mountPlayer(deferred: false, requested: false, source: .none))
+    }
+
+    @Test("A deferred drawer keeps the final pan position and drops cancelled input")
+    func deferredDrawerInput() {
+        var input = ReaderSideDrawerController.PendingInput(open: true)
+        input.receive(.began)
+        #expect(!input.open)
+        input.receive(.changed(translationX: 15))
+        input.receive(.changed(translationX: 70))
+        #expect(input.translation == 70)
+        input.receive(.ended(translationX: 90, velocityX: 210))
+        #expect(input.translation == 90)
+        if case .ended(_, let velocity)? = input.end {
+            #expect(velocity == 210)
+        } else {
+            Issue.record("Missing terminal gesture")
+        }
+        input.receive(.began)
+        input.receive(.cancelled)
+        #expect(!input.dragging)
+        #expect(input.translation == nil)
+        #expect(input.end == nil)
+    }
     @Test("Opening starts immediately and snapshots first-page readiness")
     func openingReadiness() {
         for ready in [false, true] {
