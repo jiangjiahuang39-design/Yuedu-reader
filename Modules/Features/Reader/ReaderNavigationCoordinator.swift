@@ -179,9 +179,12 @@ final class ReaderNavigationCoordinator: ObservableObject {
 
         // Give the cover one refresh before replacing its root. If the first
         // callback itself arrives late, don't consume another frame of page prep.
-        func permitsReaderMount(at now: TimeInterval, started: TimeInterval) -> Bool {
-            if let firstCallback, now > firstCallback { return true }
-            return now - started >= 0.025
+        func permitsReaderMount(at now: TimeInterval, started: TimeInterval, budget: TimeInterval) -> Bool {
+            let elapsed = now - started
+            if elapsed >= 0.025 { return true }
+            // Back-to-back callbacks can be only a few ms apart on a cold push.
+            guard let firstCallback, now > firstCallback else { return false }
+            return elapsed >= budget
         }
         mutating func sample(at now: TimeInterval, budget: TimeInterval) {
             guard now > last, finish == nil else { return }
@@ -459,7 +462,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
         // Wait for a subsequent refresh and keep the same destination throughout.
         guard link.timestamp > openingMediaStart, isOpeningTransitionActive,
               let started = openingAnimationStartedAt,
-              frames.permitsReaderMount(at: now, started: started),
+              frames.permitsReaderMount(at: now, started: started, budget: frameBudget),
               !pendingCloseAfterPush, let host = presentedReaderController as? ReaderHostingController,
               host.hasDeferredReader, host.navigationController?.topViewController === host,
               host.transitionCoordinator?.isCancelled != true else { return }
