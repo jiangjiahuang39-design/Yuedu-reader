@@ -109,6 +109,33 @@ struct ReaderNavigationOpeningGateTests {
     }
 
 
+    @Test("Idle option sheets wait for accessory release and explicit requests bypass the wait")
+    func optionSheetsDuringOpening() {
+        #expect(!ReaderOpeningAccessories.mountPanels(deferred: true, requested: false))
+        #expect(ReaderOpeningAccessories.mountPanels(deferred: true, requested: true))
+        #expect(ReaderOpeningAccessories.mountPanels(deferred: false, requested: false))
+        #expect(ReaderOpeningAccessories.mountPanels(deferred: false, requested: true))
+    }
+
+    @Test("Deadline sampling is trace-only, reads UIKit once and stops at completion")
+    func openingDeadline() {
+        var frames = ReaderNavigationCoordinator.OpeningFrames(last: 0)
+        var reads = 0
+        func progress() -> CGFloat? { reads += 1; return 0.9 }
+        frames.sampleDeadline(elapsed: 0.56, duration: 0.55, fraction: progress())
+        frames.recordGaps = true
+        frames.sampleDeadline(elapsed: 0.54, duration: 0.55, fraction: progress())
+        #expect(reads == 0)
+        frames.sampleDeadline(elapsed: 0.56, duration: 0.55, fraction: progress())
+        frames.sampleDeadline(elapsed: 0.58, duration: 0.55, fraction: progress())
+        frames.finish = 0.59
+        frames.sampleDeadline(elapsed: 0.60, duration: 0.55, fraction: progress())
+        #expect(reads == 1)
+        #expect(frames.deadlineSample?.elapsed == 0.56)
+        #expect(frames.deadlineSample?.fraction == 0.9)
+        #expect(frames.callbacksPastDeadline == 2)
+    }
+
     @Test("Only idle players wait for a pushed reader to settle")
     func openingAccessories() {
         typealias Policy = ReaderOpeningAccessories
