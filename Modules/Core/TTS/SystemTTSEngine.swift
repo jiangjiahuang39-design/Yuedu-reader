@@ -40,7 +40,16 @@ final class SystemTTSEngine: NSObject, TTSPlayable {
     /// spoken, so content becoming ready never overrides an explicit pause; `resume` plays it.
     private var pendingUnit: TTSNarrationUnit?
 
-    private let synthesizer = AVSpeechSynthesizer()
+    // A paused synthesizer can retain audio resources after stopSpeaking.
+    // Keep it across segments, but never across a terminal stop.
+    private var sessionSynthesizer: AVSpeechSynthesizer?
+    var synthesizer: AVSpeechSynthesizer {
+        if let sessionSynthesizer { return sessionSynthesizer }
+        let fresh = AVSpeechSynthesizer()
+        fresh.delegate = self
+        sessionSynthesizer = fresh
+        return fresh
+    }
     /// Paragraph-boundary timing (`⏱ tts.gap`), from the synthesizer's own callbacks.
     private(set) var gapTrace = TTSParagraphGapTrace(engine: "system")
     private var segments: [TTSSpeakableSegment] = []
@@ -70,11 +79,6 @@ final class SystemTTSEngine: NSObject, TTSPlayable {
     // kicks in to bound a pathologically long paragraph.
     private let targetChunkLength = 2000
 
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
-
     // MARK: - TTSPlayable
 
     func configureAudioSessionOwnership(_ enabled: Bool) {
@@ -91,7 +95,7 @@ final class SystemTTSEngine: NSObject, TTSPlayable {
         speakerAttributions: [TTSSpeakerAnnotator.Attribution]?
     ) {
         ttsLog("[TTS][SystemEngine] speak requested textCount=\(text.count) title=\(title) rate=\(rate)")
-        resetPlaybackState()
+        resetPlaybackState(endingSession: false)
         let voicedSpeakers = TTSRoleVoiceCast.speakersWithSpeakableVoices(in: roleVoices, family: .system)
         let rendersDelivery = speakerAttributions?.contains { $0.delivery?.isNeutral == false } == true
         segments = TTSPronunciationProjector.segments(
@@ -531,15 +535,23 @@ final class SystemTTSEngine: NSObject, TTSPlayable {
     private func stopSynthesizer() {
         gapTrace.cancel()
         activeUtterance = nil
+        guard let synthesizer = sessionSynthesizer else { return }
         if synthesizer.isSpeaking || synthesizer.isPaused {
-            synthesizer.stopSpeaking(at: .immediate)
+            let accepted = synthesizer.stopSpeaking(at: .immediate)
+            ttsLog("[TTS][SystemEngine] stopSpeaking accepted=\(accepted)")
         }
     }
 
-    private func resetPlaybackState() {
+    private func resetPlaybackState(endingSession: Bool = true) {
         stopSynthesizer()
         shouldRecoverCancellation = false
-        silence.stop()
+        if endingSession {
+            sessionSynthesizer?.delegate = nil
+            sessionSynthesizer = nil
+            silence.releasePlayer()
+        } else {
+            silence.stop()
+        }
         isWaitingForNextUnit = false
         pendingUnit = nil
         segments.removeAll()
