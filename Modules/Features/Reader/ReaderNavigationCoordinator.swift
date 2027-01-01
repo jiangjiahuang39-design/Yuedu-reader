@@ -51,6 +51,7 @@ final class ShelfOpenTrace {
         #endif
     }
 
+    func hasMarked(_ stage: String) -> Bool { seen.contains(stage) }
     func mark(_ stage: String, since: SourcePerfTrace.CPUStart? = nil) {
         guard seen.insert(stage).inserted else { return }
         let now = SourcePerfTrace.now
