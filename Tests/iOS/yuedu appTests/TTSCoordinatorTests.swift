@@ -4,6 +4,27 @@ import Foundation
 @testable import yuedu_app
 
 struct TTSCoordinatorTests {
+    @MainActor @Test func narrationShutdownOrdersAndCancelsRestarts() {
+        var queue = TTSCoordinator.NarrationRestart()
+        let first = NSObject(), second = NSObject()
+        var calls: [Int] = []
+        let idle = queue.holdIfNeeded(owner: ObjectIdentifier(first)) { calls.append(0) }
+        #expect(!idle)
+        queue.beginShutdown()
+        queue.beginShutdown()
+        _ = queue.holdIfNeeded(owner: ObjectIdentifier(first)) { calls.append(1) }
+        _ = queue.holdIfNeeded(owner: ObjectIdentifier(second)) { calls.append(2) }
+        queue.cancel(for: ObjectIdentifier(first))
+        queue.finishShutdown()?()
+        #expect(calls.isEmpty)
+        queue.finishShutdown()?()
+        #expect(calls == [2])
+        queue.beginShutdown()
+        _ = queue.holdIfNeeded(owner: ObjectIdentifier(first)) { calls.append(3) }
+        queue.cancel(for: ObjectIdentifier(first))
+        queue.finishShutdown()?()
+        #expect(calls == [2])
+    }
 
     @Test func currentChunkFailureStopsPlaybackButPreloadFailureDoesNot() {
         #expect(
