@@ -56,6 +56,7 @@ final class ReaderNavigationTransitionDriver: NSObject {
     private var pendingOperation: PendingOperation?
     private var isDetailTransitionActive = false
     private var activeAnimator: ReaderCardTransitionAnimator?
+    var openingFraction: CGFloat? { activeAnimator?.currentFractionComplete }
     /// Safety-net watchdog fired after a push/pop request. UIKit may drop the
     /// transition silently (e.g. when NavigationStack is still settling from a
     /// previous interactive pop). When that happens `pendingOperation` stays
