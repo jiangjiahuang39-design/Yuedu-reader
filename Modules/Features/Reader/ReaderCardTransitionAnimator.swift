@@ -19,23 +19,13 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     private let operation: Operation
     private let source: ReaderTransitionSource
     private let completion: (Bool) -> Void
-    /// Awaited before the opening animation starts driving, so the reader's
-    /// first-page work (CSS, embedded fonts, CoreText pagination) runs with the
-    /// card still at rest. Measured on device: that work blocks the main thread
-    /// for 34–67ms starting 4–7ms into the animation, which is exactly the
-    /// window this moves it out of. Nil starts driving immediately.
-    private let contentReadyGate: (@MainActor () async -> Void)?
-    /// True while parked on `contentReadyGate`. The driver's watchdog reads
-    /// this so a not-yet-started timeline is not mistaken for an abandoned one.
-    private(set) var isAwaitingContentReady = false
-    /// Guards `beginDrivingPresentation()` against running twice when both the
-    /// gated and ungated paths are reachable.
+    var onOpeningStart: (@MainActor () -> Void)?
+    var onOpeningFinish: (@MainActor () -> Void)?
     private var isDrivingPresentation = false
     /// The bitmap currently on the cover layer, so a sharper rendering of the same
     /// artwork can replace it once (`refreshCoverContentsIfUpgraded`).
     private var stagedCoverImage: UIImage?
-    /// Captured in `interruptibleAnimator` so a gated start can still use the
-    /// duration UIKit asked for when it finally begins driving.
+    /// Keep the declarative animation in sync with UIKit's transition duration.
     private var presentationDuration: TimeInterval = 0
     /// Point size of the cover artwork, used to compute the `contentsRect`
     /// crop that replaces `scaleAspectFill` + `clipsToBounds`. `nil` when the
@@ -67,12 +57,10 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     init(
         operation: Operation,
         source: ReaderTransitionSource,
-        contentReadyGate: (@MainActor () async -> Void)? = nil,
         completion: @escaping (Bool) -> Void
     ) {
         self.operation = operation
         self.source = source
-        self.contentReadyGate = contentReadyGate
         self.completion = completion
         self.coverContentSize = source.snapshot?.size
         super.init()
@@ -88,35 +76,8 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
 
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
         let animator = interruptibleAnimator(using: transitionContext)
-
-        // The card is already staged at the shelf tile, cover shut — holding it
-        // there for a few frames is invisible, whereas letting the reader's
-        // first-page work land mid-flight is not.
-        guard let contentReadyGate, runtimeState != nil else {
-            beginDrivingPresentation()
-            animator.startAnimation()
-            return
-        }
-
-        isAwaitingContentReady = true
-        let gateStart = ProcessInfo.processInfo.systemUptime
-        openTrace?.mark("gateEnter")
-        Task { @MainActor [weak self] in
-            await contentReadyGate()
-            guard let self, self.propertyAnimator === animator, !self.completionDelivered else {
-                return
-            }
-            self.isAwaitingContentReady = false
-            self.openTrace?.mark("gateExit")
-            SourcePerfTrace.record(
-                "reader.open.contentGate",
-                "op=push",
-                since: gateStart,
-                thresholdMs: 0
-            )
-            self.beginDrivingPresentation()
-            animator.startAnimation()
-        }
+        beginDrivingPresentation()
+        animator.startAnimation()
     }
 
     func interruptibleAnimator(
@@ -260,6 +221,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         }
         animator.addCompletion { [weak self] position in
             guard let self else { return }
+            self.onOpeningFinish?()
             let completed = position == .end && !transitionContext.transitionWasCancelled
 
             if let state = self.runtimeState {
@@ -279,12 +241,9 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         }
         propertyAnimator = animator
         presentationDuration = transitionDuration(using: transitionContext)
-        if transitionContext.isInteractive || contentReadyGate == nil {
+        if transitionContext.isInteractive || operation == .pop {
             beginDrivingPresentation()
         }
-        // With a gate, `animateTransition` starts the driving once the reader
-        // reports its first page. UIKit's contract routes every non-interactive
-        // transition through `animateTransition`, so nothing is left unstarted.
         return animator
     }
 
@@ -323,11 +282,12 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     /// card at rest until the reader's first page exists, then start the
     /// property animator and every layer keyframe in lockstep.
     private func beginDrivingPresentation() {
-        openTrace?.mark("animationStart")
         guard !isDrivingPresentation else { return }
         isDrivingPresentation = true
         guard let state = runtimeState else { return }
         refreshCoverContentsIfUpgraded(in: state.stage)
+        onOpeningStart?()
+        openTrace?.mark("animationStart")
         if state.isInteractive {
             // Interactive edge-pop scrubs with the finger: keep the per-frame
             // CADisplayLink model so drag position maps 1:1 to the visuals.
