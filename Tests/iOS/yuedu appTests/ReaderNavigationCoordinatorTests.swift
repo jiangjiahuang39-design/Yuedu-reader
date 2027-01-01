@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftUI
 import UIKit
 @testable import yuedu_app
 
@@ -16,6 +17,33 @@ import UIKit
 @MainActor
 @Suite("ReaderNavigationCoordinator opening gate", .serialized)
 struct ReaderNavigationOpeningGateTests {
+    @Test("Cover-first replaces only the placeholder and supports the standard path")
+    func deferredReaderMount() {
+        for deferred in [false, true] {
+            let host = ReaderHostingController(content: AnyView(Color.red), coverFirst: deferred)
+            #expect(host.hasDeferredReader == deferred)
+            let originalView = host.view
+            host.mountDeferredReader(trace: nil)
+            #expect(!host.hasDeferredReader)
+            host.mountDeferredReader(trace: nil)
+            #expect(host.view === originalView)
+        }
+    }
+
+    @Test("Detailed frame samples retain every over-budget interval in order")
+    func detailedOpeningGaps() {
+        var sample = ReaderNavigationCoordinator.OpeningFrames(last: 1)
+        sample.recordGaps = true
+        sample.sample(at: 1.04, budget: 0.016)
+        sample.sample(at: 1.05, budget: 0.016)
+        sample.sample(at: 1.10, budget: 0.016)
+        #expect(sample.gaps.map { $0.start } == [1, 1.05])
+        #expect(sample.gaps.count == sample.stalls)
+        var summary = ReaderNavigationCoordinator.OpeningFrames(last: 1)
+        summary.sample(at: 1.04, budget: 0.016)
+        #expect(summary.stalls == 1)
+        #expect(summary.gaps.isEmpty)
+    }
     @Test("Only the last tap is released, once, after commit")
     func shelfReturnCommit() {
         var slot = ShelfReturnSlot()
