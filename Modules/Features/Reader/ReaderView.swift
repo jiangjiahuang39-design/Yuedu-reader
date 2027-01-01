@@ -12,6 +12,21 @@ private enum ReaderSettingsDeferredPresentationRoute {
     case paywall(PremiumFeature)
 }
 
+/// Only the content controllers, never the window, drawer or toolbars.
+@MainActor
+final class ReaderChapterSurface {
+    weak var paged: UIViewController?
+    weak var scroll: CoreTextCollectionScrollViewController?
+    var isCovered = false
+
+    func snapshot(scrolling: Bool) -> UIView? {
+        let controller: UIViewController? = scrolling ? scroll : paged
+        guard let view = controller?.viewIfLoaded,
+              view.window != nil, !view.bounds.isEmpty else { return nil }
+        return view.snapshotView(afterScreenUpdates: false)
+    }
+}
+
 // MARK: - Main Reader View
 struct ReaderView: View {
     let bookId: UUID
@@ -128,10 +143,12 @@ struct ReaderView: View {
     @State var showReaderTranslation = false
     @State var showTOC = false
     @StateObject private var sideDrawerController = ReaderSideDrawerController()
-    @State private var pendingTOCSelection: UUID?
-    @State private var tocJumpWaitingForContent = false
-    @State private var tocJumpPaperVeilOpacity: Double = 0
-    @State private var tocJumpSequenceTask: Task<Void, Never>?
+    @State var chapterSurface = ReaderChapterSurface()
+    @State private var chapterJumpToken: UUID?
+    @State private var chapterJumpSnapshot: UIView?
+    @State private var chapterJumpOpacity = 1.0
+    @State private var chapterJumpSpinner = false
+    @State private var chapterJumpTask: Task<Void, Never>?
     @State private var writingModeSnapshotView: UIView?
     @State private var writingModeSnapshotOpacity: Double = 0
     @State private var writingModeSnapshotActive = false
@@ -2022,7 +2039,7 @@ struct ReaderView: View {
         readerNavigator?.bindLeftEdgeDrawer(
             isBlocked: { [self] in
                 showTOC
-                    || pendingTOCSelection != nil
+                    || chapterJumpToken != nil
                     || showSettings
                     || showQuickThemePanel
                     || showTypographyPanel
@@ -2041,7 +2058,7 @@ struct ReaderView: View {
     }
 
     func openTOCDrawer() {
-        guard pendingTOCSelection == nil else { return }
+        guard chapterJumpToken == nil else { return }
         setReaderChromeVisible(false)
         sideDrawerController.open()
         warmUpOnlineConnectionForTOC()
@@ -2052,91 +2069,96 @@ struct ReaderView: View {
     }
 
     private func selectTOCDrawerChapter(_ chapter: BookChapter) {
-        guard showTOC, pendingTOCSelection == nil else { return }
-        let token = UUID()
-        pendingTOCSelection = token
-        tocJumpSequenceTask?.cancel()
-
-        // t = 0ms: 与抽屉物理收回动画（~246ms）并行预加载目标章首屏
-        if !isTOCChapterTargetReady(chapter) {
-            preloadTOCChapterTarget(chapter)
-        }
+        guard showTOC, chapterJumpToken == nil else { return }
+        if !isTOCChapterTargetReady(chapter) { preloadTOCChapterTarget(chapter) }
         sideDrawerController.close()
+        performChapterCrossfade(chapter, fromDrawer: true)
+    }
 
-        tocJumpSequenceTask = Task { @MainActor in
-            if accessibilityReduceMotion {
-                if pendingTOCSelection == token {
-                    pendingTOCSelection = nil
-                }
-                guard !Task.isCancelled, readerIsOnScreen else {
-                    tocJumpWaitingForContent = false
-                    tocJumpPaperVeilOpacity = 0
-                    return
-                }
-                if !isTOCChapterTargetReady(chapter) {
-                    tocJumpPaperVeilOpacity = 1
-                    tocJumpWaitingForContent = true
-                    await awaitTOCChapterTargetReady(chapter)
-                    guard !Task.isCancelled, readerIsOnScreen else {
-                        tocJumpWaitingForContent = false
-                        tocJumpPaperVeilOpacity = 0
-                        return
-                    }
-                }
-                jumpToTOCEntry(chapter)
-                tocJumpWaitingForContent = false
-                tocJumpPaperVeilOpacity = 0
-                return
-            }
+    func jumpToAdjacentChapter(_ delta: Int) {
+        let index = currentChapterIndex + delta
+        guard spineChapters.indices.contains(index) else { return }
+        // Adjacent buttons always mean the start of the spine item, even if a
+        // TOC entry for that item points at a subsection.
+        var chapter = spineChapters[index]
+        chapter.index = index
+        chapter.fragment = nil
+        performChapterCrossfade(chapter, fromDrawer: false)
+    }
 
-            // 抽屉收回途中（~65ms）即同步启动纸张遮罩淡入（~190ms），与抽屉退场在 ~255ms 对齐收尾，消除旧章静止暴露感
-            try? await Task.sleep(for: .milliseconds(65))
-            guard !Task.isCancelled, readerIsOnScreen else {
-                if pendingTOCSelection == token { pendingTOCSelection = nil }
-                tocJumpWaitingForContent = false
-                tocJumpPaperVeilOpacity = 0
-                return
-            }
-            withAnimation(.easeInOut(duration: 0.19)) {
-                tocJumpPaperVeilOpacity = 1
-            }
+    private func finishChapterJump() {
+        chapterJumpToken = nil
+        chapterJumpSpinner = false
+        chapterJumpSnapshot = nil
+        chapterSurface.isCovered = false
+        chapterJumpTask = nil
+    }
 
-            try? await Task.sleep(for: .milliseconds(195))
-            if pendingTOCSelection == token {
-                pendingTOCSelection = nil
-            }
-            guard !Task.isCancelled, readerIsOnScreen else {
-                tocJumpWaitingForContent = false
-                tocJumpPaperVeilOpacity = 0
-                return
-            }
-
-            var didWaitForContent = false
-            if !isTOCChapterTargetReady(chapter) {
-                didWaitForContent = true
-                withAnimation(.easeIn(duration: 0.10)) {
-                    tocJumpWaitingForContent = true
+    private func performChapterCrossfade(_ chapter: BookChapter, fromDrawer: Bool) {
+        guard chapterJumpToken == nil else { return }
+        let token = UUID()
+        chapterJumpToken = token
+        chapterJumpOpacity = 1
+        let scrolling = effectiveScrollMode && epubRenderer.scrollEngine != nil
+        let startGeneration = chapterJumpGeneration
+        let target = tocPosition(for: chapter, engine: epubRenderer.engine).spineIndex
+        let started = ProcessInfo.processInfo.systemUptime
+        chapterJumpTask = Task { @MainActor in
+            let spinner = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, chapterJumpToken == token else { return }
+                withAnimation(accessibilityReduceMotion ? nil : .easeIn(duration: 0.1)) {
+                    chapterJumpSpinner = true
                 }
+            }
+            defer {
+                spinner.cancel()
+                if chapterJumpToken == token { finishChapterJump() }
+            }
+            guard spineChapters.indices.contains(target) else { return }
+            guard !Task.isCancelled, chapterJumpToken == token else { return }
+            if !accessibilityReduceMotion {
+                chapterJumpSnapshot = chapterSurface.snapshot(scrolling: scrolling)
+                chapterSurface.isCovered = chapterJumpSnapshot != nil
+            }
+            // The drawer retracts while the destination loads. Without a snapshot
+            // keep the live page until preflight finishes (also for Reduce Motion).
+            if chapterJumpSnapshot == nil && !scrolling {
                 await awaitTOCChapterTargetReady(chapter)
-                guard !Task.isCancelled, readerIsOnScreen else {
-                    tocJumpWaitingForContent = false
-                    tocJumpPaperVeilOpacity = 0
-                    return
+            }
+            guard !Task.isCancelled, readerIsOnScreen, chapterJumpToken == token,
+                  chapterJumpGeneration == startGeneration else { return }
+            if fromDrawer { jumpToTOCEntry(chapter) }
+            else { jumpToChapter(target) }
+            // A placeholder keeps the external target alive. Scroll segments can
+            // replace the whole host, so check the new viewport and real content.
+            while !Task.isCancelled, readerIsOnScreen, chapterJumpToken == token {
+                if case .failed = readerViewModel.chapterState(for: target) { return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - started
+                guard elapsed < 15 else { return } // hand control back to native loading/retry UI
+                if chapterJumpGeneration != startGeneration {
+                    guard currentChapterIndex == target else { return }
+                    let ready: Bool
+                    if scrolling {
+                        let position = tocPosition(for: chapter, engine: epubRenderer.engine)
+                        ready = pendingScrollTOCEntry == nil
+                            && chapterSurface.scroll?.hasPresentedChapterJump(to: position) == true
+                    } else {
+                        ready = readerSessionCoordinator?.externalTargetPosition == nil
+                    }
+                    if ready && (!fromDrawer || accessibilityReduceMotion || elapsed >= 0.24) { break }
+                    if ready { spinner.cancel() }
                 }
+                try? await Task.sleep(for: .milliseconds(16))
             }
-
-            jumpToTOCEntry(chapter)
-            // 已就绪章节保留 ~110ms 纯纸面留白呼吸感；刚经历网络等待的章节仅留 32ms 提交首帧
-            try? await Task.sleep(for: .milliseconds(didWaitForContent ? 32 : 110))
-            guard !Task.isCancelled else {
-                tocJumpWaitingForContent = false
-                tocJumpPaperVeilOpacity = 0
-                return
+            spinner.cancel()
+            guard !Task.isCancelled, readerIsOnScreen, chapterJumpToken == token,
+                  chapterJumpSnapshot != nil, !accessibilityReduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.4)) {
+                chapterJumpSpinner = false
+                chapterJumpOpacity = 0
             }
-            withAnimation(.easeInOut(duration: 0.22)) {
-                tocJumpWaitingForContent = false
-                tocJumpPaperVeilOpacity = 0
-            }
+            try? await Task.sleep(for: .milliseconds(400))
         }
     }
 
@@ -2407,6 +2429,7 @@ struct ReaderView: View {
                 .animation(DSAnimation.standard, value: epubRenderer.scrollEngineReady)
             } else if let ctEngine = epubRenderer.engine, epubRenderer.isCoreTextReady {
                 CoreTextPageEngineView(
+                    chapterSurface: chapterSurface,
                     engine: ctEngine,
                     pageTurnStyle: effectivePageTurnStyle,
                     theme: readerTheme,
@@ -2484,6 +2507,25 @@ struct ReaderView: View {
                 ReaderSessionProgressView(session: session) { _ in readerChapterStatusOverlays }
             } else {
                 readerChapterStatusOverlays
+            }
+
+            if let snapshot = chapterJumpSnapshot {
+                // Composite first so a transparent page over a custom wallpaper
+                // fades as one opaque image, without ghosting the incoming text.
+                ZStack {
+                    readerSurfaceBackground
+                    WritingModeSnapshotOverlay(snapshot: snapshot)
+                }
+                .compositingGroup()
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+                .opacity(chapterJumpOpacity)
+                .transition(.identity)
+            }
+            if chapterJumpSpinner {
+                ProgressView().opacity(0.45)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
             }
 
             // Paged CoreText draws its own bars inside each page, so they turn with
@@ -2683,20 +2725,6 @@ struct ReaderView: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
                     .zIndex(54)
-            }
-
-            if tocJumpPaperVeilOpacity > 0.001 || tocJumpWaitingForContent {
-                ZStack {
-                    readerSurfaceBackground
-                        .opacity(tocJumpWaitingForContent ? 1 : tocJumpPaperVeilOpacity)
-                    if tocJumpWaitingForContent {
-                        ProgressView()
-                            .opacity(0.45)
-                    }
-                }
-                .ignoresSafeArea()
-                .allowsHitTesting(tocJumpWaitingForContent)
-                .zIndex(55)
             }
 
             if !chapters.isEmpty {
@@ -2947,7 +2975,8 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
-            pendingTOCSelection = nil
+            chapterJumpTask?.cancel()
+            finishChapterJump()
             readerNavigator?.unbindLeftEdgeDrawer()
             ttsLog("[TTS][Reader] onDisappear cleanup only ttsPlaying=\(ttsCoordinator.isPlaying)")
             // No pagination cancel here. `onDisappear` also fires when the reader is
@@ -3811,10 +3840,10 @@ struct ReaderView: View {
             goToNextPage()
         case .previousChapter:
             guard canGoPrevChapter else { return }
-            jumpToChapter(currentChapterIndex - 1)
+            jumpToAdjacentChapter(-1)
         case .nextChapter:
             guard canGoNextChapter else { return }
-            jumpToChapter(currentChapterIndex + 1)
+            jumpToAdjacentChapter(+1)
         case .toggleBookmark:
             toggleCurrentPageBookmark()
         case .tableOfContents:
