@@ -9,12 +9,58 @@ import UIKit
 final class ReaderSideDrawerController: @MainActor ObservableObject {
     let objectWillChange = ObservableObjectPublisher()
     fileprivate weak var hostViewController: ReaderSideDrawerContainerViewControllerProtocol?
+    // A gesture can start before SwiftUI installs the deferred UIKit host.
+    // Keep only its latest translation and terminal event, never a stream of moves.
+    struct PendingInput {
+        typealias Pan = ReaderNavigationTransitionDriver.LeftEdgeDrawerGesturePhase
+        var open = false
+        var dragging = false
+        var translation: CGFloat?
+        var end: Pan?
 
+        mutating func receive(_ phase: Pan) {
+            switch phase {
+            case .began: self = PendingInput(dragging: true)
+            case .changed(let x): if dragging { translation = x }
+            case .ended(let x, _):
+                if dragging { translation = x; end = phase }
+            case .cancelled: self = PendingInput()
+            }
+        }
+    }
+    private var pending = PendingInput()
+    private var awaitingReplay = false
+
+    func discardPendingInput() { pending = PendingInput() }
+
+    fileprivate func attach(_ host: ReaderSideDrawerContainerViewControllerProtocol) {
+        hostViewController = host
+        guard pending.open || pending.dragging else { awaitingReplay = false; return }
+        awaitingReplay = true
+        // Avoid publishing drawer state inside makeUIViewController.
+        DispatchQueue.main.async { [weak self, weak host] in
+            guard let self, let host, self.hostViewController === host else { return }
+            self.awaitingReplay = false
+            let input = self.pending
+            self.discardPendingInput()
+            if input.open { host.requestOpen() }
+            if input.dragging {
+                host.handleEdgePan(.began)
+                if let x = input.translation { host.handleEdgePan(.changed(translationX: x)) }
+                if let end = input.end { host.handleEdgePan(end) }
+            }
+        }
+    }
     func open() {
-        hostViewController?.requestOpen()
+        guard let hostViewController, !awaitingReplay else {
+            pending = PendingInput(open: true)
+            return
+        }
+        hostViewController.requestOpen()
     }
 
     func close() {
+        discardPendingInput()
         hostViewController?.requestClose()
     }
 
@@ -23,7 +69,11 @@ final class ReaderSideDrawerController: @MainActor ObservableObject {
     }
 
     func handleEdgePan(_ phase: ReaderNavigationTransitionDriver.LeftEdgeDrawerGesturePhase) {
-        hostViewController?.handleEdgePan(phase)
+        guard let hostViewController, !awaitingReplay else {
+            pending.receive(phase)
+            return
+        }
+        hostViewController.handleEdgePan(phase)
     }
 }
 
@@ -128,7 +178,7 @@ final class ReaderSideDrawerContainerViewController<Panel: View>: UIViewControll
         self.onOpenChanged = onOpenChanged
         self.pendingRootView = rootView
         super.init(nibName: nil, bundle: nil)
-        controller.hostViewController = self
+        controller.attach(self)
     }
 
     @available(*, unavailable)
