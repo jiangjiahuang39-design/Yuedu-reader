@@ -418,9 +418,6 @@ struct HomeView: View {
     @State private var shelfTXTPrewarmTask: Task<Void, Never>? = nil
     @State private var shelfPrewarmTask: Task<Void, Never>? = nil
     @ObservedObject private var subscription = SubscriptionStore.shared
-    #if DEBUG && READER_COVER_FIRST
-    @AppStorage("DisableReaderCoverFirst") private var disableCoverFirst = false
-    #endif
     @AppStorage("bookLayoutIsGrid") private var isGridMode = false
     @AppStorage(BookSortOrder.storageKey) private var sortOrder = BookSortOrder.manual.rawValue
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -1326,12 +1323,6 @@ struct HomeView: View {
 
     private func bookshelfOptionsMenu(addsBooks: Bool) -> some View {
         Menu {
-            #if DEBUG && READER_COVER_FIRST
-            Toggle("封面动画优先（测试）", isOn: Binding(
-                get: { !disableCoverFirst }, set: { disableCoverFirst = !$0 }
-            ))
-            Divider()
-            #endif
             if addsBooks, onOpenDiscover != nil || onOpenSettings != nil {
                 if let onOpenDiscover {
                     Button(action: onOpenDiscover) {
