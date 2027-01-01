@@ -15,10 +15,6 @@ on:
         description: '启动与开书详细诊断（仅排查性能时勾选）'
         type: boolean
         default: false
-      reader_cover_first:
-        description: '实验性开书优化（封面动画优先）'
-        type: boolean
-        default: false
       runner:
         description: '编译环境：macos-26-intel 稳 / macos-26 快但难排队成功'
         type: choice
@@ -42,7 +38,6 @@ jobs:
       CONFIGURATION: Debug
       STARTUP_PROFILE: ${{ inputs.startup_profile }}
       READER_PERF_TRACE: ${{ inputs.reader_perf_trace }}
-      READER_COVER_FIRST: ${{ inputs.reader_cover_first }}
       DERIVED_DATA: ${{ github.workspace }}/.ci/YueduDerivedData
       PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
 
@@ -102,9 +97,6 @@ jobs:
           esac
           if [[ "$READER_PERF_TRACE" == true ]]; then
             conditions+=' READER_PERF_TRACE'
-          fi
-          if [[ "$READER_COVER_FIRST" == true ]]; then
-            conditions+=' READER_COVER_FIRST'
           fi
           if [[ "$conditions" != '$(inherited)' ]]; then
             flags+=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$conditions")
