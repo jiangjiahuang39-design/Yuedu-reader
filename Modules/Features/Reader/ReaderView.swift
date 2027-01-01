@@ -103,7 +103,7 @@ final class ReaderChapterSurface: NSObject {
     func reveal(completion: @escaping @MainActor () -> Void) {
         guard let cover else { completion(); return }
         trace("animation.begin")
-        UIView.animate(withDuration: 0.4, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+        UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
             cover.alpha = 0
         } completion: { [weak self] finished in
             guard let self, self.cover === cover else { return }
