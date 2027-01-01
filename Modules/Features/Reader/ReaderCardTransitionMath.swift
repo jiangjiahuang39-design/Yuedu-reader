@@ -161,6 +161,16 @@ enum ReaderCardTransitionMath {
         return t * t * (3 - 2 * t)
     }
 
+    /// Stretch only the middle of a 550ms lift to fit 620ms. Smoothing the
+    /// extra 70ms between 100ms and 520ms keeps velocity continuous at both joins.
+    static func coverOpeningProgress(timeFraction: CGFloat) -> CGFloat {
+        let t = clampProgress(timeFraction)
+        let edge: CGFloat = 100.0 / 620.0
+        let middle = phase(t, in: edge...(1 - edge))
+        let stretch = openingProgress(timeFraction: middle)
+        return openingProgress(timeFraction: t + (t - stretch) * (70.0 / 550.0))
+    }
+
     /// Fraction of the way closed after `timeFraction` of a tapped-closed
     /// transition: ease-out cubic, a responsive close that settles gently on the shelf.
     static func closingProgress(timeFraction: CGFloat) -> CGFloat {
