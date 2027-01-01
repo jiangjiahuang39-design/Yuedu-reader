@@ -17,6 +17,33 @@ import Foundation
 enum AudioSessionActivator {
     private static let queue = DispatchQueue(label: "com.yuedu.audio.session", qos: .userInitiated)
 
+    /// Speech needs the activation result before starting the engine. Order it
+    /// behind any previous owner's pending deactivation on the same FIFO.
+    static func activateNarration() throws {
+        try queue.sync {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio, options: [])
+            try session.setActive(true)
+        }
+    }
+
+    static func deactivateNarration(completion: @escaping @MainActor @Sendable () -> Void) {
+        queue.async {
+            let start = ProcessInfo.processInfo.systemUptime
+            let success: Bool
+            do {
+                try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+                success = true
+            } catch {
+                success = false
+            }
+            let elapsed = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            DispatchQueue.main.async {
+                ttsLog("[TTS] session.deactivate wallMs=\(elapsed) success=\(success)")
+                completion()
+            }
+        }
+    }
     static func activate(
         category: AVAudioSession.Category,
         mode: AVAudioSession.Mode = .default,
