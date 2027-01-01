@@ -21,15 +21,26 @@ struct ReaderNavigationOpeningGateTests {
     func deferredReaderMount() {
         for deferred in [false, true] {
             let host = ReaderHostingController(content: AnyView(Color.red), coverFirst: deferred)
+            #expect(host.navigationItem.hidesBackButton)
             #expect(host.hasDeferredReader == deferred)
             let originalView = host.view
             host.mountDeferredReader(trace: nil)
             #expect(!host.hasDeferredReader)
+            #expect(host.navigationItem.hidesBackButton)
             host.mountDeferredReader(trace: nil)
             #expect(host.view === originalView)
         }
     }
 
+    @Test("Cover-first skips an early callback but does not wait again after a late one")
+    func readerMountTiming() {
+        var frames = ReaderNavigationCoordinator.OpeningFrames(last: 0)
+        frames.firstCallback = 0.012
+        #expect(!frames.permitsReaderMount(at: 0.012, started: 0))
+        #expect(frames.permitsReaderMount(at: 0.029, started: 0))
+        frames.firstCallback = 0.032
+        #expect(frames.permitsReaderMount(at: 0.032, started: 0))
+    }
     @Test("Detailed frame samples retain every over-budget interval in order")
     func detailedOpeningGaps() {
         var sample = ReaderNavigationCoordinator.OpeningFrames(last: 1)
