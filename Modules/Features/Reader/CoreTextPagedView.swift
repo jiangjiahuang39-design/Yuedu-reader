@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct CoreTextPageEngineView: UIViewControllerRepresentable {
+    var chapterSurface: ReaderChapterSurface? = nil
     let engine: any PageRenderingProvider
     let pageTurnStyle: PageTurnStyle
     let theme: ReaderTheme
@@ -209,6 +210,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
 
         context.coordinator.bindEngineCallbacks(to: engine, pageViewController: pvc)
 
+        chapterSurface?.paged = pvc
+        context.coordinator.chapterSurface = chapterSurface
         return pvc
     }
 
@@ -562,6 +565,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         private var stackWriteGate = ReaderStackWriteGate()
         /// The chapters UIKit may be holding a 載入中 neighbour for. See
         /// `ReaderPlaceholderNeighbours`.
+        weak var chapterSurface: ReaderChapterSurface?
         private var placeholderNeighbours = ReaderPlaceholderNeighbours()
         /// Snapshot of the page count used by UIKit's cached double-sided neighbours.
         /// Hold a shrinking count until the next stack write so an in-flight curl
@@ -992,7 +996,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             on pageViewController: UIPageViewController,
             layoutNow: Bool = true
         ) {
-            let canCrossfade = !UIAccessibility.isReduceMotionEnabled
+            let canCrossfade = chapterSurface?.isCovered != true
+                && !UIAccessibility.isReduceMotionEnabled
                 && pageViewController.view.window != nil
                 && !(pageViewController.viewControllers?.isEmpty ?? true)
                 && !isPlaceholderDisplay(targetVC)
