@@ -108,38 +108,9 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// like the rest of this type, so appending and resuming never race.
     private var openingTransitionWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// Set once the reader reports its first page laid out. The card animation
-    /// waits for this before it starts driving, so the reader's own startup —
-    /// CSS parse, embedded-font registration, CoreText pagination, measured on
-    /// device at 34–67ms and landing 4–7ms into the animation — runs while the
-    /// card is still at rest instead of inside the animation window.
     private var isReaderContentReady = false
-    private var readerContentReadyWaiters: [CheckedContinuation<Void, Never>] = []
-
-    /// FALLBACK (disclosed): ceiling on how long the card will sit still
-    /// waiting for a first page. Two real cases need it — a slow book (large
-    /// EPUB on a cold cache, or an online book) that takes seconds to lay out,
-    /// and a reader that never reports ready at all (content fails to parse, or
-    /// a non-CoreText path that never drives `isCoreTextReady`). Without it the
-    /// card would freeze on the shelf tile for as long as the book takes, which
-    /// reads as a hung app — far worse than opening onto a spinner. Measured
-    /// warm first-page work is 34–67ms, so 80ms clears the common case with
-    /// room to spare while keeping the tap responsive. Can be deleted only if
-    /// every reader path is made to signal on both success and failure exits.
-    // A late first turn on the main actor must not restart the 80ms budget.
-    static func contentGateDeadline(from accepted: ContinuousClock.Instant) -> ContinuousClock.Instant {
-        accepted.advanced(by: .milliseconds(80))
-    }
-    // Snapshot once per deferred open. Reduced motion retains the original hold.
     private var openingCoverRevealWindow: TimeInterval = 0.24
-    private var readerContentReadyCeilingTask: Task<Void, Never>?
-
-    /// True when the ceiling fired, i.e. the animation started while the reader
-    /// was still showing its loading chrome. The reader reads this to hold that
-    /// chrome until the transition commits: swapping the real first page in
-    /// mid-animation would commit the entire first layout into the animation's
-    /// render pass — the exact hitch this whole change removes. A book that
-    /// made the deadline never sets it, so fast opens are never held back.
+    /// Snapshot readiness when the animation starts, before any deferred page mount.
     private(set) var openingStartedWithoutContent = false
     /// Earliest mount time, not a deadline: the page still has to be ready.
     private var openingContentSwapDelay: TimeInterval = 0.24
@@ -154,6 +125,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
 
     func releaseOpeningContentEarly() {
         guard isOpeningTransitionActive, openingStartedWithoutContent else { return }
+        if !isOpeningContentReleasedEarly { frames.release = SourcePerfTrace.now }
         isOpeningContentReleasedEarly = true
     }
     private var openingAnimationStartedAt: TimeInterval?
@@ -180,28 +152,33 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// the open, since the completion callback that ends it is main-thread.
     private var openingTransitionStart: TimeInterval?
 
-    /// Main-thread stall sampler, live only while an opening transition runs.
-    /// The card animation itself is committed to the render server, so a frame
-    /// is dropped only when the main thread misses a vsync. Stage spans cannot
-    /// show that: an async span's elapsed time includes suspension, so a 50ms
-    /// `epub.font.fetch` may have blocked nothing at all. A display link
-    /// measures the blocking directly — the gaps between its own callbacks.
+    /// Display-link callback gaps measure main-thread responsiveness. Core Animation
+    /// may continue presenting the cover while the main thread is busy.
     private var openingStallLink: CADisplayLink?
-    private var openingStallLastTimestamp: CFTimeInterval?
-    private var openingStallCount = 0
-    private var openingStallWorst: CFTimeInterval = 0
-    private var openingStallWorstAt: CFTimeInterval = 0
-    private var openingStallLostTime: CFTimeInterval = 0
-    /// Media-time origin for the sampler, so a stall can be reported at its
-    /// offset into the transition rather than as a bare duration.
-    private var openingStallOrigin: CFTimeInterval = 0
-    /// Gap between arming the sampler and its first callback. The main thread
-    /// is blocked for that whole window by the synchronous push work — UIKit
-    /// building the animator and SwiftUI laying out the reader for the first
-    /// time — which all happens *before* the animation is committed. A stall
-    /// there delays the animation's start instead of dropping its frames, so
-    /// it needs to be told apart from the in-flight stalls below.
-    private var openingStallStartupBlock: CFTimeInterval = 0
+    struct OpeningFrames {
+        var last: TimeInterval
+        var release: TimeInterval?
+        var positioned: TimeInterval?
+        var finish: TimeInterval?
+        var stalls = 0
+        var mountStalls = 0
+        var worst: TimeInterval = 0
+        var worstAt: TimeInterval = 0
+        var lost: TimeInterval = 0
+
+        mutating func sample(at now: TimeInterval, budget: TimeInterval) {
+            guard now > last, finish == nil else { return }
+            defer { last = now }
+            let gap = now - last
+            guard budget > 0, gap > budget * 1.5 else { return }
+            stalls += 1
+            lost += gap - budget
+            if let release, now > release, last < (positioned ?? now) { mountStalls += 1 }
+            if gap > worst { worst = gap; worstAt = last }
+        }
+    }
+    private var frames = OpeningFrames(last: 0)
+    private var frameBudget: TimeInterval = 1.0 / 60
 
     private let transitionDriver: ReaderNavigationTransitionDriver
     var openTrace: ShelfOpenTrace? { transitionDriver.openTrace }
@@ -260,9 +237,8 @@ final class ReaderNavigationCoordinator: ObservableObject {
             guard let self, let reader = self.presentedReaderController else { return false }
             return self.transitionDriver.navigationController?.topViewController === reader
         }
-        driver.contentReadyGate = { [weak self] in
-            await self?.awaitReaderContentReady()
-        }
+        driver.onOpeningStart = { [weak self] in self?.startOpeningAnimation() }
+        driver.onOpeningFinish = { [weak self] in self?.finishOpeningAnimation() }
         driver.onInteractivePopCompleted = { [weak self] in
             self?.completeInteractivePop()
         }
@@ -337,8 +313,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
         trace?.mark("accepted")
         pendingCloseAfterPush = false
         isProgrammaticPopPending = false
-        // A fresh book must lay out its own first page before the card starts
-        // turning; the previous book's readiness says nothing about this one.
+        frames = OpeningFrames(last: 0)
         isReaderContentReady = false
         openingStartedWithoutContent = false
         isOpeningContentReleasedEarly = false
@@ -387,13 +362,10 @@ final class ReaderNavigationCoordinator: ObservableObject {
             if allowDeferredRetry { schedulePendingPushRetry() }
             return
         }
-        let gateDeadline = Self.contentGateDeadline(from: ContinuousClock.now)
         AppLogger.info("⟐ coordinator.beginPendingPush startPush accepted")
         SourcePerfTrace.event("push.accepted", "bookID=\(readerBookID?.uuidString ?? "unknown")")
         openingTransitionStart = ProcessInfo.processInfo.systemUptime
         isOpeningTransitionActive = true
-        beginOpeningStallSampling()
-        armReaderContentReadyCeiling(until: gateDeadline)
         pendingPushRetryTask?.cancel()
         pendingPushRetryTask = nil
         pendingDestinationViewController = nil
@@ -419,82 +391,44 @@ final class ReaderNavigationCoordinator: ObservableObject {
         return true
     }
 
-    /// Called by the reader once its first page is laid out. Idempotent — the
-    /// first caller wins and the ceiling is stood down.
     func signalReaderContentReady() {
-        guard !isReaderContentReady else { return }
-        SourcePerfTrace.event("contentGate.ready", "bookID=\(readerBookID?.uuidString ?? "unknown")")
         isReaderContentReady = true
-        readerContentReadyCeilingTask?.cancel()
-        readerContentReadyCeilingTask = nil
-
-        guard !readerContentReadyWaiters.isEmpty else { return }
-        let waiters = readerContentReadyWaiters
-        readerContentReadyWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
     }
 
-    /// Suspends until the reader's first page is laid out (or the ceiling
-    /// fires). Returns immediately once ready, so a second transition for an
-    /// already-warm reader is never held back.
-    func awaitReaderContentReady() async {
-        guard !isReaderContentReady else { return }
-        await withCheckedContinuation { continuation in
-            readerContentReadyWaiters.append(continuation)
-        }
+    func recordOpeningPagePosition() {
+        guard frames.release != nil, frames.positioned == nil, frames.finish == nil else { return }
+        frames.positioned = SourcePerfTrace.now
     }
 
-    private func armReaderContentReadyCeiling(until deadline: ContinuousClock.Instant) {
-        readerContentReadyCeilingTask?.cancel()
-        readerContentReadyCeilingTask = Task { @MainActor [weak self] in
-            if ContinuousClock.now < deadline {
-                try? await Task.sleep(until: deadline, clock: .continuous)
-            }
-            guard !Task.isCancelled, let self, !self.isReaderContentReady else { return }
-            AppLogger.info("⟐ reader-nav content-ready ceiling fired; starting animation on the loading chrome")
-            SourcePerfTrace.event("contentGate.ceiling", "bookID=\(self.readerBookID?.uuidString ?? "unknown")")
-            let reduced = UIAccessibility.isReduceMotionEnabled
-            self.openingCoverRevealWindow = reduced ? 0.24 : DSAnimation.readerBookRevealDelay
-            self.openingContentSwapDelay = reduced ? 0.24 : DSAnimation.readerBookPageMountDelay
-            self.openingStartedWithoutContent = true
-            self.openTrace?.mark("gateTimeout")
-            self.openingAnimationStartedAt = ProcessInfo.processInfo.systemUptime
-            self.signalReaderContentReady()
-        }
-    }
-
-    private func beginOpeningStallSampling() {
-        openingStallLink?.invalidate()
-        openingStallLastTimestamp = nil
-        openingStallCount = 0
-        openingStallWorst = 0
-        openingStallWorstAt = 0
-        openingStallLostTime = 0
-        openingStallStartupBlock = 0
-        openingStallOrigin = CACurrentMediaTime()
+    func startOpeningAnimation() {
+        guard openingAnimationStartedAt == nil else { return }
+        let now = SourcePerfTrace.now
+        openingAnimationStartedAt = now
+        openingStartedWithoutContent = !isReaderContentReady
+        let reduced = UIAccessibility.isReduceMotionEnabled
+        openingCoverRevealWindow = reduced ? 0.24 : DSAnimation.readerBookRevealDelay
+        openingContentSwapDelay = reduced ? 0.24 : DSAnimation.readerBookPageMountDelay
+        frames = OpeningFrames(last: now)
         let link = CADisplayLink(target: self, selector: #selector(sampleOpeningStall(_:)))
+        frameBudget = 1.0 / Double(max(1, UIScreen.main.maximumFramesPerSecond))
         link.add(to: .main, forMode: .common)
         openingStallLink = link
     }
 
     @objc private func sampleOpeningStall(_ link: CADisplayLink) {
-        defer { openingStallLastTimestamp = link.timestamp }
-        guard let last = openingStallLastTimestamp else {
-            // First callback: everything before it was the synchronous push
-            // path holding the main thread, not a dropped animation frame.
-            openingStallStartupBlock = link.timestamp - openingStallOrigin
-            return
-        }
-        // `duration` reports the active refresh interval, so this adapts to
-        // ProMotion instead of assuming a 60Hz budget.
-        let budget = link.duration > 0 ? link.duration : 1.0 / 60.0
-        let gap = link.timestamp - last
-        guard gap > budget * 1.5 else { return }
-        openingStallCount += 1
-        openingStallLostTime += gap - budget
-        guard gap > openingStallWorst else { return }
-        openingStallWorst = gap
-        openingStallWorstAt = last - openingStallOrigin
+        let interval = link.targetTimestamp - link.timestamp
+        if interval > 0 { frameBudget = interval }
+        frames.sample(at: SourcePerfTrace.now, budget: frameBudget)
+    }
+
+    func finishOpeningAnimation() {
+        guard openingStallLink != nil else { return }
+        let now = SourcePerfTrace.now
+        frames.sample(at: now, budget: frameBudget)
+        frames.finish = now
+        openingStallLink?.invalidate()
+        openingStallLink = nil
+        openTrace?.mark("animationFinish")
     }
 
     /// Clears the opening gate, closes its span, and releases every waiter.
@@ -504,25 +438,21 @@ final class ReaderNavigationCoordinator: ObservableObject {
     private func endOpeningTransition(committed: Bool) {
         openingStallLink?.invalidate()
         openingStallLink = nil
-        readerContentReadyCeilingTask?.cancel()
-        readerContentReadyCeilingTask = nil
-        // Release anything still parked on the first page: the transition is
-        // over, so waiting for it can only strand the waiter.
-        signalReaderContentReady()
-
         if let start = openingTransitionStart {
             let ms = { (seconds: CFTimeInterval) in String(format: "%.0f", seconds * 1000) }
-            // `startup` is main-thread time spent before the animation was even
-            // committed (felt as a delay after the tap, not as a dropped frame).
-            // `worst@at` is the longest single freeze and how far into the
-            // transition it happened — the offset is what says which stage of
-            // the reader's own startup caused it.
+            let animation = openingAnimationStartedAt
+            let startup = animation.map { ms(max(0, $0 - start)) + "ms" } ?? "na"
+            let offset = max(0, frames.worstAt - (animation ?? start))
+            let cleanup = frames.finish.map { ms(SourcePerfTrace.now - $0) + "ms" } ?? "na"
+            let mount = frames.release.flatMap { release in
+                frames.positioned.map { ms($0 - release) + "ms" }
+            } ?? "na"
             SourcePerfTrace.record(
                 "reader.open.transition",
-                "committed=\(committed) startup=\(ms(openingStallStartupBlock))ms "
-                + "stalls=\(openingStallCount) "
-                + "worst=\(ms(openingStallWorst))ms@\(ms(openingStallWorstAt))ms "
-                + "lost=\(ms(openingStallLostTime))ms",
+                "committed=\(committed) pushToAnimation=\(startup) "
+                + "stalls=\(frames.stalls) mountStalls=\(frames.mountStalls) "
+                + "worst=\(ms(frames.worst))ms@\(ms(offset))ms "
+                + "lost=\(ms(frames.lost))ms releaseToPosition=\(mount) cleanup=\(cleanup)",
                 since: start
             )
             openingTransitionStart = nil
