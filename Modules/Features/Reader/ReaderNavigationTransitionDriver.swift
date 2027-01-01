@@ -87,10 +87,8 @@ final class ReaderNavigationTransitionDriver: NSObject {
     var sourceProvider: () -> ReaderTransitionSource? = { nil }
     var readerIsPresented: () -> Bool = { false }
     var readerIsTopmost: () -> Bool = { true }
-    /// Awaited by an opening animator before it starts driving, so the reader's
-    /// first-page work happens with the card still at rest instead of inside
-    /// the animation window. Nil (the default) starts the animation at once.
-    var contentReadyGate: (@MainActor () async -> Void)?
+    var onOpeningStart: (@MainActor () -> Void)?
+    var onOpeningFinish: (@MainActor () -> Void)?
     var onInteractivePopCompleted: () -> Void = {}
     var onPopTransitionCompleted: (Bool) -> Void = { _ in }
     enum LeftEdgeDrawerGesturePhase {
@@ -580,13 +578,8 @@ final class ReaderNavigationTransitionDriver: NSObject {
                     // and no `didShow` will ever arrive, and the shelf sits
                     // bar-less under a dead transition container.
                     let fraction = animator.currentFractionComplete
-                    // A frozen timeline is normal while the animator is parked
-                    // on the content-ready gate — it has not started driving
-                    // yet. Treat that as healthy and re-arm, or the watchdog
-                    // would force-settle a transition that is about to run.
                     let isAdvancing = retryCount < maxRetries
-                        && (animator.isAwaitingContentReady
-                            || (fraction != nil && fraction != lastObservedFraction))
+                        && fraction != nil && fraction != lastObservedFraction
                     if isAdvancing {
                         self.schedulePendingReconciliation(
                             for: operation,
@@ -764,14 +757,15 @@ extension ReaderNavigationTransitionDriver: UINavigationControllerDelegate {
 
         let animator = ReaderCardTransitionAnimator(
             operation: animatorOperation,
-            source: source,
-            // Only an opening push waits: a pop's reader is already laid out,
-            // and an interactive pop must track the finger with no delay.
-            contentReadyGate: animatorOperation == .push ? contentReadyGate : nil
+            source: source
         ) { [weak self] completed in
             self?.finishTransition(operation: expectedOperation, completed: completed)
         }
-        if expectedOperation == .push { animator.openTrace = openTrace }
+        if expectedOperation == .push {
+            animator.openTrace = openTrace
+            animator.onOpeningStart = onOpeningStart
+            animator.onOpeningFinish = onOpeningFinish
+        }
         activeAnimator = animator
         return animator
     }
