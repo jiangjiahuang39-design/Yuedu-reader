@@ -780,12 +780,26 @@ extension ReaderView {
             viewportSize: viewportSize ?? currentReaderRenderSize
         )
         submittedLayoutSize.record(request)
+        let surface = chapterSurface
+        let style = surface.styleID
+        surface.preparingRefreshes += 1
+        surface.styleRevision &+= 1
         Task { @MainActor in
+            defer { surface.preparingRefreshes -= 1 }
             await ReaderStyleAssetStore.shared.prewarmRegexHighlightAssets(
                 configuration: resolvedSettings.regexHighlightConfiguration,
                 appearance: resolvedSettings.readerStyleAppearance
             )
+            // A previous style's slow asset lookup must not overwrite a newer pick.
+            if let style, style != surface.styleID, surface.styleID != nil,
+               request.settings != activeReaderRenderSettings {
+                switch intent {
+                case .layout, .documentStyle, .appearance: return
+                default: break
+                }
+            }
             let result = await epubRenderer.refresh(request)
+            if let style, style == surface.styleID { surface.trace("refresh \(result)") }
             if case let .failed(transactionID, failure) = result {
                 AppLogger.render(
                     "reader refresh failed transaction=\(transactionID) failure=\(failure)"
