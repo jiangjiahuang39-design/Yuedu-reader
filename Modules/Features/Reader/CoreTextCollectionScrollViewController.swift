@@ -2421,6 +2421,19 @@ extension CoreTextCollectionScrollViewController: UICollectionViewDataSource, UI
         return visibleCanonicalPosition()
     }
 
+    // Programmatic reslices apply a position without committing user scroll
+    // progress. A short last chapter can also land below the top of the viewport.
+    func hasPresentedChapterJump(to target: CoreTextReadingPosition) -> Bool {
+        guard hasAppliedReadingPosition, !isApplyingReadingPosition, !isResolvingViewport,
+              resliceTask == nil, !awaitsAxisReset, segmentCrossStart == nil,
+              readingPosition?.spineIndex == target.spineIndex,
+              readingPosition?.charOffset == target.charOffset,
+              restoreAwaitingLayout?.spineIndex != target.spineIndex,
+              engine.anchorOffsets(forChapter: target.spineIndex) != nil,
+              let rows = engine.chapterRanges[target.spineIndex] else { return false }
+        return collectionView.indexPathsForVisibleItems.contains { rows.contains($0.item) }
+    }
+
     private func commitProgress(readerDriven: Bool, reason: String) {
         if isResolvingViewport { viewportCommitDiagnostics.progressDuringGeometry += 1 }
         if Self.viewportSignposter.isEnabled {
