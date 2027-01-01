@@ -12,19 +12,132 @@ private enum ReaderSettingsDeferredPresentationRoute {
     case paywall(PremiumFeature)
 }
 
-/// Only the content controllers, never the window, drawer or toolbars.
+/// A persistent UIKit plane above the page, below the drawer and settings panel.
+/// Install the old pixels synchronously before a navigation or settings write.
 @MainActor
-final class ReaderChapterSurface {
-    weak var paged: UIViewController?
+final class ReaderChapterSurface: NSObject {
+    weak var paged: UIPageViewController?
     weak var scroll: CoreTextCollectionScrollViewController?
-    var isCovered = false
+    weak var plane: UIView?
+    var isCovered: Bool { cover != nil }
+    private var cover: UIView?
+    private var link: CADisplayLink?
+    private var frames = 0
+    private var started = 0.0
+    private var serial = 0
+    private(set) var styleID: UUID?
+    var styleTask: Task<Void, Never>?
+    var preparingRefreshes = 0
+    var styleRevision = 0
 
-    func snapshot(scrolling: Bool) -> UIView? {
-        let controller: UIViewController? = scrolling ? scroll : paged
-        guard let view = controller?.viewIfLoaded,
-              view.window != nil, !view.bounds.isEmpty else { return nil }
-        return view.snapshotView(afterScreenUpdates: false)
+    func trace(_ event: String) {
+        let ms = Int((CACurrentMediaTime() - started) * 1000)
+        AppLogger.render("[ReaderFade] id=\(serial) +\(ms)ms \(event)")
     }
+
+    @objc private func tick(_ sender: CADisplayLink) { frames += 1 }
+
+    func begin(scrolling: Bool, background: UIColor, imageURL: URL?, style: UUID? = nil) {
+        let controller: UIViewController? = scrolling ? scroll : paged
+        styleTask?.cancel()
+        styleTask = nil
+        serial &+= 1
+        started = CACurrentMediaTime()
+        trace(style == nil ? "transition.begin chapter" : "transition.begin style")
+        guard let plane, plane.window != nil, !plane.bounds.isEmpty,
+              let view = controller?.viewIfLoaded, view.window === plane.window,
+              let snapshot = view.snapshotView(afterScreenUpdates: false) else {
+            clear()
+            trace("snapshot.unavailable")
+            return
+        }
+        trace("snapshot.captured")
+        let layer = UIView(frame: plane.bounds)
+        layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        layer.backgroundColor = background.resolvedColor(with: view.traitCollection)
+        layer.clipsToBounds = true
+        if let imageURL, let image = UIImage(contentsOfFile: imageURL.path) {
+            let wallpaper = UIImageView(image: image)
+            wallpaper.frame = layer.bounds
+            wallpaper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            wallpaper.contentMode = .scaleAspectFill
+            layer.addSubview(wallpaper)
+        }
+        snapshot.frame = view.convert(view.bounds, to: plane)
+        snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        layer.addSubview(snapshot)
+        // On a second tap mid-fade, retain the currently visible blend, never
+        // a growing stack of live snapshots or an old animation completion.
+        if let old = cover, let frozen = old.snapshotView(afterScreenUpdates: false) {
+            frozen.frame = layer.bounds
+            frozen.alpha = CGFloat(old.layer.presentation()?.opacity ?? Float(old.alpha))
+            layer.addSubview(frozen)
+        }
+        clear()
+        styleID = style
+        cover = layer
+        plane.addSubview(layer)
+        plane.isUserInteractionEnabled = style == nil
+        plane.layoutIfNeeded()
+        trace("snapshot.mounted")
+    }
+
+    /// Two display ticks give Core Animation a commit between callbacks even
+    /// when the first callback falls at the end of the current run-loop turn.
+    func settle() async {
+        guard let cover else { return }
+        let display = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link = display
+        let goal = frames + 2
+        let deadline = CACurrentMediaTime() + 0.15
+        display.add(to: .main, forMode: .common)
+        defer {
+            display.invalidate()
+            if link === display { link = nil }
+        }
+        while !Task.isCancelled, self.cover === cover, frames < goal, CACurrentMediaTime() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func reveal(completion: @escaping @MainActor () -> Void) {
+        guard let cover else { completion(); return }
+        trace("animation.begin")
+        UIView.animate(withDuration: 0.4, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+            cover.alpha = 0
+        } completion: { [weak self] finished in
+            guard let self, self.cover === cover else { return }
+            self.trace(finished ? "animation.completed" : "animation.interrupted")
+            self.clear()
+            completion()
+        }
+    }
+
+    func clear() {
+        styleTask?.cancel()
+        styleTask = nil
+        styleID = nil
+        link?.invalidate()
+        link = nil
+        let old = cover
+        cover = nil
+        old?.layer.removeAllAnimations()
+        old?.removeFromSuperview()
+        plane?.isUserInteractionEnabled = false
+        if old != nil { trace("snapshot.released") }
+    }
+}
+
+private struct ReaderFadePlane: UIViewRepresentable {
+    let surface: ReaderChapterSurface
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        surface.plane = view
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
 // MARK: - Main Reader View
@@ -145,8 +258,6 @@ struct ReaderView: View {
     @StateObject private var sideDrawerController = ReaderSideDrawerController()
     @State var chapterSurface = ReaderChapterSurface()
     @State private var chapterJumpToken: UUID?
-    @State private var chapterJumpSnapshot: UIView?
-    @State private var chapterJumpOpacity = 1.0
     @State private var chapterJumpSpinner = false
     @State private var chapterJumpTask: Task<Void, Never>?
     @State private var writingModeSnapshotView: UIView?
@@ -531,7 +642,42 @@ struct ReaderView: View {
     /// place that applies it, so the button's symbol, which reads the mode, and the page
     /// cannot part ways (reported 2026-09-30: switched by hand the symbol stayed as it
     /// was, and a change of appearance moved the symbol without the page).
+    private func prepareReadingStyleFade() {
+        guard readerIsOnScreen, !accessibilityReduceMotion, chapterJumpToken == nil,
+              !usesFixedLayoutRenderer, usesCoreTextEPUB else { return }
+        let surface = chapterSurface
+        let id = UUID()
+        surface.begin(scrolling: effectiveScrollMode, background: readerTheme.uiBackgroundColor,
+                      imageURL: activeReaderBackgroundImageURL, style: id)
+        guard surface.styleID == id else { return }
+        surface.styleTask = Task { @MainActor in
+            let deadline = CACurrentMediaTime() + 3
+            // The settings write follows the synchronous willApply event. Allow
+            // observers to submit both layout and appearance before testing idle.
+            await surface.settle()
+            while !Task.isCancelled, readerIsOnScreen, surface.styleID == id {
+                if CACurrentMediaTime() >= deadline {
+                    surface.trace("style.timeout")
+                    break
+                }
+                if surface.preparingRefreshes == 0 && !epubRenderer.hasUnfinishedReaderRefresh {
+                    let revision = surface.styleRevision
+                    await surface.settle()
+                    if revision == surface.styleRevision && surface.preparingRefreshes == 0
+                        && !epubRenderer.hasUnfinishedReaderRefresh { break }
+                } else {
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+            guard !Task.isCancelled, surface.styleID == id else { return }
+            guard readerIsOnScreen, !accessibilityReduceMotion else { surface.clear(); return }
+            surface.trace("style.reveal")
+            surface.reveal {}
+        }
+    }
+
     private func beginWritingModeSnapshotFade() {
+        guard chapterSurface.styleID == nil else { return }
         writingModeSnapshotTimeoutTask?.cancel()
         writingModeSnapshotRevealTask?.cancel()
         writingModeSnapshotRevealTask = nil
@@ -597,6 +743,7 @@ struct ReaderView: View {
     }
 
     private func applyAppearanceFadeTransition() {
+        guard chapterSurface.styleID == nil else { return }
         guard !accessibilityReduceMotion,
               let windowScene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
@@ -2089,16 +2236,15 @@ struct ReaderView: View {
     private func finishChapterJump() {
         chapterJumpToken = nil
         chapterJumpSpinner = false
-        chapterJumpSnapshot = nil
-        chapterSurface.isCovered = false
+        chapterSurface.clear()
         chapterJumpTask = nil
     }
 
     private func performChapterCrossfade(_ chapter: BookChapter, fromDrawer: Bool) {
         guard chapterJumpToken == nil else { return }
+        if chapterSurface.styleID != nil { chapterSurface.clear() }
         let token = UUID()
         chapterJumpToken = token
-        chapterJumpOpacity = 1
         let scrolling = effectiveScrollMode && epubRenderer.scrollEngine != nil
         let startGeneration = chapterJumpGeneration
         let target = tocPosition(for: chapter, engine: epubRenderer.engine).spineIndex
@@ -2111,31 +2257,38 @@ struct ReaderView: View {
                     chapterJumpSpinner = true
                 }
             }
+            var revealing = false
             defer {
                 spinner.cancel()
-                if chapterJumpToken == token { finishChapterJump() }
+                if !revealing, chapterJumpToken == token { finishChapterJump() }
             }
-            guard spineChapters.indices.contains(target) else { return }
-            guard !Task.isCancelled, chapterJumpToken == token else { return }
+            guard spineChapters.indices.contains(target), !Task.isCancelled,
+                  chapterJumpToken == token else { return }
             if !accessibilityReduceMotion {
-                chapterJumpSnapshot = chapterSurface.snapshot(scrolling: scrolling)
-                chapterSurface.isCovered = chapterJumpSnapshot != nil
+                chapterSurface.begin(scrolling: scrolling, background: readerTheme.uiBackgroundColor,
+                                     imageURL: activeReaderBackgroundImageURL)
+                await chapterSurface.settle()
             }
             // The drawer retracts while the destination loads. Without a snapshot
             // keep the live page until preflight finishes (also for Reduce Motion).
-            if chapterJumpSnapshot == nil && !scrolling {
+            guard !Task.isCancelled, chapterJumpToken == token else { return }
+            if !chapterSurface.isCovered && !scrolling {
                 await awaitTOCChapterTargetReady(chapter)
             }
             guard !Task.isCancelled, readerIsOnScreen, chapterJumpToken == token,
                   chapterJumpGeneration == startGeneration else { return }
             if fromDrawer { jumpToTOCEntry(chapter) }
             else { jumpToChapter(target) }
+            if chapterSurface.isCovered { chapterSurface.trace("navigation.requested spine=\(target)") }
             // A placeholder keeps the external target alive. Scroll segments can
             // replace the whole host, so check the new viewport and real content.
             while !Task.isCancelled, readerIsOnScreen, chapterJumpToken == token {
                 if case .failed = readerViewModel.chapterState(for: target) { return }
                 let elapsed = ProcessInfo.processInfo.systemUptime - started
-                guard elapsed < 15 else { return } // hand control back to native loading/retry UI
+                guard elapsed < 15 else {
+                    if chapterSurface.isCovered { chapterSurface.trace("chapter.timeout") }
+                    return
+                }
                 if chapterJumpGeneration != startGeneration {
                     guard currentChapterIndex == target else { return }
                     let ready: Bool
@@ -2144,7 +2297,14 @@ struct ReaderView: View {
                         ready = pendingScrollTOCEntry == nil
                             && chapterSurface.scroll?.hasPresentedChapterJump(to: position) == true
                     } else {
-                        ready = readerSessionCoordinator?.externalTargetPosition == nil
+                        let position = tocPosition(for: chapter, engine: epubRenderer.engine)
+                        if let host = chapterSurface.paged,
+                           let coordinator = host.delegate as? CoreTextPageEngineView.Coordinator {
+                            ready = readerSessionCoordinator?.externalTargetPosition == nil
+                                && coordinator.presentsChapterTarget(position, on: host)
+                        } else {
+                            ready = !chapterSurface.isCovered && readerSessionCoordinator?.externalTargetPosition == nil
+                        }
                     }
                     if ready && (!fromDrawer || accessibilityReduceMotion || elapsed >= 0.24) { break }
                     if ready { spinner.cancel() }
@@ -2153,12 +2313,15 @@ struct ReaderView: View {
             }
             spinner.cancel()
             guard !Task.isCancelled, readerIsOnScreen, chapterJumpToken == token,
-                  chapterJumpSnapshot != nil, !accessibilityReduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.4)) {
-                chapterJumpSpinner = false
-                chapterJumpOpacity = 0
+                  chapterSurface.isCovered, !accessibilityReduceMotion else { return }
+            chapterSurface.trace("content.ready spine=\(target)")
+            await chapterSurface.settle()
+            guard !Task.isCancelled, readerIsOnScreen, chapterJumpToken == token else { return }
+            revealing = true
+            withAnimation(.easeOut(duration: 0.1)) { chapterJumpSpinner = false }
+            chapterSurface.reveal {
+                if chapterJumpToken == token { finishChapterJump() }
             }
-            try? await Task.sleep(for: .milliseconds(400))
         }
     }
 
@@ -2343,7 +2506,7 @@ struct ReaderView: View {
         let readerLayers = AnyView(
             ZStack(alignment: .top) {
             readerSurfaceBackground
-                .animation(DSAnimation.standard, value: readerTheme)
+                .animation(chapterSurface.styleID == nil ? DSAnimation.standard : nil, value: readerTheme)
 
             if showsLoadingChrome {
                 OpeningRevealAwareLoadingChrome(
@@ -2509,19 +2672,11 @@ struct ReaderView: View {
                 readerChapterStatusOverlays
             }
 
-            if let snapshot = chapterJumpSnapshot {
-                // Composite first so a transparent page over a custom wallpaper
-                // fades as one opaque image, without ghosting the incoming text.
-                ZStack {
-                    readerSurfaceBackground
-                    WritingModeSnapshotOverlay(snapshot: snapshot)
-                }
-                .compositingGroup()
+            ReaderFadePlane(surface: chapterSurface)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
+                .allowsHitTesting(chapterJumpToken != nil)
                 .accessibilityHidden(true)
-                .opacity(chapterJumpOpacity)
-                .transition(.identity)
-            }
             if chapterJumpSpinner {
                 ProgressView().opacity(0.45)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3256,9 +3411,8 @@ struct ReaderView: View {
         .onChanged(of: settings.scrollMode) { enabled in
             handleScrollModeChanged(enabled)
         }
-        .onChanged(of: settings.readerReadingStyleID) { newStyleID in
-            guard let newStyleID, !newStyleID.isEmpty, !settings.scrollMode, epubRenderer.engine != nil else { return }
-            beginWritingModeSnapshotFade()
+        .onReceive(NotificationCenter.default.publisher(for: ReadingStyleActions.willApply)) { _ in
+            prepareReadingStyleFade()
         }
         .onChanged(of: settings.readerWritingMode) { writingMode in
             // Only TXT, online and converted Aozora books follow 排版方向. It also changes
