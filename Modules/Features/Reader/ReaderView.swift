@@ -2417,14 +2417,8 @@ struct ReaderView: View {
         bookOpenFailure != nil && !usesCoreTextEPUB
     }
 
-    /// Slow opens only. The card animation has already started on the loading
-    /// chrome — the content-ready ceiling fired — so a first page arriving now
-    /// would commit a full layout into the running animation, which is the
-    /// hitch this whole change exists to remove. Hold the chrome until the
-    /// transition commits: the spinner was already on screen, so the extra wait
-    /// is barely perceptible, and it buys an animation window with nothing
-    /// competing for the main thread. Fast opens never reach here — they signal
-    /// ready before the ceiling, leaving `openingStartedWithoutContent` false.
+    /// Keep the loading chrome until a ready page can mount under the cover
+    /// or the opening transition finishes.
     private func holdContentForOpeningTransitionIfNeeded(contentIsEmpty: Bool) {
         guard !contentIsEmpty,
               !isHoldingContentForOpeningTransition,
@@ -2617,7 +2611,10 @@ struct ReaderView: View {
                         let shouldDeferByteScan = activeNavigator?.isOpeningTransitionActive == true
                         // First positioned page across all paged formats, not necessarily
                         // the restored target tracked by recordOpeningPageShown.
-                        if visiblePosition != nil { openTrace?.mark("firstPositionedPage") }
+                        if visiblePosition != nil {
+                            activeNavigator?.recordOpeningPagePosition()
+                            openTrace?.mark("firstPositionedPage")
+                        }
                         let didRecordOpeningShown = epubRenderer.recordOpeningPageShown(
                             newPage,
                             visible: visiblePosition,
@@ -3898,9 +3895,6 @@ struct ReaderView: View {
         }
         .onChanged(of: epubRenderer.isCoreTextReady) { ready in
             if ready {
-                // Releases the card animation, which is holding at the shelf
-                // tile so this chapter's CSS/font/pagination work does not land
-                // inside the animation window.
                 openTrace?.mark("coreTextReady")
                 readerNavigator?.signalReaderContentReady()
                 holdContentForOpeningTransitionIfNeeded(contentIsEmpty: chapters.isEmpty)
