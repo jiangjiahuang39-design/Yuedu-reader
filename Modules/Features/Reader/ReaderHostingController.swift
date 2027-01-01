@@ -44,6 +44,40 @@ final class ReaderHostingController: UIHostingController<AnyView> {
     private weak var managedTabBarController: UITabBarController?
     private var previousTabBarHidden: Bool?
 
+    // Capture the source bar before UIKit installs the reader's back item.
+    // The frame stays in navigation view coordinates even when UIKit hides the bar.
+    private var shelfBar: (view: UIView, frame: CGRect)?
+    private weak var shelfBarReference: UIView?
+
+    func captureShelfBar(in navigation: UINavigationController, trace: ShelfOpenTrace?) {
+        shelfBar = nil
+        guard hasDeferredReader, !navigation.isNavigationBarHidden else { return }
+        let bar = navigation.navigationBar
+        guard !bar.isHidden, bar.alpha > 0, bar.window != nil, !bar.bounds.isEmpty else { return }
+        let start = trace.map { _ in SourcePerfTrace.cpuStart() }
+        guard let copy = bar.snapshotView(afterScreenUpdates: false) else {
+            trace?.mark("shelfBarUnavailable")
+            return
+        }
+        storeShelfBar(copy, frame: bar.convert(bar.bounds, to: navigation.view), in: navigation.view)
+        trace?.mark("shelfBarCaptured", since: start)
+    }
+
+    func storeShelfBar(_ copy: UIView, frame: CGRect, in reference: UIView) {
+        guard hasDeferredReader else { return }
+        copy.isUserInteractionEnabled = false
+        copy.accessibilityElementsHidden = true
+        shelfBarReference = reference
+        shelfBar = (copy, frame)
+    }
+
+    func takeShelfBar(in container: UIView) -> UIView? {
+        defer { shelfBar = nil }
+        guard let shelfBar, let shelfBarReference else { return nil }
+        shelfBar.view.frame = container.convert(shelfBar.frame, from: shelfBarReference)
+        return shelfBar.view
+    }
+
     private var deferredReader: AnyView?
     var hasDeferredReader: Bool { deferredReader != nil }
     private weak var pendingLayoutTrace: ShelfOpenTrace?
@@ -69,6 +103,9 @@ final class ReaderHostingController: UIHostingController<AnyView> {
 
     static var coverFirstEnabled: Bool {
         #if READER_COVER_FIRST
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "DisableReaderCoverFirst") { return false }
+        #endif
         return !UIAccessibility.isReduceMotionEnabled
         #else
         return false
@@ -128,6 +165,7 @@ final class ReaderHostingController: UIHostingController<AnyView> {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        shelfBar = nil // UIKit fallback without our animator
         // Non-animated pushes and UIKit fallback transitions may have no display link.
         mountDeferredReader(trace: nil)
         // Backstop for a cancelled interactive pop: UIKit normally calls
