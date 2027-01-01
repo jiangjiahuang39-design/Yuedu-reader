@@ -1609,6 +1609,18 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             )
         }
 
+        func presentsChapterTarget(_ target: CoreTextReadingPosition, on host: UIPageViewController) -> Bool {
+            guard let expected = currentEngine.pageIndex(for: target),
+                  let pages = host.viewControllers else { return false }
+            return pages.contains { page in
+                guard !isPlaceholderDisplay(page), page.viewIfLoaded?.window != nil,
+                      let indexed = page as? (any PageIndexProviding & UIViewController) else { return false }
+                let actual = currentPageIndex(of: indexed)
+                return actual == expected || (isDoublePageSpread &&
+                    currentEngine.spreadStart(containing: actual) == currentEngine.spreadStart(containing: expected))
+            }
+        }
+
         fileprivate func isPlaceholderDisplay(_ viewController: UIViewController) -> Bool {
             if viewController is PlaceholderPageViewController { return true }
             if let spread = viewController as? ReaderSpreadPageViewController {
