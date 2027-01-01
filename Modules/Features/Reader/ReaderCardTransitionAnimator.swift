@@ -544,7 +544,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         let fraction = ReaderCardTransitionMath.clampProgress(propertyAnimator.fractionComplete)
         let timelineFraction = state.isInteractive
             ? fraction
-            : easedTransitionFraction(fraction, reduceMotion: state.reduceMotion)
+            : easedTransitionFraction(fraction)
         let progress = ReaderCardTransitionMath.lerp(
             state.startProgress,
             state.endProgress,
@@ -553,12 +553,10 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         applyRuntimeState(progress: progress, state: state)
     }
 
-    private func easedTransitionFraction(_ fraction: CGFloat, reduceMotion: Bool) -> CGFloat {
+    private func easedTransitionFraction(_ fraction: CGFloat) -> CGFloat {
         switch operation {
         case .push:
-            return reduceMotion
-                ? ReaderCardTransitionMath.openingProgress(timeFraction: fraction)
-                : ReaderCardTransitionMath.coverOpeningProgress(timeFraction: fraction)
+            return ReaderCardTransitionMath.openingProgress(timeFraction: fraction)
         case .pop:
             return ReaderCardTransitionMath.closingProgress(timeFraction: fraction)
         }
@@ -995,7 +993,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
             let progress = ReaderCardTransitionMath.lerp(
                 state.startProgress,
                 state.endProgress,
-                easedTransitionFraction(t, reduceMotion: state.reduceMotion)
+                easedTransitionFraction(t)
             )
             return computeFrameValues(
                 progress: progress,
