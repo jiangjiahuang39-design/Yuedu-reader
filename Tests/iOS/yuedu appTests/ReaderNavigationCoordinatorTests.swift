@@ -46,13 +46,35 @@ struct ReaderNavigationOpeningGateTests {
     }
 
 
-    @Test("A delayed main actor turn consumes the original gate budget")
-    func openingDeadline() {
-        let accepted = ContinuousClock.now
-        let deadline = ReaderNavigationCoordinator.contentGateDeadline(from: accepted)
-        let late = accepted.advanced(by: .milliseconds(60))
-        #expect(late.duration(to: deadline) == Duration.milliseconds(20))
-        #expect(accepted.advanced(by: .milliseconds(90)) > deadline)
+    @Test("Opening starts immediately and snapshots first-page readiness")
+    func openingReadiness() {
+        for ready in [false, true] {
+            let coordinator = ReaderNavigationCoordinator()
+            if ready { coordinator.signalReaderContentReady() }
+            coordinator.startOpeningAnimation()
+            defer { coordinator.finishOpeningAnimation() }
+            #expect(coordinator.openingStartedWithoutContent == !ready)
+            coordinator.signalReaderContentReady()
+            coordinator.startOpeningAnimation()
+            #expect(coordinator.openingStartedWithoutContent == !ready)
+        }
+    }
+
+    @Test("Only animation gaps count and mount overlaps are a subset")
+    func openingFrameWindows() {
+        var frames = ReaderNavigationCoordinator.OpeningFrames(last: 10)
+        frames.sample(at: 9, budget: 0.016)
+        frames.sample(at: 10.016, budget: 0.016)
+        frames.release = 10.020
+        frames.positioned = 10.030
+        frames.sample(at: 10.060, budget: 0.016)
+        frames.sample(at: 10.100, budget: 0.016)
+        frames.finish = 10.100
+        frames.sample(at: 11, budget: 0.016)
+        #expect(frames.stalls == 2)
+        #expect(frames.mountStalls == 1)
+        #expect(frames.worstAt == 10.016)
+        #expect(abs(frames.lost - 0.052) < 0.000001)
     }
 
     @Test("an idle coordinator never parks a waiter")
