@@ -19,7 +19,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
     private let operation: Operation
     private let source: ReaderTransitionSource
     private let completion: (Bool) -> Void
-    var onOpeningStart: (@MainActor () -> Void)?
+    var onOpeningStart: (@MainActor (TimeInterval) -> Void)?
     var onOpeningFinish: (@MainActor () -> Void)?
     private var isDrivingPresentation = false
     /// The bitmap currently on the cover layer, so a sharper rendering of the same
@@ -289,7 +289,7 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         isDrivingPresentation = true
         guard let state = runtimeState else { return }
         refreshCoverContentsIfUpgraded(in: state.stage)
-        onOpeningStart?()
+        onOpeningStart?(presentationDuration)
         openTrace?.mark("animationStart")
         if state.isInteractive {
             // Interactive edge-pop scrubs with the finger: keep the per-frame
