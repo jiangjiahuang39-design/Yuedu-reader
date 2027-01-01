@@ -5,6 +5,25 @@ import Foundation
 @testable import yuedu_app
 
 struct TTSCoordinatorTests {
+    @MainActor @Test func systemStopRetiresSynthesizerBeforeCallback() {
+        let engine = SystemTTSEngine()
+        let first = engine.synthesizer
+        #expect(first.delegate === engine)
+        var stops = 0
+        engine.onStop = {
+            #expect(first.delegate == nil)
+            stops += 1
+        }
+        engine.stop()
+        #expect(stops == 1)
+        let replay = engine.synthesizer
+        #expect(replay !== first)
+        #expect(replay.delegate === engine)
+        engine.stop()
+        #expect(replay.delegate == nil)
+        #expect(stops == 2)
+    }
+
     @Test func deactivationDiagnosticsPreserveDomainAndUnderlyingCode() {
         let code = Int(AVAudioSession.ErrorCode.isBusy.rawValue)
         let busy = NSError(domain: NSOSStatusErrorDomain, code: code)
