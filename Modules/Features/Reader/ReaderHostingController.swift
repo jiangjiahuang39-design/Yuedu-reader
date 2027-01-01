@@ -46,6 +46,26 @@ final class ReaderHostingController: UIHostingController<AnyView> {
 
     private var deferredReader: AnyView?
     var hasDeferredReader: Bool { deferredReader != nil }
+    private weak var pendingLayoutTrace: ShelfOpenTrace?
+    private var firstLayoutStart: SourcePerfTrace.CPUStart?
+
+    override func viewWillLayoutSubviews() {
+        if let trace = pendingLayoutTrace, firstLayoutStart == nil {
+            trace.mark("readerLayoutBegin")
+            firstLayoutStart = SourcePerfTrace.cpuStart()
+        }
+        super.viewWillLayoutSubviews()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let start = firstLayoutStart {
+            let trace = pendingLayoutTrace
+            pendingLayoutTrace = nil
+            firstLayoutStart = nil
+            trace?.mark("readerLayoutEnd", since: start)
+        }
+    }
 
     static var coverFirstEnabled: Bool {
         #if READER_COVER_FIRST
@@ -61,18 +81,31 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         deferredReader = nil
         trace?.mark("readerMountBegin")
         let start = trace.map { _ in SourcePerfTrace.cpuStart() }
+        pendingLayoutTrace = trace
         UIView.performWithoutAnimation {
             self.rootView = content
             self.view.setNeedsLayout()
-            self.view.layoutIfNeeded()
         }
-        trace?.mark("readerMountEnd", since: start)
+        // Let UIKit coalesce the new root with its normal layout pass. A forced
+        // layout here used to run the entire reader inside a display callback.
+        trace?.mark("readerRootSet", since: start)
+        if let trace {
+            DispatchQueue.main.async { [weak self, weak trace] in
+                guard self?.viewIfLoaded?.window != nil else { return }
+                trace?.mark("readerNextMainTurn")
+            }
+        }
     }
 
     init(content: AnyView, coverFirst: Bool = ReaderHostingController.coverFirstEnabled) {
         if coverFirst {
             deferredReader = content
-            super.init(rootView: AnyView(Color(uiColor: ReaderConfig.shared.theme.uiBackgroundColor).ignoresSafeArea()))
+            super.init(rootView: AnyView(
+                Color(uiColor: ReaderConfig.shared.theme.uiBackgroundColor)
+                    .ignoresSafeArea()
+                    .navigationBarBackButtonHidden(true)
+                    .toolbar(.hidden, for: .navigationBar)
+            ))
         } else {
             super.init(rootView: content)
         }
@@ -87,7 +120,9 @@ final class ReaderHostingController: UIHostingController<AnyView> {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        applyReaderNavigationBar(animated: animated)
+        // During a cover-first push the shelf's automatic back item must never
+        // animate over the placeholder. Preserve the regular pop/restore behavior.
+        applyReaderNavigationBar(animated: animated && !hasDeferredReader)
         hideRootTabBar()
     }
 
