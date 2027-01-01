@@ -21,6 +21,7 @@ extension ReaderView {
         } else if let scrollEngine = epubRenderer.scrollEngine {
             let initialPos = computeScrollInitialPosition()
             CoreTextScrollHostView(
+                chapterSurface: chapterSurface,
                 engine: scrollEngine,
                 axis: scrollAxis,
                 sideInsets: effectivePageMargins,
