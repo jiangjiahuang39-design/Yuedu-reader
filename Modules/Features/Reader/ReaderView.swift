@@ -146,6 +146,10 @@ enum ReaderOpeningAccessories {
         hasNavigator && !released
     }
 
+    static func mountPanels(deferred: Bool, requested: Bool) -> Bool {
+        !deferred || requested
+    }
+
     static func mountPlayer(deferred: Bool, requested: Bool, source: NowPlayingSource) -> Bool {
         !deferred || requested || source != .none
     }
@@ -267,6 +271,7 @@ struct ReaderView: View {
     @State var showTOC = false
     @StateObject private var sideDrawerController = ReaderSideDrawerController()
     @State private var openingAccessoriesReady = false
+    @State private var optionSheetsRequested = false
     @State private var drawerRequested = false
     @State private var playbackRequested = false
 
@@ -3524,133 +3529,29 @@ struct ReaderView: View {
         #if DEBUG && READER_PERF_TRACE
         markBodySection("bodyObservers")
         #endif
-        let presentationLayers = AnyView(
-            positionObservationLayers
-                .sheet(isPresented: $showSettings, onDismiss: presentDeferredReaderSettingsRoute) {
-            AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
-                ReaderSettingsView(
-                    fontSize: Binding(
-                        get: { fontSize },
-                        set: { fontSize = $0 }
-                    ),
-                    theme: Binding(
-                        get: { readerTheme },
-                        set: { readerTheme = $0 }
-                    ),
-                    readerSafeTop: effectiveReaderSafeTop,
-                    readerSafeBottom: effectiveReaderSafeBottom,
-                    pageMarginHUpperBound: pageMarginHUpperBound,
-                    readerWindowCanHoldSpread: ReaderSpreadPolicy.windowCanHoldSpread(
-                        viewportSize: readerViewportSize
-                    ),
-                    capabilities: readerCapabilities,
-                    allowsUserSelectedReaderFont: book?.allowsUserSelectedReaderFont == true,
-                    usesPublicationFontDefault: book?.resolvedPipelineKind == .epub,
-                    isVerticalWritingMode: bookDirection.principalMode.isVertical,
-                    allowsVerticalWritingMode: (book ?? snapshotBook)?.allowsVerticalWritingMode == true,
-                    hasParagraphReviews: currentBookHasParagraphReviews,
-                    onOpenTouchZoneEditor: {
-                        guard subscriptionStore.isProActive, !effectiveScrollMode else { return }
-                        setReaderChromeVisible(false)
-                        showTouchZoneEditor = true
-                    },
-                    onOpenStyleImporter: requestFirstLevelReaderStyleImporter,
-                    onOpenPaywall: readerSettingsPaywallAction
-                )
-            }
-        }
-        .sheet(isPresented: $showQuickThemePanel, onDismiss: presentDeferredQuickPanelRoute) {
-            ReaderQuickThemePanelView(
-                fontSize: Binding(
-                    get: { fontSize },
-                    set: { fontSize = $0 }
-                ),
-                readerTheme: Binding(
-                    get: { readerTheme },
-                    set: { readerTheme = $0 }
-                ),
-                pageTurnOption: quickPageTurnOption,
-                isVerticalWritingMode: bookDirection.principalMode.isVertical,
-                onSelectPageTurnOption: { applyQuickPageTurnOption($0) },
-                onStartAutoRead: {
-                    // The whole flow: enter the mode, put every surface away, and
-                    // leave the reader on the page. From here the only control is
-                    // the footer pill, which starts collapsed and opens on tap.
-                    enterAutoRead()
-                    showAutoReadPanel = false
-                    setReaderChromeVisible(false)
-                    showQuickThemePanel = false
-                },
-                onCustomize: {
-                    quickPanelDeferredRoute = .settings
-                    showQuickThemePanel = false
-                },
-                onOpenPaywall: { feature in
-                    quickPanelDeferredRoute = .paywall(feature)
-                    showQuickThemePanel = false
-                },
-                allowsUserSelectedReaderFont: book?.allowsUserSelectedReaderFont == true,
-                usesPublicationFontDefault: book?.resolvedPipelineKind == .epub
-            )
-        }
-        .sheet(isPresented: $showTypographyPanel) {
-            ReaderTypographyPanelView(
-                readerTheme: readerTheme,
-                readerSafeTop: effectiveReaderSafeTop,
-                readerSafeBottom: effectiveReaderSafeBottom,
-                usesPublicationFontDefault: book?.resolvedPipelineKind == .epub
-            )
-        }
-        .sheet(isPresented: $showReaderSearch, onDismiss: { bookSearchSheetDidDismiss() }) {
-            AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
-                ReaderBookSearchView(
-                    session: bookSearch,
-                    historyKey: bookSearchHistoryKey,
-                    initialQuery: readerSearchSelection,
-                    offersReplaceRules: epubRenderer.appliesReplaceRules,
-                    onSearch: { runBookSearch($0) },
-                    onReopen: { refreshBookSearchIfStale() },
-                    onSelect: { openBookSearchHit(at: $0) },
-                    onClose: { showReaderSearch = false }
-                )
-            }
-        }
-        .sheet(isPresented: $showDownloadOptions) {
-            if let b = book {
-                AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
-                    ReaderDownloadOptionsView(
-                        bookId: b.id,
-                        bookTitle: b.title,
-                        currentChapterIndex: currentChapterIndex,
-                        totalChapters: b.onlineChapters?.count ?? chapters.count,
-                        onStart: { startChapterIndex, chapterCount in
-                            startOfflineDownload(
-                                startChapterIndex: startChapterIndex,
-                                chapterCount: chapterCount
-                            )
-                        },
-                        onPause: { pauseOfflineDownload() },
-                        onResume: { resumeOfflineDownload() },
-                        onSkipFailed: { skipFailedOfflineDownload() },
-                        onRemove: {
-                            Task {
-                                do {
-                                    try await dependencies.offlineDownloadManager.remove(
-                                        bookId: b.id,
-                                        store: store
-                                    )
-                                    await MainActor.run { showDownloadOptions = false }
-                                } catch {
-                                    AppLogger.error("Offline book removal failed", error: error)
-                                }
-                            }
-                        },
-                        onClose: { showDownloadOptions = false }
-                    )
-                    .environmentObject(store)
+        // Never branch around the page itself when the transition settles. Only
+        // the nonvisual sheet anchor enters the hierarchy on accessory release.
+        let panelBase: AnyView
+        if readerNavigator?.usesCoverFirst == true {
+            panelBase = AnyView(positionObservationLayers.background {
+                if ReaderOpeningAccessories.mountPanels(
+                    deferred: defersOpeningAccessories,
+                    requested: optionSheetsRequested || showSettings || showQuickThemePanel || showTypographyPanel
+                        || showReaderSearch || showDownloadOptions
+                ) {
+                    readerOptionSheets(on: AnyView(Color.clear.allowsHitTesting(false)))
+                        .onAppear {
+                            // Keep early presentations alive through dismissal and follow-up routes.
+                            if defersOpeningAccessories { optionSheetsRequested = true }
+                            openTrace?.mark("optionSheetsMounted")
+                        }
                 }
-            }
+            })
+        } else {
+            panelBase = readerOptionSheets(on: positionObservationLayers)
         }
+        let presentationLayers = AnyView(
+            panelBase
         // UIKit-pushed readers route details through their outer coordinator.
         // Activating an inner SwiftUI destination there previously reconciled
         // the reader off the shelf stack. SwiftUI-owned readers use this route.
@@ -3979,6 +3880,137 @@ struct ReaderView: View {
         markBodySection("bodyEnd")
         #endif
         return result
+    }
+
+    private func readerOptionSheets(on anchor: AnyView) -> AnyView {
+        AnyView(
+            anchor
+                .sheet(isPresented: $showSettings, onDismiss: presentDeferredReaderSettingsRoute) {
+            AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
+                ReaderSettingsView(
+                    fontSize: Binding(
+                        get: { fontSize },
+                        set: { fontSize = $0 }
+                    ),
+                    theme: Binding(
+                        get: { readerTheme },
+                        set: { readerTheme = $0 }
+                    ),
+                    readerSafeTop: effectiveReaderSafeTop,
+                    readerSafeBottom: effectiveReaderSafeBottom,
+                    pageMarginHUpperBound: pageMarginHUpperBound,
+                    readerWindowCanHoldSpread: ReaderSpreadPolicy.windowCanHoldSpread(
+                        viewportSize: readerViewportSize
+                    ),
+                    capabilities: readerCapabilities,
+                    allowsUserSelectedReaderFont: book?.allowsUserSelectedReaderFont == true,
+                    usesPublicationFontDefault: book?.resolvedPipelineKind == .epub,
+                    isVerticalWritingMode: bookDirection.principalMode.isVertical,
+                    allowsVerticalWritingMode: (book ?? snapshotBook)?.allowsVerticalWritingMode == true,
+                    hasParagraphReviews: currentBookHasParagraphReviews,
+                    onOpenTouchZoneEditor: {
+                        guard subscriptionStore.isProActive, !effectiveScrollMode else { return }
+                        setReaderChromeVisible(false)
+                        showTouchZoneEditor = true
+                    },
+                    onOpenStyleImporter: requestFirstLevelReaderStyleImporter,
+                    onOpenPaywall: readerSettingsPaywallAction
+                )
+            }
+        }
+        .sheet(isPresented: $showQuickThemePanel, onDismiss: presentDeferredQuickPanelRoute) {
+            ReaderQuickThemePanelView(
+                fontSize: Binding(
+                    get: { fontSize },
+                    set: { fontSize = $0 }
+                ),
+                readerTheme: Binding(
+                    get: { readerTheme },
+                    set: { readerTheme = $0 }
+                ),
+                pageTurnOption: quickPageTurnOption,
+                isVerticalWritingMode: bookDirection.principalMode.isVertical,
+                onSelectPageTurnOption: { applyQuickPageTurnOption($0) },
+                onStartAutoRead: {
+                    // The whole flow: enter the mode, put every surface away, and
+                    // leave the reader on the page. From here the only control is
+                    // the footer pill, which starts collapsed and opens on tap.
+                    enterAutoRead()
+                    showAutoReadPanel = false
+                    setReaderChromeVisible(false)
+                    showQuickThemePanel = false
+                },
+                onCustomize: {
+                    quickPanelDeferredRoute = .settings
+                    showQuickThemePanel = false
+                },
+                onOpenPaywall: { feature in
+                    quickPanelDeferredRoute = .paywall(feature)
+                    showQuickThemePanel = false
+                },
+                allowsUserSelectedReaderFont: book?.allowsUserSelectedReaderFont == true,
+                usesPublicationFontDefault: book?.resolvedPipelineKind == .epub
+            )
+        }
+        .sheet(isPresented: $showTypographyPanel) {
+            ReaderTypographyPanelView(
+                readerTheme: readerTheme,
+                readerSafeTop: effectiveReaderSafeTop,
+                readerSafeBottom: effectiveReaderSafeBottom,
+                usesPublicationFontDefault: book?.resolvedPipelineKind == .epub
+            )
+        }
+        .sheet(isPresented: $showReaderSearch, onDismiss: { bookSearchSheetDidDismiss() }) {
+            AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
+                ReaderBookSearchView(
+                    session: bookSearch,
+                    historyKey: bookSearchHistoryKey,
+                    initialQuery: readerSearchSelection,
+                    offersReplaceRules: epubRenderer.appliesReplaceRules,
+                    onSearch: { runBookSearch($0) },
+                    onReopen: { refreshBookSearchIfStale() },
+                    onSelect: { openBookSearchHit(at: $0) },
+                    onClose: { showReaderSearch = false }
+                )
+            }
+        }
+        .sheet(isPresented: $showDownloadOptions) {
+            if let b = book {
+                AdaptiveSheetContainer(maxWidth: DSLayout.readableListWidth) {
+                    ReaderDownloadOptionsView(
+                        bookId: b.id,
+                        bookTitle: b.title,
+                        currentChapterIndex: currentChapterIndex,
+                        totalChapters: b.onlineChapters?.count ?? chapters.count,
+                        onStart: { startChapterIndex, chapterCount in
+                            startOfflineDownload(
+                                startChapterIndex: startChapterIndex,
+                                chapterCount: chapterCount
+                            )
+                        },
+                        onPause: { pauseOfflineDownload() },
+                        onResume: { resumeOfflineDownload() },
+                        onSkipFailed: { skipFailedOfflineDownload() },
+                        onRemove: {
+                            Task {
+                                do {
+                                    try await dependencies.offlineDownloadManager.remove(
+                                        bookId: b.id,
+                                        store: store
+                                    )
+                                    await MainActor.run { showDownloadOptions = false }
+                                } catch {
+                                    AppLogger.error("Offline book removal failed", error: error)
+                                }
+                            }
+                        },
+                        onClose: { showDownloadOptions = false }
+                    )
+                    .environmentObject(store)
+                }
+            }
+        }
+        )
     }
 
     /// Settings' paywall route, taken over by the reader only where it must present first-level.
