@@ -149,8 +149,16 @@ final class ReaderCardTransitionAnimator: NSObject, UIViewControllerAnimatedTran
         backdrop.backgroundColor = DSUIColor.background
 
         var navBarSnapshot: UIView?
-        if operation == .push,
-           (toController as? ReaderHostingController)?.hasDeferredReader != true,
+        if operation == .push, let host = toController as? ReaderHostingController,
+           host.hasDeferredReader {
+            if let snapshot = host.takeShelfBar(in: container) {
+                container.insertSubview(snapshot, belowSubview: toView)
+                navBarSnapshot = snapshot
+                openTrace?.mark("shelfBarInstalled")
+            } else {
+                openTrace?.mark("shelfBarMissing")
+            }
+        } else if operation == .push,
            let navBar = fromController.navigationController?.navigationBar,
            !navBar.isHidden,
            let snapshot = navBar.snapshotView(afterScreenUpdates: false) {
