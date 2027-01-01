@@ -37,6 +37,7 @@ jobs:
       SCHEME: Yuedu-Reader
       CONFIGURATION: Debug
       STARTUP_PROFILE: ${{ inputs.startup_profile }}
+      READER_PERF_TRACE: ${{ inputs.reader_perf_trace }}
       DERIVED_DATA: ${{ github.workspace }}/.ci/YueduDerivedData
       PACKAGE_CACHE: ${{ github.workspace }}/.ci/SwiftPackages
 
@@ -86,13 +87,21 @@ jobs:
           set -euo pipefail
 
           # Retain DEBUG diagnostics and the same app identity in both builds.
+          conditions='$(inherited)'
           case "$STARTUP_PROFILE" in
             A0)
-              flags=(SWIFT_OPTIMIZATION_LEVEL=-Osize ENABLE_DEBUG_DYLIB=NO
-                     'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) A0_PROFILE') ;;
+              flags=(SWIFT_OPTIMIZATION_LEVEL=-Osize ENABLE_DEBUG_DYLIB=NO)
+              conditions+=' A0_PROFILE' ;;
             Baseline) flags=(SWIFT_OPTIMIZATION_LEVEL=-Onone) ;;
             *) exit 2 ;;
           esac
+          if [[ "$READER_PERF_TRACE" == true ]]; then
+            conditions+=' READER_PERF_TRACE'
+          fi
+          if [[ "$STARTUP_PROFILE" == A0 || "$READER_PERF_TRACE" == true ]]; then
+            flags+=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$conditions")
+          fi
+          echo "Swift compilation conditions: $conditions"
           xcodebuild build \
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
