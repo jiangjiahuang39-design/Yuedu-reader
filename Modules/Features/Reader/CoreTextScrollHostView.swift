@@ -20,6 +20,7 @@ final class ReaderAutoScrollHandle {
 /// Wraps CoreTextCollectionScrollViewController as a SwiftUI representable, forwarding engine, insets, and theme.
 struct CoreTextScrollHostView: UIViewControllerRepresentable {
 
+    var chapterSurface: ReaderChapterSurface? = nil
     @ObservedObject var engine: CoreTextScrollEngine
     let axis: CoreTextScrollAxis
     /// The page's left and right margins, safe area included (`ReaderView.effectivePageMargins`).
@@ -68,6 +69,7 @@ struct CoreTextScrollHostView: UIViewControllerRepresentable {
         // under the bars.
         vc.setInitialBarInsets(axis == .vertical ? barInsets : .zero)
         bindAutoScroll(to: vc)
+        chapterSurface?.scroll = vc
         return vc
     }
 
