@@ -32,14 +32,38 @@ struct ReaderNavigationOpeningGateTests {
         }
     }
 
+    @Test("A shelf bar copy is consumed once and only for a cover-first push")
+    func shelfBarLifetime() {
+        let parent = UIView()
+        let container = UIView(frame: CGRect(x: 0, y: 10, width: 390, height: 800))
+        parent.addSubview(container)
+        let frame = CGRect(x: 0, y: 47, width: 390, height: 44)
+        for deferred in [false, true] {
+            let host = ReaderHostingController(content: AnyView(Color.red), coverFirst: deferred)
+            host.storeShelfBar(UIView(), frame: frame, in: parent)
+            let copy = host.takeShelfBar(in: container)
+            #expect((copy != nil) == deferred)
+            if let copy {
+                #expect(!copy.isUserInteractionEnabled)
+                #expect(copy.accessibilityElementsHidden)
+                #expect(copy.frame == frame.offsetBy(dx: 0, dy: -10))
+            }
+            #expect(host.takeShelfBar(in: container) == nil)
+        }
+    }
+
     @Test("Cover-first skips an early callback but does not wait again after a late one")
     func readerMountTiming() {
         var frames = ReaderNavigationCoordinator.OpeningFrames(last: 0)
+        frames.firstCallback = 0.004
+        #expect(!frames.permitsReaderMount(at: 0.007, started: 0, budget: 1.0 / 60))
+        #expect(frames.permitsReaderMount(at: 0.010, started: 0, budget: 1.0 / 120))
+        #expect(frames.permitsReaderMount(at: 0.026, started: 0, budget: 1.0 / 30))
         frames.firstCallback = 0.012
-        #expect(!frames.permitsReaderMount(at: 0.012, started: 0))
-        #expect(frames.permitsReaderMount(at: 0.029, started: 0))
+        #expect(!frames.permitsReaderMount(at: 0.012, started: 0, budget: 1.0 / 60))
+        #expect(frames.permitsReaderMount(at: 0.029, started: 0, budget: 1.0 / 60))
         frames.firstCallback = 0.032
-        #expect(frames.permitsReaderMount(at: 0.032, started: 0))
+        #expect(frames.permitsReaderMount(at: 0.032, started: 0, budget: 1.0 / 60))
     }
     @Test("Detailed frame samples retain every over-budget interval in order")
     func detailedOpeningGaps() {
