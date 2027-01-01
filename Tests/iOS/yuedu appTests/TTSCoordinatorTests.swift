@@ -1,9 +1,19 @@
+import AVFoundation
 import Testing
 import CoreGraphics
 import Foundation
 @testable import yuedu_app
 
 struct TTSCoordinatorTests {
+    @Test func deactivationDiagnosticsPreserveDomainAndUnderlyingCode() {
+        let code = Int(AVAudioSession.ErrorCode.isBusy.rawValue)
+        let busy = NSError(domain: NSOSStatusErrorDomain, code: code)
+        #expect(AudioSessionActivator.deactivationDetail(busy).contains("kind=busy"))
+        let other = NSError(domain: "test", code: code, userInfo: [NSUnderlyingErrorKey: busy])
+        let detail = AudioSessionActivator.deactivationDetail(other)
+        #expect(detail.contains("kind=failed domain=test"))
+        #expect(detail.contains("underlyingCode=\(code)"))
+    }
     @MainActor @Test func narrationShutdownOrdersAndCancelsRestarts() {
         var queue = TTSCoordinator.NarrationRestart()
         let first = NSObject(), second = NSObject()
