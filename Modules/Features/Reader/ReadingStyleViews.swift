@@ -15,6 +15,7 @@ struct ReadingStyleChoice: Identifiable, Equatable {
 /// asks for the style, and nowhere in the code that wears a stored setup.
 @MainActor
 enum ReadingStyleActions {
+    static let willApply = Notification.Name("ReaderReadingStyleWillApply")
     static func apply(
         styleID: String,
         isProActive: Bool,
@@ -27,8 +28,10 @@ enum ReadingStyleActions {
         let settings = GlobalSettings.shared
         do {
             if let builtIn = ReadingStyleLibrary.builtIn(id: styleID) {
+                NotificationCenter.default.post(name: willApply, object: nil)
                 try settings.applyReadingStyle(builtIn)
             } else if let custom = settings.customReadingStyles.first(where: { $0.id == styleID }) {
+                NotificationCenter.default.post(name: willApply, object: nil)
                 try settings.applyReadingStyle(custom)
             }
         } catch {
@@ -41,6 +44,7 @@ enum ReadingStyleActions {
     /// 未套用: free with or without Pro — it only takes a style off.
     static func remove() {
         do {
+            NotificationCenter.default.post(name: willApply, object: nil)
             try GlobalSettings.shared.removeReadingStyle()
         } catch {
             AppLogger.error("⟐ reading style not removed", error: error)
