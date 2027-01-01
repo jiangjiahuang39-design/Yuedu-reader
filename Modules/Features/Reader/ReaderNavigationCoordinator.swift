@@ -173,9 +173,16 @@ final class ReaderNavigationCoordinator: ObservableObject {
         var worstAt: TimeInterval = 0
         var lost: TimeInterval = 0
         var firstCallback: TimeInterval?
+        var mountReturned: SourcePerfTrace.CPUStart?
         var gaps: [(start: TimeInterval, duration: TimeInterval, budget: TimeInterval)] = []
         var recordGaps = false
 
+        // Give the cover one refresh before replacing its root. If the first
+        // callback itself arrives late, don't consume another frame of page prep.
+        func permitsReaderMount(at now: TimeInterval, started: TimeInterval) -> Bool {
+            if let firstCallback, now > firstCallback { return true }
+            return now - started >= 0.025
+        }
         mutating func sample(at now: TimeInterval, budget: TimeInterval) {
             guard now > last, finish == nil else { return }
             defer { last = now }
@@ -440,6 +447,10 @@ final class ReaderNavigationCoordinator: ObservableObject {
         let interval = link.targetTimestamp - link.timestamp
         if interval > 0 { frameBudget = interval }
         frames.sample(at: now, budget: frameBudget)
+        if let returned = frames.mountReturned {
+            frames.mountReturned = nil
+            openTrace?.mark("readerNextDisplayCallback", since: returned)
+        }
         if frames.firstCallback == nil {
             frames.firstCallback = now
             openTrace?.mark("firstDisplayCallback")
@@ -447,10 +458,13 @@ final class ReaderNavigationCoordinator: ObservableObject {
         // A newly registered link can report a refresh predating the CA commit.
         // Wait for a subsequent refresh and keep the same destination throughout.
         guard link.timestamp > openingMediaStart, isOpeningTransitionActive,
+              let started = openingAnimationStartedAt,
+              frames.permitsReaderMount(at: now, started: started),
               !pendingCloseAfterPush, let host = presentedReaderController as? ReaderHostingController,
               host.hasDeferredReader, host.navigationController?.topViewController === host,
               host.transitionCoordinator?.isCancelled != true else { return }
         host.mountDeferredReader(trace: openTrace)
+        frames.mountReturned = openTrace.map { _ in SourcePerfTrace.cpuStart() }
     }
 
     func finishOpeningAnimation() {
