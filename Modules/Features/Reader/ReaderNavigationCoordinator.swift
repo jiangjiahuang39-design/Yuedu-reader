@@ -57,6 +57,10 @@ final class ShelfOpenTrace {
                             offset * 1000, duration * 1000, budget * 1000)
         SourcePerfTrace.event("shelf.callbackGap", "req=\(id) index=\(index) \(timing)")
     }
+    func recordDeadline(lateMs: String, fraction: String, callbacks: Int) {
+        SourcePerfTrace.event("shelf.animationDeadline",
+                              "req=\(id) lateMs=\(lateMs) fraction=\(fraction) callbacks=\(callbacks)")
+    }
     func hasMarked(_ stage: String) -> Bool { seen.contains(stage) }
     func mark(_ stage: String, since: SourcePerfTrace.CPUStart? = nil) {
         guard seen.insert(stage).inserted else { return }
@@ -110,6 +114,8 @@ final class ReaderNavigationCoordinator: ObservableObject {
     /// is precisely the kind of commit this gate exists to keep out of the
     /// animation.
     private(set) var isOpeningTransitionActive = false
+    // Stable for this reader, including after the placeholder is consumed.
+    private(set) var usesCoverFirst = false
 
     /// Continuations parked in `awaitOpeningTransitionEnd()`. MainActor-isolated
     /// like the rest of this type, so appending and resuming never race.
@@ -176,6 +182,17 @@ final class ReaderNavigationCoordinator: ObservableObject {
         var mountReturned: SourcePerfTrace.CPUStart?
         var gaps: [(start: TimeInterval, duration: TimeInterval, budget: TimeInterval)] = []
         var recordGaps = false
+        var deadlineSample: (elapsed: TimeInterval, fraction: CGFloat?)?
+        var callbacksPastDeadline = 0
+
+        // Record once at the first display callback past nominal duration. This
+        // is UIKit timeline progress, not a measurement of displayed pixels.
+        mutating func sampleDeadline(elapsed: TimeInterval, duration: TimeInterval,
+                                     fraction: @autoclosure () -> CGFloat?) {
+            guard recordGaps, finish == nil, duration > 0, elapsed >= duration else { return }
+            callbacksPastDeadline += 1
+            if deadlineSample == nil { deadlineSample = (elapsed, fraction()) }
+        }
 
         // Give the cover one refresh before replacing its root. If the first
         // callback itself arrives late, don't consume another frame of page prep.
@@ -332,6 +349,7 @@ final class ReaderNavigationCoordinator: ObservableObject {
         }
 
         discardShelfReturn("newOpen")
+        usesCoverFirst = false
         transitionDriver.openTrace = trace
         trace?.mark("accepted")
         pendingCloseAfterPush = false
@@ -380,7 +398,8 @@ final class ReaderNavigationCoordinator: ObservableObject {
         isReaderPresented = true
         openTrace?.mark("push")
         if let host = destination as? ReaderHostingController {
-            openTrace?.mark(host.hasDeferredReader ? "coverFirst" : "standardOpen")
+            usesCoverFirst = host.hasDeferredReader
+            openTrace?.mark(usesCoverFirst ? "coverFirst" : "standardOpen")
         }
         guard transitionDriver.startPush(destination) else {
             AppLogger.info("⟐ coordinator.beginPendingPush startPush refused; will retry=\(allowDeferredRetry)")
@@ -450,6 +469,11 @@ final class ReaderNavigationCoordinator: ObservableObject {
         let interval = link.targetTimestamp - link.timestamp
         if interval > 0 { frameBudget = interval }
         frames.sample(at: now, budget: frameBudget)
+        if frames.recordGaps, let origin = openingAnimationStartedAt {
+            let driver = transitionDriver
+            frames.sampleDeadline(elapsed: now - origin, duration: openingDuration,
+                                  fraction: driver.openingFraction)
+        }
         if let returned = frames.mountReturned {
             frames.mountReturned = nil
             openTrace?.mark("readerNextDisplayCallback", since: returned)
@@ -502,6 +526,11 @@ final class ReaderNavigationCoordinator: ObservableObject {
             let actual = animation.flatMap { origin in frames.finish.map { $0 - origin } }
             let delta = actual.map { ms($0 - openingDuration) + "ms" } ?? "na"
             if let animation, let trace = openTrace {
+                if let sample = frames.deadlineSample {
+                    let fraction = sample.fraction.map { String(format: "%.3f", Double($0)) } ?? "na"
+                    trace.recordDeadline(lateMs: ms(sample.elapsed - openingDuration),
+                                         fraction: fraction, callbacks: frames.callbacksPastDeadline)
+                }
                 for (index, gap) in frames.gaps.enumerated() {
                     trace.recordGap(index: index, offset: gap.start - animation,
                                     duration: gap.duration, budget: gap.budget)
