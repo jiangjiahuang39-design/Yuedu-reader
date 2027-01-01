@@ -73,8 +73,13 @@ final class TTSSilenceKeepAlive {
     /// Recreates the decoder after AVAudioSession media services were reset. An existing
     /// `AVAudioPlayer` can remain allocated but no longer be backed by the new audio daemon.
     func restart() {
+        releasePlayer()
+        start()
+    }
+
+    /// A terminal stop must release the decoder before session deactivation.
+    func releasePlayer() {
         player?.stop()
         player = nil
-        start()
     }
 }
