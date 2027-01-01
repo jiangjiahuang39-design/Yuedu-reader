@@ -17,10 +17,16 @@ import UIKit
 @MainActor
 @Suite("ReaderNavigationCoordinator opening gate", .serialized)
 struct ReaderNavigationOpeningGateTests {
-    @Test("Cover-first replaces only the placeholder and supports the standard path")
+    @Test("The default opening follows accessibility without a feature switch")
+    func defaultOpeningPolicy() {
+        let host = ReaderHostingController(content: AnyView(Color.red))
+        #expect(host.hasDeferredReader == !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    @Test("Only Reduce Motion mounts the reader immediately")
     func deferredReaderMount() {
         for deferred in [false, true] {
-            let host = ReaderHostingController(content: AnyView(Color.red), coverFirst: deferred)
+            let host = ReaderHostingController(content: AnyView(Color.red), reduceMotion: !deferred)
             #expect(host.navigationItem.hidesBackButton)
             #expect(host.hasDeferredReader == deferred)
             let originalView = host.view
@@ -39,7 +45,7 @@ struct ReaderNavigationOpeningGateTests {
         parent.addSubview(container)
         let frame = CGRect(x: 0, y: 47, width: 390, height: 44)
         for deferred in [false, true] {
-            let host = ReaderHostingController(content: AnyView(Color.red), coverFirst: deferred)
+            let host = ReaderHostingController(content: AnyView(Color.red), reduceMotion: !deferred)
             host.storeShelfBar(UIView(), frame: frame, in: parent)
             let copy = host.takeShelfBar(in: container)
             #expect((copy != nil) == deferred)
@@ -120,18 +126,20 @@ struct ReaderNavigationOpeningGateTests {
     @Test("Deadline sampling is trace-only, reads UIKit once and stops at completion")
     func openingDeadline() {
         var frames = ReaderNavigationCoordinator.OpeningFrames(last: 0)
+        let duration = DSAnimation.readerBookOpeningDuration
+        let firstLate = duration + 0.01
         var reads = 0
         func progress() -> CGFloat? { reads += 1; return 0.9 }
-        frames.sampleDeadline(elapsed: 0.56, duration: 0.55, fraction: progress())
+        frames.sampleDeadline(elapsed: firstLate, duration: duration, fraction: progress())
         frames.recordGaps = true
-        frames.sampleDeadline(elapsed: 0.54, duration: 0.55, fraction: progress())
+        frames.sampleDeadline(elapsed: duration - 0.01, duration: duration, fraction: progress())
         #expect(reads == 0)
-        frames.sampleDeadline(elapsed: 0.56, duration: 0.55, fraction: progress())
-        frames.sampleDeadline(elapsed: 0.58, duration: 0.55, fraction: progress())
-        frames.finish = 0.59
-        frames.sampleDeadline(elapsed: 0.60, duration: 0.55, fraction: progress())
+        frames.sampleDeadline(elapsed: firstLate, duration: duration, fraction: progress())
+        frames.sampleDeadline(elapsed: duration + 0.03, duration: duration, fraction: progress())
+        frames.finish = duration + 0.04
+        frames.sampleDeadline(elapsed: duration + 0.05, duration: duration, fraction: progress())
         #expect(reads == 1)
-        #expect(frames.deadlineSample?.elapsed == 0.56)
+        #expect(frames.deadlineSample?.elapsed == firstLate)
         #expect(frames.deadlineSample?.fraction == 0.9)
         #expect(frames.callbacksPastDeadline == 2)
     }
