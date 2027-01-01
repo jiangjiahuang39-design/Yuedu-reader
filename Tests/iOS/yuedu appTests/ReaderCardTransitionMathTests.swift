@@ -111,7 +111,7 @@ struct ReaderCardTransitionMathTests {
         // 2026-09-30 as far too fast.
         #expect(ReaderCardTransitionMath.openingProgress(timeFraction: 0.5) == 0.5)
         #expect(ReaderCardTransitionMath.openingProgress(timeFraction: 0.25) < 0.25)
-        #expect(DSAnimation.readerBookOpeningDuration == 0.55)
+        #expect(DSAnimation.readerBookOpeningDuration == DSAnimation.readerBookTransitionDuration)
         #expect(DSAnimation.readerBookTransitionDuration == 0.62)
         #expect(DSAnimation.readerBookReducedMotionDuration == 0.18)
         let mount = DSAnimation.readerBookPageMountDelay
@@ -121,9 +121,23 @@ struct ReaderCardTransitionMathTests {
         #expect(reveal < DSAnimation.readerBookOpeningDuration)
     }
 
+    @Test("The longer unfold preserves lift, midpoint, reveal pose and final settle")
+    func coverTiming() {
+        let cover = ReaderCardTransitionMath.coverOpeningProgress(timeFraction:)
+        let original = ReaderCardTransitionMath.openingProgress(timeFraction:)
+        let duration = CGFloat(DSAnimation.readerBookOpeningDuration)
+        #expect(abs(cover(0.10 / duration) - original(0.10 / 0.55)) < 0.00001)
+        #expect(abs(cover(0.5) - 0.5) < 0.00001)
+        #expect(abs(cover(1 - 0.10 / duration) - original(1 - 0.10 / 0.55)) < 0.00001)
+        let reveal = CGFloat(DSAnimation.readerBookRevealDelay) / duration
+        #expect(abs(cover(reveal) - original(0.24 / 0.62)) < 0.002)
+        #expect(DSAnimation.readerBookPageMountDelay == 0.18)
+    }
+
     @Test("opening and closing timelines start at 0, end at 1 and never run backwards")
     func timelinesAreMonotonicBetweenEndpoints() {
         let timelines: [(CGFloat) -> CGFloat] = [
+            ReaderCardTransitionMath.coverOpeningProgress(timeFraction:),
             ReaderCardTransitionMath.openingProgress(timeFraction:),
             ReaderCardTransitionMath.closingProgress(timeFraction:)
         ]
