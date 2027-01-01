@@ -101,17 +101,6 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         }
     }
 
-    static var coverFirstEnabled: Bool {
-        #if READER_COVER_FIRST
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "DisableReaderCoverFirst") { return false }
-        #endif
-        return !UIAccessibility.isReduceMotionEnabled
-        #else
-        return false
-        #endif
-    }
-
     /// Keep UIKit's destination stable. Only the placeholder root is replaced.
     func mountDeferredReader(trace: ShelfOpenTrace?) {
         guard let content = deferredReader else { return }
@@ -134,8 +123,9 @@ final class ReaderHostingController: UIHostingController<AnyView> {
         }
     }
 
-    init(content: AnyView, coverFirst: Bool = ReaderHostingController.coverFirstEnabled) {
-        if coverFirst {
+    // A full-screen crossfade has no cover to conceal an unmounted reader.
+    init(content: AnyView, reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+        if !reduceMotion {
             deferredReader = content
             super.init(rootView: AnyView(
                 Color(uiColor: ReaderConfig.shared.theme.uiBackgroundColor)
