@@ -140,6 +140,16 @@ private struct ReaderFadePlane: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
+/// Modal readers have no opening transition to wait for.
+enum ReaderOpeningAccessories {
+    static func deferMount(hasNavigator: Bool, released: Bool) -> Bool {
+        hasNavigator && !released
+    }
+
+    static func mountPlayer(deferred: Bool, requested: Bool, source: NowPlayingSource) -> Bool {
+        !deferred || requested || source != .none
+    }
+}
 // MARK: - Main Reader View
 struct ReaderView: View {
     let bookId: UUID
@@ -256,6 +266,13 @@ struct ReaderView: View {
     @State var showReaderTranslation = false
     @State var showTOC = false
     @StateObject private var sideDrawerController = ReaderSideDrawerController()
+    @State private var openingAccessoriesReady = false
+    @State private var drawerRequested = false
+    @State private var playbackRequested = false
+
+    private var defersOpeningAccessories: Bool {
+        ReaderOpeningAccessories.deferMount(hasNavigator: readerNavigator != nil, released: openingAccessoriesReady)
+    }
     @State var chapterSurface = ReaderChapterSurface()
     @State private var chapterJumpToken: UUID?
     @State private var chapterJumpSpinner = false
@@ -2108,6 +2125,18 @@ struct ReaderView: View {
             }
             isRestoringPosition = false
         }
+        .task {
+            guard defersOpeningAccessories else { return }
+            await readerNavigator?.awaitOpeningTransitionEnd()
+            guard !Task.isCancelled else { return }
+            openingAccessoriesReady = true
+            openTrace?.mark("accessoriesReleased")
+        }
+        .onReceive(NowPlayingHub.shared.$source) { source in
+            if defersOpeningAccessories, source != .none, !playbackRequested {
+                playbackRequested = true
+            }
+        }
         .task(id: book?.coverImagePath) {
             // Toolbar chrome, not first-page content — and the toolbar is hidden
             // for the whole opening transition. Decoding the cover here used to
@@ -2199,6 +2228,7 @@ struct ReaderView: View {
                 if case .began = phase, showBars {
                     setReaderChromeVisible(false)
                 }
+                if case .began = phase, defersOpeningAccessories, !drawerRequested { drawerRequested = true }
                 sideDrawerController.handleEdgePan(phase)
             }
         )
@@ -2207,6 +2237,7 @@ struct ReaderView: View {
     func openTOCDrawer() {
         guard chapterJumpToken == nil else { return }
         setReaderChromeVisible(false)
+        if defersOpeningAccessories, !drawerRequested { drawerRequested = true }
         sideDrawerController.open()
         warmUpOnlineConnectionForTOC()
     }
@@ -2479,6 +2510,12 @@ struct ReaderView: View {
         // Synchronous scope only: never leave a main-thread activity open across await.
         #if DEBUG && READER_PERF_TRACE
         let synchronousPerfStart = SourcePerfTrace.cpuStart()
+        var sectionStart = openTrace?.hasMarked("bodyEnd") == false ? synchronousPerfStart : nil
+        func markBodySection(_ name: String) {
+            guard let start = sectionStart else { return }
+            openTrace?.mark(name, since: start)
+            sectionStart = SourcePerfTrace.cpuStart()
+        }
         #endif
         MainThreadActivity.push("reader.body.build")
         defer {
@@ -2832,15 +2869,17 @@ struct ReaderView: View {
                 )
                 .zIndex(20)
             }
-            // Always present (even with the reader bars hidden); it self-hides when
-            // nothing is playing. `barsVisible` lets it lift above the bottom toolbar
-            // when the bars appear, and drop lower while they're hidden.
-            NowPlayingMiniPlayer(
-                barsVisible: showBars,
-                presentDestination: { artworkDestination = $0 }
-            )
-            .environment(\.colorScheme, readerColorScheme)
-            .zIndex(50)
+            // Keep an existing player mounted across the handoff to the settled reader.
+            if ReaderOpeningAccessories.mountPlayer(
+                deferred: defersOpeningAccessories, requested: playbackRequested, source: NowPlayingHub.shared.source
+            ) {
+                NowPlayingMiniPlayer(
+                    barsVisible: showBars,
+                    presentDestination: { artworkDestination = $0 }
+                )
+                .environment(\.colorScheme, readerColorScheme)
+                .zIndex(50)
+            }
 
             if let notice = ttsCoordinator.preparationNotice {
                 // Same band as the bookmark toast. Stays for as long as narration waits on
@@ -2879,7 +2918,7 @@ struct ReaderView: View {
                     .zIndex(54)
             }
 
-            if !chapters.isEmpty {
+            if !chapters.isEmpty && (!defersOpeningAccessories || drawerRequested) {
                 tocDrawerOverlay
                     .zIndex(60)
             }
@@ -2928,6 +2967,9 @@ struct ReaderView: View {
 
             }
         )
+        #if DEBUG && READER_PERF_TRACE
+        markBodySection("bodyLayers")
+        #endif
         let configuredLayers = AnyView(
             readerLayers
                 .background(
@@ -3015,6 +3057,9 @@ struct ReaderView: View {
             Text(localized("為避免閱讀進度或書籤錯移，尚未套用新目錄。原有位置資料已保留。請保留原始 TXT，並匯出診斷記錄以供檢查。"))
         }
         )
+        #if DEBUG && READER_PERF_TRACE
+        markBodySection("bodyConfiguration")
+        #endif
         let lifecycleLayers = AnyView(
             configuredLayers
                 // 直排 and 橫排 Japanese have a 排版基準 each.
@@ -3127,6 +3172,7 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
+            sideDrawerController.discardPendingInput()
             chapterJumpTask?.cancel()
             finishChapterJump()
             readerNavigator?.unbindLeftEdgeDrawer()
@@ -3475,6 +3521,9 @@ struct ReaderView: View {
             }
         }
         )
+        #if DEBUG && READER_PERF_TRACE
+        markBodySection("bodyObservers")
+        #endif
         let presentationLayers = AnyView(
             positionObservationLayers
                 .sheet(isPresented: $showSettings, onDismiss: presentDeferredReaderSettingsRoute) {
@@ -3614,6 +3663,11 @@ struct ReaderView: View {
             }
         }
         .task(id: tocChapterCacheKey) {
+            if !chapters.isEmpty, settings.textConversion != .original {
+                await readerNavigator?.awaitOpeningTransitionEnd()
+                guard !Task.isCancelled else { return }
+                openTrace?.mark("tocConversionStart")
+            }
             await refreshCachedTOCDisplayChapters()
         }
         .task(id: showTOC) {
@@ -3869,7 +3923,10 @@ struct ReaderView: View {
             }
         }
         )
-        return AnyView(
+        #if DEBUG && READER_PERF_TRACE
+        markBodySection("bodyPresentations")
+        #endif
+        let result = AnyView(
             mediaPresentationLayers
                 // The reader's only `.fileImporter`, fonts included: SwiftUI presents one
                 // of two on a view (feedback #61).
@@ -3918,6 +3975,10 @@ struct ReaderView: View {
             applyInitialProgressIfNeeded()
         }
         )
+        #if DEBUG && READER_PERF_TRACE
+        markBodySection("bodyEnd")
+        #endif
+        return result
     }
 
     /// Settings' paywall route, taken over by the reader only where it must present first-level.
