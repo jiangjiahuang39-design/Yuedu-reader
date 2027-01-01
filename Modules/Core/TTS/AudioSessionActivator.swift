@@ -27,19 +27,31 @@ enum AudioSessionActivator {
         }
     }
 
+    // AVAudioSession can report isBusy even when deactivation stopped the
+    // running I/O. Never issue a delayed second stop against a new owner.
+    nonisolated static func deactivationDetail(_ error: NSError) -> String {
+        let busy = error.domain == NSOSStatusErrorDomain
+            && error.code == Int(AVAudioSession.ErrorCode.isBusy.rawValue)
+        let kind = busy ? "busy" : "failed"
+        var detail = "success=false kind=\(kind) domain=\(error.domain) code=\(error.code)"
+        if let cause = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            detail += " underlyingDomain=\(cause.domain) underlyingCode=\(cause.code)"
+        }
+        return detail
+    }
     static func deactivateNarration(completion: @escaping @MainActor @Sendable () -> Void) {
         queue.async {
             let start = ProcessInfo.processInfo.systemUptime
-            let success: Bool
+            let detail: String
             do {
                 try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
-                success = true
+                detail = "success=true"
             } catch {
-                success = false
+                detail = deactivationDetail(error as NSError)
             }
             let elapsed = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
             DispatchQueue.main.async {
-                ttsLog("[TTS] session.deactivate wallMs=\(elapsed) success=\(success)")
+                ttsLog("[TTS] session.deactivate wallMs=\(elapsed) \(detail)")
                 completion()
             }
         }
