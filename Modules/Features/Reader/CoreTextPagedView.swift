@@ -2895,7 +2895,6 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             let velocityX = gesture.velocity(in: view).x
 
             let resistedX = translationX * ReaderCoverPageMotion.dragResistance
-            let resistedVelocityX = velocityX * ReaderCoverPageMotion.dragResistance
 
             switch gesture.state {
             case .began:
@@ -3032,8 +3031,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 }
                 let motion = ReaderCoverPageMotion(direction: coverDirection, isRTL: isRTL)
                 let shouldCommit = motion.shouldCommit(
-                    translationX: resistedX,
-                    velocityX: resistedVelocityX,
+                    translationX: translationX,
+                    velocityX: velocityX,
                     width: width
                 )
                 beginAnimatedTransition()
@@ -3046,7 +3045,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     initialSpringVelocity: ReaderCoverPageMotion.settleSpringVelocity(
                         currentX: coverIncomingImageView.frame.origin.x,
                         destinationX: destX,
-                        velocityX: resistedVelocityX
+                        velocityX: velocityX
                     ),
                     options: []
                 ) {
