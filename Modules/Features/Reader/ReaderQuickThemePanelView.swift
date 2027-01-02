@@ -80,6 +80,11 @@ struct ReaderPanelPalette {
     let isDark: Bool
     let tintBackground: UIColor?
     let pageBase: UIColor
+    let darkPaper: Bool
+    let inkContrast: Double
+    private var ink: Color { isDark ? .white : .black }
+    private static let panelWeight: CGFloat = 0.56
+    private static let barWeight: CGFloat = 0.62
     let controlBase: UIColor
     let accentUIColor: UIColor
 
@@ -101,12 +106,12 @@ struct ReaderPanelPalette {
     }
 
     var panelTint: Color {
-        Color(uiColor: Self.blended(pageBase, with: tintBackground, weight: 0.56)).opacity(0.86)
+        Color(uiColor: Self.blended(pageBase, with: tintBackground, weight: Self.panelWeight)).opacity(0.86)
     }
 
     var barTint: Color {
-        Color(uiColor: Self.blended(pageBase, with: tintBackground, weight: 0.62))
-            .opacity(isDark ? 0.84 : 0.85)
+        Color(uiColor: Self.blended(pageBase, with: tintBackground, weight: Self.barWeight))
+            .opacity(darkPaper ? 0.84 : 0.85)
     }
 
     var panelBorder: Color {
@@ -115,56 +120,45 @@ struct ReaderPanelPalette {
             : Color.white.opacity(0.78)
     }
 
-    var recessedWell: Color {
-        isDark
-            ? Color.white.opacity(0.08)
-            : Color(red: 0.87, green: 0.83, blue: 0.77).opacity(0.42)
-    }
+    // A translucent neutral overlay takes its hue from the surface below it.
+    var recessedWell: Color { ink.opacity(isDark ? 0.08 : 0.055) }
 
     var trackUIColor: UIColor {
-        isDark
-            ? UIColor.white.withAlphaComponent(0.15)
-            : UIColor(red: 0.83, green: 0.79, blue: 0.73, alpha: 0.72)
+        (isDark ? UIColor.white : UIColor.black).withAlphaComponent(isDark ? 0.18 : 0.15)
     }
 
     var controlFill: Color {
         Color(uiColor: Self.blended(controlBase, with: tintBackground, weight: 0.40)).opacity(0.92)
     }
 
-    var controlBorder: Color {
-        isDark
-            ? Color.white.opacity(0.12)
-            : Color(red: 0.80, green: 0.75, blue: 0.68).opacity(0.55)
-    }
+    var controlBorder: Color { ink.opacity(isDark ? 0.14 : 0.13) }
 
     var accent: Color { Color(uiColor: accentUIColor) }
 
     var accentSoftFill: Color {
-        accent.opacity(isDark ? 0.22 : 0.14)
+        accent.opacity(darkPaper ? 0.22 : 0.14)
     }
 
-    var textPrimary: Color {
-        isDark
-            ? Color(red: 0.93, green: 0.90, blue: 0.87)
-            : Color(red: 0.19, green: 0.16, blue: 0.14)
-    }
+    // Keep the ink stronger when the surface is close to mid-grey.
+    var textPrimary: Color { ink.opacity(inkContrast < 7 ? 1 : 0.88) }
+    var textSecondary: Color { ink.opacity(inkContrast < 7 ? 0.94 : (inkContrast < 12 ? 0.82 : 0.66)) }
+    var divider: Color { ink.opacity(isDark ? 0.14 : 0.11) }
+    var shadow: Color { Color.black.opacity(isDark ? 0.32 : 0.08) }
 
-    var textSecondary: Color {
-        isDark
-            ? Color(red: 0.65, green: 0.61, blue: 0.56)
-            : Color(red: 0.47, green: 0.43, blue: 0.39)
-    }
-
-    var divider: Color {
-        isDark
-            ? Color.white.opacity(0.12)
-            : Color(red: 0.72, green: 0.67, blue: 0.60).opacity(0.36)
-    }
-
-    var shadow: Color {
-        isDark
-            ? Color.black.opacity(0.32)
-            : Color(red: 0.26, green: 0.20, blue: 0.14).opacity(0.08)
+    // Approximate the material behind the translucent surface with the paper.
+    // Keep the reader's own appearance independent of the menu's ink.
+    static func menuInk(page: UIColor, paper: UIColor, darkPaper: Bool, forBar: Bool) -> (light: Bool, contrast: Double) {
+        let surface = blended(page, with: paper, weight: forBar ? barWeight : panelWeight)
+        let opacity: CGFloat = forBar ? (darkPaper ? 0.84 : 0.85) : 0.86
+        let visible = blended(paper, with: surface, weight: opacity)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard visible.getRed(&r, green: &g, blue: &b, alpha: &a) else { return (darkPaper, 5) }
+        let luminance = CoverTint.luminance(.init(
+            red: Double(r), green: Double(g), blue: Double(b)
+        ))
+        let white = 1.05 / (luminance + 0.05)
+        let black = (luminance + 0.05) / 0.05
+        return (white > black, max(white, black))
     }
 
     @MainActor
@@ -177,7 +171,7 @@ struct ReaderPanelPalette {
     }
 
     @MainActor
-    static func make(theme: ReaderTheme, settings: GlobalSettings) -> ReaderPanelPalette {
+    static func make(theme: ReaderTheme, settings: GlobalSettings, forBar: Bool = false) -> ReaderPanelPalette {
         let resolution = settings.readerBackgroundResolution(mode: settings.readerMode, wornTheme: theme)
         let isDark = resolution.customBackground?.isDark ?? (resolution.theme == .night)
         let tint = resolution.customBackground.map { AppearanceThemePreset.hex($0.colorHex) }
@@ -191,10 +185,14 @@ struct ReaderPanelPalette {
         )
         let systemSurfaces = app.isClassic || app.keepsSystemBackgrounds
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
+        let page = systemSurfaces ? UIColor.systemBackground.resolvedColor(with: traits) : app.appPageBackground
+        let ink = menuInk(page: page, paper: tint, darkPaper: isDark, forBar: forBar)
         return ReaderPanelPalette(
-            isDark: isDark,
+            isDark: ink.light,
             tintBackground: tint,
-            pageBase: systemSurfaces ? UIColor.systemBackground.resolvedColor(with: traits) : app.appPageBackground,
+            pageBase: page,
+            darkPaper: isDark,
+            inkContrast: ink.contrast,
             controlBase: systemSurfaces ? UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits) : app.appCardBackground,
             accentUIColor: app.isClassic ? UIColor.systemBlue.resolvedColor(with: traits) : app.accent
         )
@@ -279,7 +277,7 @@ struct ReaderQuickThemePanelView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(panelSurface(palette: palette))
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .environment(\.colorScheme, palette.isDark ? .dark : .light)
+            .environment(\.colorScheme, palette.darkPaper ? .dark : .light)
             .toolbar(.hidden, for: .navigationBar)
             .tint(palette.accent)
             .navigationDestination(item: $backgroundEditor) { route in
@@ -1150,7 +1148,7 @@ struct ReaderTypographyPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(panelSurface(palette: palette))
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .environment(\.colorScheme, palette.isDark ? .dark : .light)
+        .environment(\.colorScheme, palette.darkPaper ? .dark : .light)
         .tint(palette.accent)
         .presentationDetents([.height(Self.fixedPanelDetentHeight)])
         .presentationDragIndicator(.hidden)
