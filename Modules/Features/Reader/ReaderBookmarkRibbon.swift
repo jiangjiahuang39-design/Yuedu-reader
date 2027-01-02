@@ -20,8 +20,14 @@ enum ReaderBookmarkRibbon {
     /// screen corner of a full-screen page shaves only the ribbon's top few points.
     static let trailingInset: CGFloat = 32
     static let notchDepth: CGFloat = 6
-    /// The top bar's filled bookmark is SwiftUI `.orange`, which is this colour.
-    static var color: UIColor { .systemOrange }
+    /// Shared by the live ribbon, page snapshots and the bookmark toast.
+    static var color: UIColor {
+        UIColor { traits in
+            let themes = traits[AppThemesTrait.self]
+            let theme = themes.theme(for: traits.userInterfaceStyle)
+            return theme?.accent ?? UIColor.systemBlue.resolvedColor(with: traits)
+        }
+    }
 
     /// Where the ribbon hangs on a page with these bounds.
     static func frame(in pageBounds: CGRect) -> CGRect {
@@ -102,13 +108,26 @@ final class ReaderBookmarkRibbonView: UIView {
         isAccessibilityElement = false
         // The strip grows out of the page top rather than sliding in from above it.
         clipsToBounds = true
-        strip.shapeLayer.fillColor = ReaderBookmarkRibbon.color.cgColor
         addSubview(strip)
+        updateRibbonColor()
+        registerForTraitChanges([AppThemesTrait.self, UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateRibbonColor()
+        }
         applyReveal()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not used")
+    }
+
+    // CAShapeLayer stores a resolved CGColor and cannot follow a dynamic UIColor.
+    private func updateRibbonColor() {
+        strip.shapeLayer.fillColor = ReaderBookmarkRibbon.color.resolvedColor(with: traitCollection).cgColor
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateRibbonColor()
     }
 
     override func layoutSubviews() {
