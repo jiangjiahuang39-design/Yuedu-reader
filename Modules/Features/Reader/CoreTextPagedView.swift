@@ -3381,18 +3381,16 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         }
 
         private func updateSwipeUpExitPillAppearance(armed: Bool, progress: CGFloat, in view: UIView) {
-            let palette = ReaderChromePalette(theme: currentTheme, settings: GlobalSettings.shared)
-            let baseFill = UIColor(palette.bottomFill)
+            let baseFill = UIColor(currentTheme.barColor)
             let outerFill = baseFill.withAlphaComponent(ReaderSwipeUpExitMotion.pillBackgroundAlpha)
             let circleFill = Self.brightenedColor(
                 baseFill,
                 by: ReaderSwipeUpExitMotion.badgeBrightenFactor
             ).withAlphaComponent(ReaderSwipeUpExitMotion.badgeBackgroundAlpha)
-            let iconColor = UIColor(palette.bottomIcon)
-            let accentColor = UIColor(palette.bottomAccent)
+            let themeTextColor = UIColor(currentTheme.textColor)
 
             swipeUpExitPillBackground?.backgroundColor = outerFill
-            swipeUpExitPillBackground?.layer.borderColor = iconColor.withAlphaComponent(0.14).cgColor
+            swipeUpExitPillBackground?.layer.borderColor = themeTextColor.withAlphaComponent(0.14).cgColor
             swipeUpExitChipContainer?.layer.shadowOpacity = currentTheme == .night ? 0.30 : 0.14
 
             if let circle = swipeUpExitPillBackground?.viewWithTag(9001) {
@@ -3402,11 +3400,11 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 ).cgColor
             }
 
-            swipeUpExitRingTrackLayer?.strokeColor = iconColor.withAlphaComponent(0.16).cgColor
-            swipeUpExitRingProgressLayer?.strokeColor = (armed ? accentColor : iconColor).cgColor
-            swipeUpExitChipIcon?.tintColor = armed ? accentColor : iconColor
+            swipeUpExitRingTrackLayer?.strokeColor = themeTextColor.withAlphaComponent(0.16).cgColor
+            swipeUpExitRingProgressLayer?.strokeColor = (armed ? themeTextColor : themeTextColor.withAlphaComponent(0.85)).cgColor
+            swipeUpExitChipIcon?.tintColor = armed ? themeTextColor : themeTextColor.withAlphaComponent(0.92)
 
-            swipeUpExitTitleLabel?.textColor = armed ? accentColor : iconColor.withAlphaComponent(0.92)
+            swipeUpExitTitleLabel?.textColor = armed ? themeTextColor : themeTextColor.withAlphaComponent(0.92)
             swipeUpExitTitleLabel?.text = localized(ReaderSwipeUpExitMotion.hintKey(armed: armed))
 
             updateSwipeUpExitRingProgress(progress)
