@@ -21,10 +21,11 @@ enum DisplayListRenderer {
         size: CGSize,
         backgroundColor: UIColor = .white,
         readerBackgroundImage: UIImage? = nil,
-        bars: ReaderPageBars? = nil
+        bars: ReaderPageBars? = nil,
+        scale: CGFloat = 1
     ) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        format.scale = scale
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let bounds = CGRect(origin: .zero, size: size)
