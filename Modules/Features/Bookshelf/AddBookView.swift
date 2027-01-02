@@ -110,10 +110,11 @@ struct FileImportTab: View {
         .softScrollEdges()
         .interactiveDismissDisabled(isLoading)
         .onDisappear {
+            // Do not cancel an in-flight batch import on transient sheet lifecycle
+            // churn (e.g. shelf transitioning from empty to non-empty after book #1).
             if importTask != nil {
-                AppLogger.info("⟐ import.onDisappear cancelling active importTask isLoading=\(isLoading)")
+                AppLogger.info("⟐ import.onDisappear keeping active importTask alive isLoading=\(isLoading)")
             }
-            importTask?.cancel()
         }
     }
 
