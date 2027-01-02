@@ -2935,9 +2935,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                         coverTarget = target
                         coverOverlayView.frame = view.bounds
                         coverCurrentImageView.frame = view.bounds
-                        coverCurrentImageView.image = renderSnapshotForDisplayPage(startPage)
                         showCoverOverlay()
-                        setupIncomingView(snapshot: targetSnapshot, motion: motion, in: view)
+                        setupForwardOutgoing(currentPageSnapshot: startPage, newPageImage: targetSnapshot, motion: motion, in: view)
                     }
                     if coverTarget != nil { onUserPageTurnBegan() }
                 }
@@ -2947,13 +2946,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 let newX = motion.interactiveX(progress: rawProgress, width: width)
                 coverIncomingImageView.frame.origin.x = newX
                 coverShadowView.frame.origin.x = newX
-                if coverDirection == .backward {
-                    coverDimView.frame = coverCurrentImageView.bounds
-                    coverDimView.alpha = rawProgress * GestureConstants.maxDimmingAlpha
-                } else if coverDirection == .forward {
-                    coverDimView.frame = coverCurrentImageView.bounds
-                    coverDimView.alpha = (1 - rawProgress) * GestureConstants.maxDimmingAlpha
-                }
+                coverDimView.frame = coverCurrentImageView.bounds
+                coverDimView.alpha = (1 - rawProgress) * GestureConstants.maxDimmingAlpha
 
             case .ended, .cancelled, .failed:
                 guard let target = coverTarget, let coverDirection else {
@@ -3104,14 +3098,14 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     land()
                     return
                 }
-                coverCurrentImageView.image = renderSnapshotForDisplayPage(oldPage)
-                setupIncomingView(snapshot: targetSnapshot, motion: motion, in: view)
+                setupForwardOutgoing(currentPageSnapshot: oldPage, newPageImage: targetSnapshot, motion: motion, in: view)
+                coverDimView.alpha = 0.35
                 beginRetimableTurn(on: coverOverlayView.layer, builtInSpeed: activeTurnSpeed)
                 UIView.animate(withDuration: 0.25 / Double(activeTurnSpeed), delay: 0, options: [.curveEaseOut]) {
                     let destX = motion.settledX(width: width, shouldCommit: true)
                     self.coverIncomingImageView.frame.origin.x = destX
                     self.coverShadowView.frame.origin.x = destX
-                    self.coverDimView.alpha = 0.3
+                    self.coverDimView.alpha = 0
                 } completion: { _ in
                     self.endRetimableTurn()
                     land()
