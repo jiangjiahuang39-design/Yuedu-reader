@@ -16,7 +16,7 @@ extension ReaderView {
     }
 
     var topBarPalette: ReaderPanelPalette {
-        ReaderPanelPalette.make(theme: readerTheme, settings: settings)
+        ReaderPanelPalette.make(theme: readerTheme, settings: settings, forBar: true)
     }
 
     var modernTopBar: some View {
