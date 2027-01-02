@@ -579,6 +579,13 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
         private let coverIncomingImageView = UIImageView()
         private var coverTarget: ReaderPageTurnTarget?
         private var coverDirection: ReaderCoverTurnDirection?
+        private var coverDragStartTarget: ReaderPageTurnTarget?
+        private var coverDragStartSnapshot: UIImage?
+        private var coverDragForwardTarget: ReaderPageTurnTarget?
+        private var coverDragForwardSnapshot: UIImage?
+        private var coverDragBackwardTarget: ReaderPageTurnTarget?
+        private var coverDragBackwardSnapshot: UIImage?
+        private var coverDragHasNotifiedTurnBegan = false
         /// Version of the last ReaderPageTurnCommand this coordinator executed.
         /// updateUIViewController runs on every SwiftUI render; the version check
         /// makes each command fire exactly once.
@@ -2788,8 +2795,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             // Shadow view: placed below the incoming view, not clipped, allowing shadow overflow.
             coverShadowView.backgroundColor = .clear
             coverShadowView.layer.shadowColor = UIColor.black.cgColor
-            coverShadowView.layer.shadowOpacity = 0.3
-            coverShadowView.layer.shadowRadius = 14
+            coverShadowView.layer.shadowOpacity = 0.22
+            coverShadowView.layer.shadowRadius = 12
             coverOverlayView.addSubview(coverShadowView)
 
             coverIncomingImageView.contentMode = .scaleAspectFill
@@ -2887,67 +2894,134 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             let translationX = gesture.translation(in: view).x
             let velocityX = gesture.velocity(in: view).x
 
+            let resistedX = translationX * ReaderCoverPageMotion.dragResistance
+            let resistedVelocityX = velocityX * ReaderCoverPageMotion.dragResistance
+
             switch gesture.state {
             case .began:
                 coverTarget = nil
                 coverDirection = nil
+                coverDragStartTarget = nil
+                coverDragStartSnapshot = nil
+                coverDragForwardTarget = nil
+                coverDragForwardSnapshot = nil
+                coverDragBackwardTarget = nil
+                coverDragBackwardSnapshot = nil
+                coverDragHasNotifiedTurnBegan = false
                 // Cancel any previous in-flight animation; don't show overlay until direction is confirmed.
                 coverOverlayView.layer.removeAllAnimations()
                 coverIncomingImageView.layer.removeAllAnimations()
+                coverShadowView.layer.removeAllAnimations()
                 coverDimView.layer.removeAllAnimations()
                 coverDimView.alpha = 0
 
             case .changed:
-                if coverTarget == nil {
-                    guard let turnDirection = ReaderCoverPageMotion.direction(
-                        for: translationX,
-                        threshold: GestureConstants.initialTranslationThreshold,
-                        isRTL: isRTL
-                    ) else { return }
-                    let motion = ReaderCoverPageMotion(direction: turnDirection, isRTL: isRTL)
-                    // From the page on screen, by position, as every other turn steps.
+                guard let desiredDirection = ReaderCoverPageMotion.direction(
+                    for: resistedX,
+                    threshold: 0.5,
+                    isRTL: isRTL
+                ) else {
+                    if coverTarget != nil {
+                        coverIncomingImageView.frame.origin.x = 0
+                        coverShadowView.frame.origin.x = 0
+                        coverDimView.alpha = 0
+                    }
+                    return
+                }
+
+                // Capture the resting page once per drag so reversing across x=0 is instant.
+                if coverDragStartTarget == nil {
                     guard let visible = coverPageViewController.flatMap(readingPage(of:))
                             as? (any PageIndexProviding & UIViewController) else { return }
                     let visibleTarget = turnTarget(showing: visible)
-                    let startPage = visibleTarget.page
-
-                    if turnDirection == .forward,
-                       let target = turnTarget(.forward, from: visibleTarget) {
-                        coverDirection = turnDirection
-                        guard let targetSnapshot = renderSnapshot(for: target) else {
-                            let targetVC = displayViewController(for: target)
-                            if isPlaceholderDisplay(targetVC) {
-                                pendingNavigation = PendingNavigation(target: target.position.map(NavigationTarget.position) ?? .page(target.page))
-                                AppLogger.render("[FlipTrace] coverInteractive forward blocked placeholder targetPage=\(target.page) position=\(target.position.map { "\($0)" } ?? "nil")")
-                            }
-                            return
-                        }
-                        coverTarget = target
-                        coverOverlayView.frame = view.bounds
-                        coverCurrentImageView.frame = view.bounds
-                        showCoverOverlay()
-                        setupForwardOutgoing(currentPageSnapshot: startPage, newPageImage: targetSnapshot, motion: motion, in: view)
-                    } else if turnDirection == .backward,
-                              let target = turnTarget(.backward, from: visibleTarget) {
-                        // Don't start animation if snapshot is not ready (chapter not loaded).
-                        guard let targetSnapshot = renderSnapshot(for: target) else { return }
-                        coverDirection = turnDirection
-                        coverTarget = target
-                        coverOverlayView.frame = view.bounds
-                        coverCurrentImageView.frame = view.bounds
-                        showCoverOverlay()
-                        setupForwardOutgoing(currentPageSnapshot: startPage, newPageImage: targetSnapshot, motion: motion, in: view)
-                    }
-                    if coverTarget != nil { onUserPageTurnBegan() }
+                    coverDragStartTarget = visibleTarget
+                    coverDragStartSnapshot = renderSnapshotForDisplayPage(visibleTarget.page)
                 }
+
+                // Dynamically switch destination page whenever the finger crosses x=0.
+                if desiredDirection != coverDirection || coverTarget == nil {
+                    guard let startTarget = coverDragStartTarget,
+                          let startSnapshot = coverDragStartSnapshot else { return }
+
+                    let resolvedTarget: ReaderPageTurnTarget?
+                    let resolvedSnapshot: UIImage?
+
+                    if desiredDirection == .forward {
+                        if let cachedTarget = coverDragForwardTarget,
+                           let cachedSnapshot = coverDragForwardSnapshot {
+                            resolvedTarget = cachedTarget
+                            resolvedSnapshot = cachedSnapshot
+                        } else if let target = turnTarget(.forward, from: startTarget) {
+                            if let snapshot = renderSnapshot(for: target) {
+                                coverDragForwardTarget = target
+                                coverDragForwardSnapshot = snapshot
+                                resolvedTarget = target
+                                resolvedSnapshot = snapshot
+                            } else {
+                                let targetVC = displayViewController(for: target)
+                                if isPlaceholderDisplay(targetVC) {
+                                    pendingNavigation = PendingNavigation(target: target.position.map(NavigationTarget.position) ?? .page(target.page))
+                                    AppLogger.render("[FlipTrace] coverInteractive forward blocked placeholder targetPage=\(target.page) position=\(target.position.map { "\($0)" } ?? "nil")")
+                                }
+                                resolvedTarget = nil
+                                resolvedSnapshot = nil
+                            }
+                        } else {
+                            resolvedTarget = nil
+                            resolvedSnapshot = nil
+                        }
+                    } else {
+                        if let cachedTarget = coverDragBackwardTarget,
+                           let cachedSnapshot = coverDragBackwardSnapshot {
+                            resolvedTarget = cachedTarget
+                            resolvedSnapshot = cachedSnapshot
+                        } else if let target = turnTarget(.backward, from: startTarget),
+                                  let snapshot = renderSnapshot(for: target) {
+                            coverDragBackwardTarget = target
+                            coverDragBackwardSnapshot = snapshot
+                            resolvedTarget = target
+                            resolvedSnapshot = snapshot
+                        } else {
+                            resolvedTarget = nil
+                            resolvedSnapshot = nil
+                        }
+                    }
+
+                    guard let target = resolvedTarget, let targetSnapshot = resolvedSnapshot else {
+                        // No page available in this direction: hold cleanly at origin.
+                        if coverTarget != nil {
+                            coverIncomingImageView.frame.origin.x = 0
+                            coverShadowView.frame.origin.x = 0
+                            coverDimView.alpha = 0
+                        }
+                        return
+                    }
+
+                    let motion = ReaderCoverPageMotion(direction: desiredDirection, isRTL: isRTL)
+                    coverDirection = desiredDirection
+                    coverTarget = target
+                    coverOverlayView.frame = view.bounds
+                    coverCurrentImageView.frame = view.bounds
+                    showCoverOverlay()
+                    setupOutgoingCover(
+                        currentSnapshot: startSnapshot,
+                        newPageImage: targetSnapshot,
+                        motion: motion,
+                        in: view
+                    )
+                    if !coverDragHasNotifiedTurnBegan {
+                        coverDragHasNotifiedTurnBegan = true
+                        onUserPageTurnBegan()
+                    }
+                }
+
                 guard coverTarget != nil, let coverDirection else { return }
                 let motion = ReaderCoverPageMotion(direction: coverDirection, isRTL: isRTL)
-                let rawProgress = min(motion.dragProgress(translationX: translationX, width: width), 0.999)
+                let rawProgress = min(motion.dragProgress(translationX: resistedX, width: width), 0.999)
                 let newX = motion.interactiveX(progress: rawProgress, width: width)
                 coverIncomingImageView.frame.origin.x = newX
                 coverShadowView.frame.origin.x = newX
-                coverDimView.frame = coverCurrentImageView.bounds
-                coverDimView.alpha = (1 - rawProgress) * GestureConstants.maxDimmingAlpha
+                coverDimView.alpha = 0
 
             case .ended, .cancelled, .failed:
                 guard let target = coverTarget, let coverDirection else {
@@ -2956,8 +3030,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 }
                 let motion = ReaderCoverPageMotion(direction: coverDirection, isRTL: isRTL)
                 let shouldCommit = motion.shouldCommit(
-                    translationX: translationX,
-                    velocityX: velocityX,
+                    translationX: resistedX,
+                    velocityX: resistedVelocityX,
                     width: width
                 )
                 beginAnimatedTransition()
@@ -2970,17 +3044,13 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     initialSpringVelocity: ReaderCoverPageMotion.settleSpringVelocity(
                         currentX: coverIncomingImageView.frame.origin.x,
                         destinationX: destX,
-                        velocityX: velocityX
+                        velocityX: resistedVelocityX
                     ),
                     options: []
                 ) {
                     self.coverIncomingImageView.frame.origin.x = destX
                     self.coverShadowView.frame.origin.x = destX
-                    if coverDirection == .backward {
-                        self.coverDimView.alpha = shouldCommit ? GestureConstants.maxDimmingAlpha : 0
-                    } else if coverDirection == .forward {
-                        self.coverDimView.alpha = shouldCommit ? 0 : GestureConstants.maxDimmingAlpha
-                    }
+                    self.coverDimView.alpha = 0
                 } completion: { _ in
                     if shouldCommit {
                         var settledPosition: CoreTextReadingPosition?
@@ -3081,9 +3151,9 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
 
             if turnDirection == .forward {
                 setupForwardOutgoing(currentPageSnapshot: oldPage, newPageImage: targetSnapshot, motion: motion, in: view)
-                coverDimView.alpha = 0.35
+                coverDimView.alpha = 0
                 beginRetimableTurn(on: coverOverlayView.layer, builtInSpeed: activeTurnSpeed)
-                UIView.animate(withDuration: 0.25 / Double(activeTurnSpeed), delay: 0, options: [.curveEaseOut]) {
+                UIView.animate(withDuration: ReaderCoverPageMotion.programmaticDuration / Double(activeTurnSpeed), delay: 0, options: [.curveEaseOut]) {
                     let destX = motion.settledX(width: width, shouldCommit: true)
                     self.coverIncomingImageView.frame.origin.x = destX
                     self.coverShadowView.frame.origin.x = destX
@@ -3099,9 +3169,9 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     return
                 }
                 setupForwardOutgoing(currentPageSnapshot: oldPage, newPageImage: targetSnapshot, motion: motion, in: view)
-                coverDimView.alpha = 0.35
+                coverDimView.alpha = 0
                 beginRetimableTurn(on: coverOverlayView.layer, builtInSpeed: activeTurnSpeed)
-                UIView.animate(withDuration: 0.25 / Double(activeTurnSpeed), delay: 0, options: [.curveEaseOut]) {
+                UIView.animate(withDuration: ReaderCoverPageMotion.programmaticDuration / Double(activeTurnSpeed), delay: 0, options: [.curveEaseOut]) {
                     let destX = motion.settledX(width: width, shouldCommit: true)
                     self.coverIncomingImageView.frame.origin.x = destX
                     self.coverShadowView.frame.origin.x = destX
@@ -3126,19 +3196,34 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             motion: ReaderCoverPageMotion,
             in view: UIView
         ) {
+            setupOutgoingCover(
+                currentSnapshot: renderSnapshotForDisplayPage(currentPageSnapshot),
+                newPageImage: newPageImage,
+                motion: motion,
+                in: view
+            )
+        }
+
+        private func setupOutgoingCover(
+            currentSnapshot: UIImage?,
+            newPageImage: UIImage?,
+            motion: ReaderCoverPageMotion,
+            in view: UIView
+        ) {
             let width = max(view.bounds.width, 1)
             let h = view.bounds.height
-            // New page as static background.
+            // Destination page sits motionless underneath; current page slides out on top.
             coverCurrentImageView.image = newPageImage
             coverCurrentImageView.frame = CGRect(x: 0, y: 0, width: width, height: h)
             coverIncomingImageView.layer.maskedCorners = motion.movingEdgeCorners
-            coverIncomingImageView.image = renderSnapshotForDisplayPage(currentPageSnapshot)
+            coverIncomingImageView.image = currentSnapshot
             coverIncomingImageView.frame = CGRect(x: motion.initialX(width: width), y: 0, width: width, height: h)
             coverShadowView.layer.maskedCorners = motion.movingEdgeCorners
             coverShadowView.layer.shadowOffset = motion.shadowOffset
             coverShadowView.frame = CGRect(x: motion.initialX(width: width), y: 0, width: width, height: h)
             coverShadowView.layer.shadowPath = UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: h)).cgPath
             coverDimView.frame = CGRect(x: 0, y: 0, width: width, height: h)
+            coverDimView.alpha = 0
         }
 
         private func setupIncomingView(
@@ -3168,6 +3253,13 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             coverDimView.alpha = 0
             coverTarget = nil
             coverDirection = nil
+            coverDragStartTarget = nil
+            coverDragStartSnapshot = nil
+            coverDragForwardTarget = nil
+            coverDragForwardSnapshot = nil
+            coverDragBackwardTarget = nil
+            coverDragBackwardSnapshot = nil
+            coverDragHasNotifiedTurnBegan = false
         }
 
         // MARK: - Swipe-up exit gesture
