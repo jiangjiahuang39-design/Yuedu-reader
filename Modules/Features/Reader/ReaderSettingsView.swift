@@ -56,7 +56,11 @@ struct ReaderSettingsView: View {
     }
 
     private var readerTint: Color {
-        theme.accentColor
+        settings.appThemeOnScreen(
+            for: settings.appearanceOnScreen.colorScheme,
+            isProActive: subscriptionStore.hasAccess(.readerThemePacks),
+            hasResolvedEntitlements: subscriptionStore.hasResolvedEntitlements
+        )?.accentColor ?? Color(uiColor: .systemBlue)
     }
 
     private let previewTextHeight: CGFloat = 220
