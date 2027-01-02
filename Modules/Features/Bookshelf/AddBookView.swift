@@ -127,26 +127,36 @@ struct FileImportTab: View {
             asCopy: true
         )
         picker.allowsMultipleSelection = true
-        let delegate = AddBookDocumentPickerDelegate { urls in
+        let delegate = AddBookDocumentPickerDelegate { stagedURLs, stagingFailures in
             pickerDelegate = nil
-            guard !urls.isEmpty else { return }
+            guard !stagedURLs.isEmpty || !stagingFailures.isEmpty else { return }
+            guard !stagedURLs.isEmpty else {
+                errorMsg = stagingFailures.joined(separator: "\n")
+                return
+            }
             isLoading = true
             errorMsg = nil
             completedCount = 0
-            totalCount = urls.count
+            totalCount = stagedURLs.count
             importTask = Task { @MainActor in
-                defer { isLoading = false }
+                defer {
+                    for url in stagedURLs {
+                        Self.removeStagedFile(at: url)
+                    }
+                    isLoading = false
+                }
                 do {
-                    let imported = try await LocalBookImportService.importBooks(at: urls, store: store) { index, filename in
+                    let imported = try await LocalBookImportService.importBooks(at: stagedURLs, store: store) { index, filename in
                         completedCount = index
                         currentFile = filename
                     }
-                    completedCount = urls.count
-                    if imported.failures.isEmpty { onDismiss() }
-                    else { errorMsg = imported.failures.joined(separator: "\n") }
+                    completedCount = stagedURLs.count
+                    let allFailures = stagingFailures + imported.failures
+                    if allFailures.isEmpty { onDismiss() }
+                    else { errorMsg = allFailures.joined(separator: "\n") }
                 } catch is CancellationError {
-                    // Completed imports remain on the shelf; no staged files
-                    // or uncommitted confirmation state outlive this view.
+                    // Completed imports remain on the shelf; deferred cleanup
+                    // removes all staged temp files.
                 } catch {
                     errorMsg = error.localizedDescription
                 }
@@ -157,7 +167,7 @@ struct FileImportTab: View {
         presenter.present(picker, animated: true)
     }
 
-    static func stagedCopy(of url: URL) throws -> URL {
+    nonisolated static func stagedCopy(of url: URL) throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -175,7 +185,7 @@ struct FileImportTab: View {
     /// Deleting a parent directory is only safe for a URL this type staged, so the
     /// shape is verified rather than assumed: one UUID-named directory directly
     /// inside the temp directory. Anything else deletes just the file.
-    static func removeStagedFile(at url: URL) {
+    nonisolated static func removeStagedFile(at url: URL) {
         let directory = url.deletingLastPathComponent()
         let isStagingDirectory = UUID(uuidString: directory.lastPathComponent) != nil
             && directory.deletingLastPathComponent().standardizedFileURL
@@ -396,21 +406,34 @@ struct HintCard: View {
 
 @MainActor
 private final class AddBookDocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
-    private let onComplete: ([URL]) -> Void
+    private let onComplete: ([URL], [String]) -> Void
 
-    init(onComplete: @escaping ([URL]) -> Void) {
+    init(onComplete: @escaping ([URL], [String]) -> Void) {
         self.onComplete = onComplete
     }
 
     nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        // Stage every selected file synchronously inside the delegate callback
+        // before UIKit can reclaim temporary `asCopy: true` copies for later items.
+        var staged: [URL] = []
+        var failures: [String] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                staged.append(try FileImportTab.stagedCopy(of: url))
+            } catch {
+                failures.append(url.lastPathComponent + ": " + error.localizedDescription)
+            }
+        }
         Task { @MainActor in
-            onComplete(urls)
+            onComplete(staged, failures)
         }
     }
 
     nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         Task { @MainActor in
-            onComplete([])
+            onComplete([], [])
         }
     }
 }
