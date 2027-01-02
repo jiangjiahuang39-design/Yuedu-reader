@@ -71,11 +71,11 @@ struct ReaderCoverPageMotion: Equatable {
     static let dragResistance: CGFloat = 0.86
 
     /// How long the page takes to come to rest after the finger lets go.
-    /// Tuned toward a calm paper-turn feel (~0.38s, similar to Night-Reader's slow mode).
-    static let settleDuration: TimeInterval = 0.38
+    /// Weighted yet crisp paper-turn cadence (~0.31s).
+    static let settleDuration: TimeInterval = 0.31
 
     /// Duration for tap / volume-key cover turns.
-    static let programmaticDuration: TimeInterval = 0.36
+    static let programmaticDuration: TimeInterval = 0.30
 
     /// Ceiling on `settleSpringVelocity`. Held conservatively below the critically
     /// damped spring's natural frequency so fast flicks settle smoothly with weight
@@ -105,7 +105,7 @@ struct ReaderCoverPageMotion: Equatable {
     }
 
     var shadowOffset: CGSize {
-        let ltrOffset: CGFloat = direction == .forward ? 10 : -10
+        let ltrOffset: CGFloat = direction == .forward ? 5 : -5
         return CGSize(width: isRTL ? -ltrOffset : ltrOffset, height: 0)
     }
 
