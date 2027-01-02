@@ -2397,40 +2397,183 @@ struct EditBookSheet: View {
 struct EmptyLibraryView: View {
     @Binding var showAdd: Bool
     @State private var appeared = false
+
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 0) {
             Spacer()
-            Image(systemName: "books.vertical")
-                .font(DSFont.fixed(size: 72))
-                .foregroundColor(DSColor.textSecondary.opacity(0.35))
-            Text(localized("書架還是空的"))
-                .font(DSFont.title2.weight(.semibold))
-                .foregroundStyle(DSColor.textPrimary)
-            Text(localized("匯入 TXT 文件，或是輸入網址\n抓取網頁小說加入書架"))
-                .font(DSFont.subheadline).foregroundColor(DSColor.textSecondary).multilineTextAlignment(.center)
-            Button {
-                showAdd = true
-            } label: {
-                Label(localized("添加書籍"), systemImage: "plus")
-                    .font(DSFont.headline).foregroundStyle(DSColor.textOnAccent)
-                    .padding(.horizontal, DSSpacing.xxl).padding(.vertical, 14)
-                    .background(DSColor.accent).clipShape(Capsule())
-            }
-            NavigationLink {
-                SearchView()
-            } label: {
-                Label(localized("搜索書籍"), systemImage: "magnifyingglass")
-                    .font(DSFont.subheadline.weight(.medium))
+
+            VStack(spacing: 14) {
+                EmptyShelfIllustration()
+                    .padding(.bottom, 10)
+
+                Text("暂无书籍")
+                    .font(DSFont.fixed(size: 21, weight: .semibold))
                     .foregroundStyle(DSColor.textPrimary)
+
+                Text("添加本地图书或书源，开始阅读")
+                    .font(DSFont.subheadline)
+                    .foregroundStyle(DSColor.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
             }
-            .buttonStyle(.plain)
+
+            VStack(spacing: 12) {
+                Button {
+                    showAdd = true
+                } label: {
+                    Label(localized("添加書籍"), systemImage: "plus")
+                        .font(DSFont.subheadline.weight(.semibold))
+                        .foregroundStyle(DSColor.textOnAccent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(
+                            DSColor.accent,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                NavigationLink {
+                    SearchView()
+                } label: {
+                    Label(localized("搜索書籍"), systemImage: "magnifyingglass")
+                        .font(DSFont.subheadline.weight(.medium))
+                        .foregroundStyle(DSColor.textPrimary.opacity(0.88))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(
+                            DSColor.textSecondary.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(DSColor.textSecondary.opacity(0.16), lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: 224)
+            .padding(.top, 28)
+
+            HStack(spacing: 8) {
+                Text("支持 EPUB · TXT · PDF")
+                Text("·")
+                    .opacity(0.5)
+                Text("在线书源")
+            }
+            .font(DSFont.caption)
+            .foregroundStyle(DSColor.textSecondary.opacity(0.68))
+            .padding(.top, 20)
+
             Spacer()
         }
-        .padding()
+        .padding(.horizontal, 24)
+        .padding(.bottom, 56)
         .opacity(appeared ? 1 : 0)
         .onAppear {
             withAnimation(DSAnimation.standard) { appeared = true }
         }
+    }
+}
+
+private struct EmptyShelfIllustration: View {
+    private var spineStroke: Color { DSColor.textSecondary.opacity(0.36) }
+    private var spineFill: Color { DSColor.textSecondary.opacity(0.06) }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            // Subtle shelf baseline
+            Capsule()
+                .fill(DSColor.textSecondary.opacity(0.18))
+                .frame(width: 112, height: 2)
+
+            HStack(alignment: .bottom, spacing: 6) {
+                // Left slim book
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(spineFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .strokeBorder(spineStroke, lineWidth: 1.4)
+                    )
+                    .overlay(alignment: .top) {
+                        Capsule()
+                            .fill(DSColor.textSecondary.opacity(0.22))
+                            .frame(width: 9, height: 1.5)
+                            .padding(.top, 10)
+                    }
+                    .frame(width: 17, height: 52)
+
+                // Center tall book with terracotta bookmark peeking out
+                ZStack(alignment: .topTrailing) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(DSColor.accent.opacity(0.08))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(spineStroke.opacity(1.15), lineWidth: 1.4)
+                        )
+                        .overlay(alignment: .bottom) {
+                            Capsule()
+                                .fill(DSColor.textSecondary.opacity(0.22))
+                                .frame(width: 12, height: 1.5)
+                                .padding(.bottom, 10)
+                        }
+                        .frame(width: 24, height: 68)
+
+                    // Bookmark ribbon
+                    EmptyShelfBookmark()
+                        .fill(DSColor.accent.opacity(0.85))
+                        .frame(width: 7, height: 16)
+                        .padding(.trailing, 5)
+                }
+
+                // Mid book
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(spineFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .strokeBorder(spineStroke, lineWidth: 1.4)
+                    )
+                    .overlay(alignment: .top) {
+                        VStack(spacing: 4) {
+                            Capsule()
+                                .fill(DSColor.textSecondary.opacity(0.22))
+                                .frame(width: 9, height: 1.5)
+                            Capsule()
+                                .fill(DSColor.textSecondary.opacity(0.16))
+                                .frame(width: 9, height: 1.5)
+                        }
+                        .padding(.top, 12)
+                    }
+                    .frame(width: 19, height: 58)
+
+                // Slightly leaning right book
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(spineFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .strokeBorder(spineStroke, lineWidth: 1.4)
+                    )
+                    .frame(width: 16, height: 54)
+                    .rotationEffect(.degrees(12), anchor: .bottomLeading)
+                    .padding(.leading, 1)
+            }
+            .padding(.bottom, 2)
+        }
+        .frame(width: 124, height: 78)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct EmptyShelfBookmark: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - 3.5))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 
