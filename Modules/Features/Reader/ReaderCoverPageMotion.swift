@@ -33,10 +33,10 @@ struct ReaderCoverPageMotion: Equatable {
     }
 
     /// Share of the page width a slow release must have covered to turn the page.
-    static let commitProgressRatio: CGFloat = 0.34
+    static let commitProgressRatio: CGFloat = 0.24
     /// Horizontal speed (points/second) that decides a release on its own: a
     /// flick the way the page is turning commits it, a flick back cancels it.
-    static let commitVelocityThreshold: CGFloat = 560
+    static let commitVelocityThreshold: CGFloat = 300
 
     /// `value` measured along the way this turn travels: positive is further into
     /// the turn, negative is back towards where the drag started.
