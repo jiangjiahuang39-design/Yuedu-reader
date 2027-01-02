@@ -23,7 +23,11 @@ final class OnboardingState {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        isPresented = !defaults.bool(forKey: Self.completedKey)
+        // Fresh installs skip the onboarding tour and land directly on the bookshelf.
+        isPresented = false
+        if !defaults.bool(forKey: Self.completedKey) {
+            defaults.set(true, forKey: Self.completedKey)
+        }
     }
 
     /// 設定 → 關於 → 新手導覽.
