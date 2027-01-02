@@ -112,9 +112,6 @@ struct FileImportTab: View {
         .onDisappear {
             // Do not cancel an in-flight batch import on transient sheet lifecycle
             // churn (e.g. shelf transitioning from empty to non-empty after book #1).
-            if importTask != nil {
-                AppLogger.info("⟐ import.onDisappear keeping active importTask alive isLoading=\(isLoading)")
-            }
         }
     }
 
@@ -144,7 +141,6 @@ struct FileImportTab: View {
             errorMsg = nil
             completedCount = 0
             totalCount = stagedURLs.count
-            AppLogger.info("⟐ import.start staged=\(stagedURLs.count) stagingFailures=\(stagingFailures.count)")
             importTask = Task { @MainActor in
                 defer {
                     importTask = nil
@@ -157,19 +153,15 @@ struct FileImportTab: View {
                     let imported = try await LocalBookImportService.importBooks(at: stagedURLs, store: store) { index, filename in
                         completedCount = index
                         currentFile = filename
-                        AppLogger.info("⟐ import.item index=\(index) file=\(filename)")
                     }
                     completedCount = stagedURLs.count
                     let allFailures = stagingFailures + imported.failures
-                    AppLogger.info("⟐ import.done ok=\(imported.books.count) fail=\(allFailures.count) failures=\(allFailures.joined(separator: " | "))")
                     if allFailures.isEmpty { onDismiss() }
                     else { errorMsg = allFailures.joined(separator: "\n") }
                 } catch is CancellationError {
-                    AppLogger.info("⟐ import.cancelled completed=\(completedCount)/\(stagedURLs.count)")
                     // Completed imports remain on the shelf; deferred cleanup
                     // removes all staged temp files.
                 } catch {
-                    AppLogger.info("⟐ import.error \(error.localizedDescription)")
                     errorMsg = error.localizedDescription
                 }
             }
@@ -427,8 +419,6 @@ private final class AddBookDocumentPickerDelegate: NSObject, UIDocumentPickerDel
     nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         // Stage every selected file synchronously inside the delegate callback
         // before UIKit can reclaim temporary `asCopy: true` copies for later items.
-        let pickedNames = urls.map(\.lastPathComponent).joined(separator: ", ")
-        AppLogger.info("⟐ import.didPick count=\(urls.count) files=[\(pickedNames)]")
         var staged: [URL] = []
         var failures: [String] = []
         for url in urls {
@@ -438,10 +428,8 @@ private final class AddBookDocumentPickerDelegate: NSObject, UIDocumentPickerDel
                 staged.append(try FileImportTab.stagedCopy(of: url))
             } catch {
                 failures.append(url.lastPathComponent + ": " + error.localizedDescription)
-                AppLogger.info("⟐ import.stageFail file=\(url.lastPathComponent) error=\(error.localizedDescription)")
             }
         }
-        AppLogger.info("⟐ import.stageDone ok=\(staged.count) fail=\(failures.count)")
         Task { @MainActor in
             onComplete(staged, failures)
         }
