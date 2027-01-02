@@ -4,6 +4,21 @@ import XCTest
 
 @MainActor
 final class ReaderQuickThemePanelLayoutTests: XCTestCase {
+    func testMenuInkUsesBlendedSurfaceInsteadOfPaperAlone() {
+        let paper = UIColor(white: 0.2, alpha: 1)
+        let panel = ReaderPanelPalette.menuInk(page: .white, paper: paper, darkPaper: true, forBar: false)
+        let bar = ReaderPanelPalette.menuInk(page: .white, paper: paper, darkPaper: true, forBar: true)
+        XCTAssertFalse(panel.light)
+        XCTAssertTrue(bar.light)
+        XCTAssertGreaterThan(panel.contrast, 4.5)
+        XCTAssertGreaterThan(bar.contrast, 4.5)
+    }
+
+    func testMenuInkOnUniformPaper() {
+        XCTAssertTrue(ReaderPanelPalette.menuInk(page: .black, paper: .black, darkPaper: true, forBar: false).light)
+        XCTAssertFalse(ReaderPanelPalette.menuInk(page: .white, paper: .white, darkPaper: false, forBar: false).light)
+    }
+
     func testPresentedPanelDoesNotAddEmptySpaceBelowMeasuredContent() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousWindow = scene.keyWindow
