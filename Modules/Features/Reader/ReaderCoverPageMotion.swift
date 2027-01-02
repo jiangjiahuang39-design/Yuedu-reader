@@ -20,24 +20,16 @@ struct ReaderCoverPageMotion: Equatable {
         return nil
     }
 
+    /// Both directions keep the current page on top and slide it away to reveal
+    /// the destination page underneath, so the moving layer always starts at 0.
     func initialX(width: CGFloat) -> CGFloat {
-        switch direction {
-        case .forward:
-            return 0
-        case .backward:
-            return offscreenX(width: width)
-        }
+        _ = width
+        return 0
     }
 
     func interactiveX(progress: CGFloat, width: CGFloat) -> CGFloat {
         let clamped = min(max(progress, 0), 0.999)
-        let offscreen = offscreenX(width: width)
-        switch direction {
-        case .forward:
-            return offscreen * clamped
-        case .backward:
-            return offscreen * (1 - clamped)
-        }
+        return offscreenX(width: width) * clamped
     }
 
     /// Share of the page width a slow release must have covered to turn the page.
@@ -71,12 +63,7 @@ struct ReaderCoverPageMotion: Equatable {
     }
 
     func settledX(width: CGFloat, shouldCommit: Bool) -> CGFloat {
-        switch direction {
-        case .forward:
-            return shouldCommit ? offscreenX(width: width) : 0
-        case .backward:
-            return shouldCommit ? 0 : offscreenX(width: width)
-        }
+        shouldCommit ? offscreenX(width: width) : 0
     }
 
     /// How long the page takes to come to rest after the finger lets go. UIKit's
@@ -110,9 +97,10 @@ struct ReaderCoverPageMotion: Equatable {
     }
 
     var movingEdgeCorners: CACornerMask {
-        isRTL
-            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner]
-            : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        let turnsLeftwards = (direction == .forward) != isRTL
+        return turnsLeftwards
+            ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+            : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
     }
 
     var shadowOffset: CGSize {
@@ -121,7 +109,8 @@ struct ReaderCoverPageMotion: Equatable {
     }
 
     private func offscreenX(width: CGFloat) -> CGFloat {
-        (isRTL ? 1 : -1) * max(width, 1)
+        let turnsLeftwards = (direction == .forward) != isRTL
+        return (turnsLeftwards ? -1 : 1) * max(width, 1)
     }
 }
 
