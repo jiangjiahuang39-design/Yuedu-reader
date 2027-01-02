@@ -1706,7 +1706,8 @@ final class BrowserLayoutPageEngine: PageRenderingProvider, LinkNavigationProvid
                 size: renderSize,
                 backgroundColor: themeBackgroundColor,
                 readerBackgroundImage: currentReaderBackgroundImage(),
-                bars: pageBarsProvider?(globalPage)
+                bars: pageBarsProvider?(globalPage),
+                scale: 0
             )
         case .legacyFallback, .legacyEngineFailure:
             return delegate.renderSnapshot(forPage: delegatePageIndex(for: spine, localPage: local))
