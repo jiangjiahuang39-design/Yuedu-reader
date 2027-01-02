@@ -91,10 +91,15 @@ struct ReaderPresentationContractTests {
         #expect(rtlForward.interactiveX(progress: 0.5, width: width) == 160)
         #expect(rtlForward.settledX(width: width, shouldCommit: true) == width)
 
+        let ltrBackward = ReaderCoverPageMotion(direction: .backward, isRTL: false)
+        #expect(ltrBackward.initialX(width: width) == 0)
+        #expect(ltrBackward.interactiveX(progress: 0.5, width: width) == 160)
+        #expect(ltrBackward.settledX(width: width, shouldCommit: true) == width)
+
         let rtlBackward = ReaderCoverPageMotion(direction: .backward, isRTL: true)
-        #expect(rtlBackward.initialX(width: width) == width)
-        #expect(rtlBackward.interactiveX(progress: 0.5, width: width) == 160)
-        #expect(rtlBackward.settledX(width: width, shouldCommit: true) == 0)
+        #expect(rtlBackward.initialX(width: width) == 0)
+        #expect(rtlBackward.interactiveX(progress: 0.5, width: width) == -160)
+        #expect(rtlBackward.settledX(width: width, shouldCommit: true) == -width)
     }
 
     @Test("a cover page flicked back the way it came does not turn")
