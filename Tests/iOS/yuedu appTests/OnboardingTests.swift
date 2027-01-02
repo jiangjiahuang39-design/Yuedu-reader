@@ -11,14 +11,14 @@ struct OnboardingTests {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let state = OnboardingState(defaults: defaults)
+        #expect(!state.isPresented)
+        state.replay()
         #expect(state.isPresented)
         state.finish(startingAt: nil)
         #expect(!state.isPresented)
         #expect(state.pendingStart == nil)
-        // Once on a device: the next launch starts on the tabs.
+        // Next launch stays on the tabs.
         #expect(!OnboardingState(defaults: defaults).isPresented)
-        state.replay()
-        #expect(state.isPresented)
     }
 
     @Test func aStartOpensItsPageOnceAndOnlyThere() throws {
