@@ -894,7 +894,11 @@ struct HomeView: View {
             AdaptiveContentContainer(maxWidth: DSLayout.readableShelfWidth) {
                 Group {
                     if store.books.isEmpty {
-                        EmptyLibraryView(showAdd: $showAddSheet)
+                        EmptyLibraryView(
+                            showAdd: $showAddSheet,
+                            onOpenSearch: onOpenSearch,
+                            searchHorizontalInset: sizeClass == .regular ? 24 : 12
+                        )
                             .rootTabTitleScrollAnchor()
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
                     } else {
@@ -2396,10 +2400,80 @@ struct EditBookSheet: View {
 // MARK: - Empty Bookshelf
 struct EmptyLibraryView: View {
     @Binding var showAdd: Bool
+    var onOpenSearch: (() -> Void)? = nil
+    var searchHorizontalInset: CGFloat = 12
+    @Environment(\.colorScheme) private var colorScheme
     @State private var appeared = false
+
+    private var searchBarFill: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.06)
+            : DSColor.textSecondary.opacity(0.06)
+    }
+
+    private var searchBarBorder: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.08)
+            : DSColor.textSecondary.opacity(0.10)
+    }
+
+    private var addButtonFill: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.09)
+            : Color.white.opacity(0.78)
+    }
+
+    private var addButtonBorder: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.10)
+            : DSColor.accent.opacity(0.18)
+    }
+
+    private var searchBarLabel: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(DSColor.textSecondary.opacity(0.75))
+            Text("输入书名或作者")
+                .font(.system(size: 16))
+                .foregroundStyle(DSColor.textSecondary.opacity(0.75))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(
+            searchBarFill,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(searchBarBorder, lineWidth: 0.5)
+        )
+        .contentShape(Rectangle())
+    }
 
     var body: some View {
         VStack(spacing: 0) {
+            Group {
+                if let onOpenSearch {
+                    Button(action: onOpenSearch) {
+                        searchBarLabel
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        SearchView()
+                    } label: {
+                        searchBarLabel
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, searchHorizontalInset)
+            .padding(.top, 4)
+            .accessibilityLabel(localized("搜尋"))
+            .accessibilityIdentifier("home_search_button")
+
             Spacer()
 
             VStack(spacing: 14) {
@@ -2417,62 +2491,47 @@ struct EmptyLibraryView: View {
                     .lineSpacing(3)
             }
 
-            VStack(spacing: 12) {
-                Button {
-                    showAdd = true
-                } label: {
-                    Label(localized("添加書籍"), systemImage: "plus")
-                        .font(DSFont.subheadline.weight(.semibold))
-                        .foregroundStyle(DSColor.textOnAccent)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        .background(
-                            DSColor.accent,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                }
-                .buttonStyle(.plain)
-
-                NavigationLink {
-                    SearchView()
-                } label: {
-                    Label(localized("搜索書籍"), systemImage: "magnifyingglass")
-                        .font(DSFont.subheadline.weight(.medium))
-                        .foregroundStyle(DSColor.textPrimary.opacity(0.88))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(
-                            DSColor.textSecondary.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(DSColor.textSecondary.opacity(0.16), lineWidth: 0.5)
-                        )
-                }
-                .buttonStyle(.plain)
+            Button {
+                showAdd = true
+            } label: {
+                Label(localized("添加書籍"), systemImage: "plus")
+                    .font(DSFont.subheadline.weight(.semibold))
+                    .foregroundStyle(DSColor.accent)
+                    .frame(width: 184, height: 44)
+                    .background(
+                        addButtonFill,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(addButtonBorder, lineWidth: 0.5)
+                    )
+                    .shadow(
+                        color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05),
+                        radius: 8,
+                        x: 0,
+                        y: 2
+                    )
             }
-            .frame(maxWidth: 224)
+            .buttonStyle(EmptyShelfPrimaryButtonStyle())
             .padding(.top, 28)
-
-            HStack(spacing: 8) {
-                Text("支持 EPUB · TXT · PDF")
-                Text("·")
-                    .opacity(0.5)
-                Text("在线书源")
-            }
-            .font(DSFont.caption)
-            .foregroundStyle(DSColor.textSecondary.opacity(0.68))
-            .padding(.top, 20)
 
             Spacer()
         }
-        .padding(.horizontal, 24)
         .padding(.bottom, 56)
         .opacity(appeared ? 1 : 0)
         .onAppear {
             withAnimation(DSAnimation.standard) { appeared = true }
         }
+    }
+}
+
+private struct EmptyShelfPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
