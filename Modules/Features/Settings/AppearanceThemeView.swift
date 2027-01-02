@@ -101,6 +101,8 @@ struct AppearanceThemeView: View {
         .themedAppSurface(for: .settings)
         .navigationTitle(localized("外觀主題"))
         .toolbarTitleDisplayMode(.inline)
+        .toolbarBackground(DSColor.groupedBackground, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .tint(activeTheme.isClassic ? nil : activeTheme.accentColor)
         .sheet(item: $paywallFeature) { feature in
             PaywallView(highlightedFeature: feature)
