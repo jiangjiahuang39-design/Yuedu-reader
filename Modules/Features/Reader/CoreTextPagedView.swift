@@ -2795,8 +2795,8 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             // Shadow view: placed below the incoming view, not clipped, allowing shadow overflow.
             coverShadowView.backgroundColor = .clear
             coverShadowView.layer.shadowColor = UIColor.black.cgColor
-            coverShadowView.layer.shadowOpacity = 0.22
-            coverShadowView.layer.shadowRadius = 12
+            coverShadowView.layer.shadowOpacity = 0.18
+            coverShadowView.layer.shadowRadius = 7
             coverOverlayView.addSubview(coverShadowView)
 
             coverIncomingImageView.contentMode = .scaleAspectFill
@@ -2912,6 +2912,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 coverOverlayView.layer.removeAllAnimations()
                 coverIncomingImageView.layer.removeAllAnimations()
                 coverShadowView.layer.removeAllAnimations()
+                coverShadowView.alpha = 1
                 coverDimView.layer.removeAllAnimations()
                 coverDimView.alpha = 0
 
@@ -3021,6 +3022,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 let newX = motion.interactiveX(progress: rawProgress, width: width)
                 coverIncomingImageView.frame.origin.x = newX
                 coverShadowView.frame.origin.x = newX
+                coverShadowView.alpha = 1 - max(0, (rawProgress - 0.7) / 0.3)
                 coverDimView.alpha = 0
 
             case .ended, .cancelled, .failed:
@@ -3050,6 +3052,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                 ) {
                     self.coverIncomingImageView.frame.origin.x = destX
                     self.coverShadowView.frame.origin.x = destX
+                    self.coverShadowView.alpha = shouldCommit ? 0 : 1
                     self.coverDimView.alpha = 0
                 } completion: { _ in
                     if shouldCommit {
@@ -3157,6 +3160,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     let destX = motion.settledX(width: width, shouldCommit: true)
                     self.coverIncomingImageView.frame.origin.x = destX
                     self.coverShadowView.frame.origin.x = destX
+                    self.coverShadowView.alpha = 0
                     self.coverDimView.alpha = 0
                 } completion: { _ in
                     self.endRetimableTurn()
@@ -3175,6 +3179,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
                     let destX = motion.settledX(width: width, shouldCommit: true)
                     self.coverIncomingImageView.frame.origin.x = destX
                     self.coverShadowView.frame.origin.x = destX
+                    self.coverShadowView.alpha = 0
                     self.coverDimView.alpha = 0
                 } completion: { _ in
                     self.endRetimableTurn()
@@ -3222,6 +3227,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             coverShadowView.layer.shadowOffset = motion.shadowOffset
             coverShadowView.frame = CGRect(x: motion.initialX(width: width), y: 0, width: width, height: h)
             coverShadowView.layer.shadowPath = UIBezierPath(rect: CGRect(x: 0, y: 0, width: width, height: h)).cgPath
+            coverShadowView.alpha = 1
             coverDimView.frame = CGRect(x: 0, y: 0, width: width, height: h)
             coverDimView.alpha = 0
         }
@@ -3250,6 +3256,7 @@ struct CoreTextPageEngineView: UIViewControllerRepresentable {
             coverCurrentImageView.image = nil
             coverIncomingImageView.image = nil
             coverShadowView.frame = .zero
+            coverShadowView.alpha = 1
             coverDimView.alpha = 0
             coverTarget = nil
             coverDirection = nil
