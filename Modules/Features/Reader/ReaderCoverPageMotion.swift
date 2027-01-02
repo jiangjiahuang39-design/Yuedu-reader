@@ -66,20 +66,21 @@ struct ReaderCoverPageMotion: Equatable {
         shouldCommit ? offscreenX(width: width) : 0
     }
 
-    /// How long the page takes to come to rest after the finger lets go. UIKit's
-    /// spring for a given duration is stiffer than an ease-out of the same length:
-    /// the 0.22s ease-out this replaced covered two thirds of the way in its
-    /// first 0.1s, a 0.22s spring nine tenths. At 0.27s it covers about four
-    /// fifths — still a little brisker than the ease-out from a standstill.
-    static let settleDuration: TimeInterval = 0.27
+    /// Gentle tactile resistance applied to horizontal drag translation so the
+    /// top page feels weighted while staying closely responsive to the finger.
+    static let dragResistance: CGFloat = 0.86
 
-    /// Ceiling on `settleSpringVelocity`. UIKit's critically damped spring for
-    /// `settleDuration` overshoots its target once the initial velocity passes the
-    /// spring's own natural frequency — the page would slide past its resting edge
-    /// and show what is behind it. `coverSettleSpringNeverOvershoots` measures that
-    /// frequency and holds this below it (measured 2026-09-30 on iOS 27: 39.3 for
-    /// 0.22s, 31.7 for 0.27s, 16.2 for 0.30s).
-    static let maxSettleSpringVelocity: CGFloat = 16
+    /// How long the page takes to come to rest after the finger lets go.
+    /// Tuned toward a calm paper-turn feel (~0.38s, similar to Night-Reader's slow mode).
+    static let settleDuration: TimeInterval = 0.38
+
+    /// Duration for tap / volume-key cover turns.
+    static let programmaticDuration: TimeInterval = 0.36
+
+    /// Ceiling on `settleSpringVelocity`. Held conservatively below the critically
+    /// damped spring's natural frequency so fast flicks settle smoothly with weight
+    /// instead of snapping or overshooting.
+    static let maxSettleSpringVelocity: CGFloat = 8
 
     /// The released page's speed, in the unit UIKit's spring API takes: remaining
     /// distances per second. Handing the spring the finger's velocity is what lets
