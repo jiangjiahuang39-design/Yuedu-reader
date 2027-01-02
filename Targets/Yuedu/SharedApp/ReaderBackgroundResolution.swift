@@ -42,8 +42,10 @@ extension GlobalSettings {
         case .followAppearanceTheme:
             // The theme's own reading background — a pack's picture — is what the theme
             // looks like in the reader; only a theme without one is painted with its
-            // palette. The pick used to paint the palette over a pack's picture.
-            if let background = wornReaderCustomBackground {
+            // palette. Only wear it when its tone matches the active reading mode so a
+            // dark preset (e.g. 暖灰) cannot stay painted in light mode, or vice versa.
+            if let background = wornReaderCustomBackground,
+               background.isDark == (mode == .dark) {
                 return Self.wearing(background, lightTheme: lightTheme)
             }
             var painted = builtIn
